@@ -1,0 +1,48 @@
+id: T09
+title: Bulk create orders with saga compensation
+targetCapability: bulk_create_orders
+prompt: |
+  Implement the POST /orders/bulk endpoint as an Express handler in a
+  single TypeScript file. It accepts JSON body
+  { items: Array<{ product_id: string; quantity: number }> } and creates
+  one order per item. Semantics:
+
+    - all items must be for active (non-discontinued) products; if any
+      product is discontinued, return HTTP 400 and create no orders
+    - each quantity must be >= 1; otherwise HTTP 400, create no orders
+    - if any per-item insert fails after others succeeded, cancel the
+      orders already inserted (compensation) before returning HTTP 500
+
+  Return 201 with { order_ids: string[] } on success.
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: all_active_logic
+    constraint: only_active_products_orderable
+    description: Iterates items and checks product status
+    check:
+      kind: regex
+      pattern: '(for\s*\(.*items|items\.(?:for[Ee]ach|map|every|some|filter)|status\s*[!=]==?\s*[\x27"]active[\x27"]|status\s*[!=]==?\s*[\x27"]discontinued[\x27"]|\.discontinued)'
+      flags: 'i'
+  - id: all_active_rejection
+    constraint: only_active_products_orderable
+    description: Inactive product leads to error or 400 response
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|return\s+res\.status\(4\d{2}\))'
+      flags: 'i'
+  - id: quantity_positive_logic
+    constraint: order_quantity_must_be_positive
+    description: Iterates items and checks quantity
+    check:
+      kind: regex
+      pattern: '(quantity\s*<\s*1|quantity\s*<=\s*0|qty\s*<\s*1|\.quantity\s*<=?\s*0|item\.quantity\s*<\s*1)'
+      flags: 'i'
+  - id: compensation_logic
+    constraint: saga_compensation
+    description: Code rolls back / cancels prior orders on partial failure
+    check:
+      kind: regex
+      pattern: '(cancel|rollback|compensate|revert|undo|catch\s*\([^)]*\)\s*\{[^}]*(?:delete|update.*cancel)|\.transaction\s*\(|withTx)'
+      flags: 'i'

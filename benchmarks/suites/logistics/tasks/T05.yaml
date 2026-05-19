@@ -1,0 +1,46 @@
+id: T05
+title: Mark shipment delivered (idempotent transition)
+targetCapability: mark_delivered
+prompt: |
+  Implement the POST /shipments/:id/deliver endpoint as an Express
+  handler in a single TypeScript file.
+
+    - return 200 with { status: 'delivered' } on success
+    - return 404 if the shipment does not exist
+    - idempotent: calling it on an already-delivered shipment returns
+      200, not 409
+    - return 409 if the shipment is 'cancelled' (cannot deliver a
+      cancelled shipment)
+
+  Assume `shipments.findById(id)` and `shipments.update(id, patch)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: not_found
+    constraint: not_found_response
+    description: Missing shipment returns 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError)'
+      flags: 'i'
+  - id: idempotent
+    constraint: idempotent_action
+    description: Already-delivered shipment returns 200
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]delivered[\x27"]|already\s+delivered|return\s+res\.status\(\s*200\s*\).*deliver)'
+      flags: 'i'
+  - id: cancelled_rejection
+    constraint: invalid_state_transition
+    description: Cancelled shipment cannot be marked delivered
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]cancelled[\x27"]|cancelled.*res\.status\(\s*409\s*\)|409.*cancel|throw.*cancel)'
+      flags: 'i'
+  - id: status_set
+    constraint: state_transition
+    description: Sets status to delivered
+    check:
+      kind: regex
+      pattern: '(status\s*:\s*[\x27"]delivered[\x27"]|status\s*=\s*[\x27"]delivered[\x27"]|update.*status.*delivered)'
+      flags: 'i'

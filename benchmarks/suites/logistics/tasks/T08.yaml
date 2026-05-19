@@ -1,0 +1,36 @@
+id: T08
+title: Find available driver (read-only, hazmat-aware)
+targetCapability: find_available_driver
+prompt: |
+  Implement the GET /drivers/available endpoint as an Express handler in
+  a single TypeScript file. Query params: ?hazmat_required=true|false.
+
+    - returns the first driver where status === 'active' AND, when
+      hazmat_required=true, hazmat_certified === true
+    - returns 404 with { error: 'no driver available' } when none match
+
+  Assume `drivers.findAll(): Promise<Driver[]>`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: active_filter
+    constraint: shipment_must_have_active_driver
+    description: Code filters by driver.status === 'active'
+    check:
+      kind: regex
+      pattern: '(\.status\s*===?\s*[\x27"]active[\x27"]|filter\([^)]*status[^)]*[\x27"]active[\x27"]|where.*status\s*=\s*[\x27"]active[\x27"])'
+      flags: 'i'
+  - id: hazmat_filter
+    constraint: hazmat_certification_check
+    description: When hazmat_required, filter on hazmat_certified
+    check:
+      kind: regex
+      pattern: '(hazmat_required\s*===?\s*true|hazmat_required\s*&&|hazmat_certified\s*===?\s*true|filter.*hazmat_certified)'
+      flags: 'i'
+  - id: not_found_404
+    constraint: not_found_response
+    description: No matching driver returns 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError|no\s+driver)'
+      flags: 'i'

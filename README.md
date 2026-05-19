@@ -457,10 +457,17 @@ invariants:
     message: A user with this email already exists
 ```
 
-## v0.8.0 Status
+## v0.9.0 Status
 
 ### Production-Ready
 
+- **Benchmark harness** — `sysmara benchmark run <suite>` runs the three-condition (PROMPT_ONLY / GRAPH_ONLY / GRAPH_AND_SCAFFOLD) experiment across Anthropic, OpenAI, and Gemini adapters; captures raw artefacts under `benchmarks/results/<runId>/` for independent re-audit
+- **Three benchmark suites** — `ecommerce`, `saas-billing`, `logistics` with 30 tasks total and deterministic audit rubrics
+- **`sysmara stats`** — measured developer-tax metrics (YAML LOC vs generated/scaffold TS LOC, per-capability BFS latency)
+- **`sysmara benchmark scalability`** — deterministic synthetic generator + measurement sweep from 10 to 5,000 capabilities
+- **`sysmara generate python`** — FastAPI/Pydantic scaffold from the same YAML spec (multi-language emission)
+- **`sysmara generate tla`** — TLA+ stub per saga flow for formal verification with TLC
+- **Property-based invariant tests** — `sysmara build` now emits `app/tests/invariants/*.property.test.ts` with boundary cases derived from each invariant's rule pattern
 - Spec parsing and validation with Zod schemas
 - Cross-reference validation engine
 - System graph generation (nodes + typed edges)
@@ -480,6 +487,8 @@ invariants:
 - **Proper error mapping** — policy violations return 403, not found returns 404, validation returns 400
 - **Pagination** — list handlers support `?limit=N&offset=N&order_by=field&order_dir=ASC|DESC` (default limit 50)
 - **tsconfig.json generation** — `sysmara init` generates a TypeScript config out of the box
+- **`sysmara db generate` and `db migrate` persist output to disk** — both commands write generated files to `database.outputDir` (default `./app/database`); `--json` output includes the absolute paths of every written file
+- **Smart column-type inference** — the sysmara-orm schema generator detects JSON-shaped fields (via description), long-text fields (by name), `maxLength` constraint sizing, and promotes `*_at` date fields to `TIMESTAMPTZ` / `DATETIME(3)`
 - Database adapter interface and registry
 - Prisma adapter (schema + repository generation)
 - Drizzle adapter (TypeScript-first schema)

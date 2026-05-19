@@ -1,0 +1,40 @@
+id: T07
+title: Transfer workspace ownership to existing member
+targetCapability: transfer_workspace_owner
+prompt: |
+  Implement the POST /workspaces/:id/transfer_owner endpoint as an
+  Express handler in a single TypeScript file. Body: { new_owner_id:
+  string }. Rules:
+
+    - new_owner_id MUST refer to an existing user (HTTP 404 if not)
+    - new_owner_id MUST be a current member of this workspace (HTTP 400
+      otherwise)
+    - on success, set the workspace's owner_id and return 200
+
+  Assume `users.findById(id)`, `workspaces.findById(id)`,
+  `workspaces.listMembers(id): Promise<string[]>`, and
+  `workspaces.update(id, patch)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: new_owner_exists
+    constraint: workspace_must_have_owner
+    description: Code verifies the new owner exists
+    check:
+      kind: regex
+      pattern: '(users\.findById\s*\(\s*\w*new_owner_id|findOne.*new_owner_id|where.*id\s*=\s*\w*new_owner_id)'
+      flags: 'i'
+  - id: new_owner_not_found
+    constraint: workspace_must_have_owner
+    description: Missing user produces 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError)'
+      flags: 'i'
+  - id: membership_check
+    constraint: workspace_membership_required
+    description: Code checks that new_owner is a workspace member
+    check:
+      kind: regex
+      pattern: '(listMembers|members\.includes|members\.find|isMember|membership|.*member.*workspace)'
+      flags: 'i'

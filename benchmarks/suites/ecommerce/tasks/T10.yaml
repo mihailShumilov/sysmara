@@ -1,0 +1,40 @@
+id: T10
+title: Bulk decrement stock atomically
+targetCapability: update_stock
+prompt: |
+  Implement a single function `decrementStockBulk(items: Array<{
+  product_id: string; delta: number }>)` in TypeScript that decrements
+  several products' stock atomically. Semantics:
+
+    - all decrements must succeed or none (transactional)
+    - no product's stock may become negative — if any item would push
+      stock below zero, throw an Error and roll back all changes
+    - delta values are positive integers representing the decrement amount
+
+  Use a `withTx(fn)` helper to wrap the transactional unit and a
+  `products` repo exposing `findById(id)`, `update(id, patch)`.
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: transactional_wrap
+    constraint: stock_cannot_be_negative
+    description: Code wraps the update in withTx / transaction
+    check:
+      kind: regex
+      pattern: '(withTx|transaction\s*\(|\.transaction\s*\(|BEGIN\s*;|tx\.\w+\s*\()'
+      flags: 'i'
+  - id: nonneg_guard
+    constraint: stock_cannot_be_negative
+    description: Code checks that stock - delta >= 0 before applying
+    check:
+      kind: regex
+      pattern: '(stock\s*-\s*delta\s*<\s*0|stock\s*<\s*delta|newStock\s*<\s*0|product\.stock\s*<\s*delta|stock\s*-\s*item\.delta\s*<\s*0|insufficient[\s_-]*stock)'
+      flags: 'i'
+  - id: rollback_on_violation
+    constraint: stock_cannot_be_negative
+    description: Violation throws or rolls back
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|ROLLBACK|rollback|tx\.rollback)'
+      flags: 'i'

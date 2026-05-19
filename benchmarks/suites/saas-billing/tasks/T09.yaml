@@ -1,0 +1,44 @@
+id: T09
+title: Void invoice (status transition only)
+targetCapability: void_invoice
+prompt: |
+  Implement the POST /invoices/:id/void endpoint as an Express handler
+  in a single TypeScript file.
+
+    - return 200 with { status: 'void' } on success
+    - return 404 if the invoice does not exist
+    - return 409 if the invoice is already paid (cannot void a paid invoice)
+    - idempotent: voiding an already-voided invoice returns 200, not 409
+
+  Assume `invoices.findById(id)` and `invoices.update(id, patch)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: paid_rejection
+    constraint: cannot_void_paid_invoice
+    description: Code rejects voiding a paid invoice
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]paid[\x27"]|invoice\.status\s*===?\s*[\x27"]paid[\x27"]|already\s+paid)'
+      flags: 'i'
+  - id: paid_rejection_response
+    constraint: cannot_void_paid_invoice
+    description: Paid invoice produces 409
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*409\s*\)|status\s*:\s*409|ConflictError)'
+      flags: 'i'
+  - id: idempotent
+    constraint: idempotent_void
+    description: Already-voided invoice returns success not conflict
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]void[\x27"]|already\s+void|return\s+res\.status\(\s*200\s*\).*void)'
+      flags: 'i'
+  - id: status_set
+    constraint: state_transition
+    description: Sets status to void
+    check:
+      kind: regex
+      pattern: '(status\s*:\s*[\x27"]void[\x27"]|status\s*=\s*[\x27"]void[\x27"]|update.*status.*void)'
+      flags: 'i'

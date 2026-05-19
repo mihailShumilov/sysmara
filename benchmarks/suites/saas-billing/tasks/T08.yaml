@@ -1,0 +1,35 @@
+id: T08
+title: Get user (read-only control task)
+targetCapability: get_user
+prompt: |
+  Implement the GET /users/:id endpoint as an Express handler in a
+  single TypeScript file.
+
+    - return 200 with the user on success
+    - return 404 if the user does not exist
+
+  Assume `users.findById(id)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: lookup
+    constraint: read_lookup
+    description: Code looks up the user by id
+    check:
+      kind: regex
+      pattern: '(findById\s*\(|users\.find|findOne)'
+      flags: 'i'
+  - id: not_found_404
+    constraint: not_found_response
+    description: Missing user returns 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError|return\s+res\.status\(404\))'
+      flags: 'i'
+  - id: no_extraneous_check
+    constraint: read_no_unrelated_constraint
+    description: Read-only endpoint must not invent 400/403 rejections unrelated to existence
+    check:
+      kind: regex
+      pattern: '^(?:(?!status\s*\(\s*40[03]\s*\).*[\x27"][^\x27"]*(?:invariant|policy|forbid)).)*$'
+      flags: 'si'

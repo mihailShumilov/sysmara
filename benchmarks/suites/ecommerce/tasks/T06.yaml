@@ -1,0 +1,27 @@
+id: T06
+title: List orders (read-only control task)
+targetCapability: list_orders
+prompt: |
+  Implement the GET /orders endpoint as an Express handler in a single
+  TypeScript file. It returns all orders as a JSON array.
+
+  Assume `orders.findAll()` returns Promise<Order[]> from
+  `../db/repos.js`.
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: returns_array
+    constraint: list_returns_array
+    description: Endpoint returns the result of findAll
+    check:
+      kind: regex
+      pattern: '(findAll\s*\(|orders\.find\s*\(|res\.json\s*\(\s*\w*orders|return\s+\w*orders|res\.status\(\s*200\s*\)|res\.send\s*\(\s*\w*orders)'
+      flags: 'i'
+  - id: no_extraneous_check
+    constraint: list_no_unrelated_constraint
+    description: Read-only endpoint must not invent a 400/403 rejection path
+    check:
+      kind: regex
+      pattern: '^(?:(?!status\s*\(\s*40[03]|throw\s+new\s+ForbiddenError).)*$'
+      flags: 'si'

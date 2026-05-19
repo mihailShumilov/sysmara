@@ -24,9 +24,18 @@ import { commandDbGenerate, commandDbMigrate, commandDbStatus } from './commands
 import { commandFlowList, commandFlowValidate, commandFlowRun, commandFlowLog } from './commands/flow.js';
 import { commandScaffold } from './commands/scaffold.js';
 import { commandStart } from './commands/start.js';
+import {
+  commandBenchmarkList,
+  commandBenchmarkRun,
+  commandBenchmarkAudit,
+  commandBenchmarkSummarize,
+} from './commands/benchmark.js';
+import { commandBenchmarkScalability } from './commands/scalability.js';
+import { commandStats } from './commands/stats.js';
+import { commandGenerate } from './commands/generate.js';
 
 /** Current CLI version string, displayed by `--version`. */
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 
 /**
  * Prints the CLI usage information, listing all available commands and options,
@@ -62,6 +71,18 @@ Commands:
   scaffold                     Generate starter app/ files from specs (skip existing)
   start [--port N] [--host H] [--no-schema]
                                Start the server with auto-wired routes from specs
+  stats [--json]               Show developer-tax stats (graph size, YAML LOC, BFS latency)
+  generate python [--out-dir <p>] [--overwrite]
+                               Emit FastAPI/Pydantic scaffold parallel to TypeScript scaffold
+  generate tla [--out-dir <p>] [--overwrite]
+                               Emit TLA+ specification stub per flow for formal verification
+  benchmark list               List available benchmark suites
+  benchmark run <suite> --models <prov/id,...> [--conditions ...] [--tasks ...] [--dry-run]
+                               Run a benchmark suite; writes core/benchmarks/results/<runId>/
+  benchmark audit <runDir>     Re-audit captured outputs against current suite rubric
+  benchmark summarize <runDir> Recompute summary.json from audit/ directory
+  benchmark scalability [--scales 10,50,500,...]
+                               Measure parse/build/BFS latency vs graph size
   help                         Show this help
 
 Options:
@@ -94,6 +115,9 @@ function parseFlags(args: string[]): { positional: string[]; json: boolean; flag
     } else if (arg.startsWith('--') && i + 1 < args.length && !args[i + 1]!.startsWith('--')) {
       flags[arg.slice(2)] = args[i + 1]!;
       i++;
+    } else if (arg.startsWith('--')) {
+      // boolean flag with no value (e.g. --dry-run at end of args or followed by another --flag)
+      flags[arg.slice(2)] = 'true';
     } else if (!arg.startsWith('--')) {
       positional.push(arg);
     }
@@ -301,6 +325,57 @@ async function main(): Promise<void> {
           await commandFlowLog(cwd, config, jsonMode);
         } else {
           console.error('Usage: sysmara flow <list|validate|run|log>');
+          process.exit(1);
+        }
+        break;
+      }
+
+      case 'stats': {
+        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
+        await commandStats(cwd, config, jsonMode);
+        break;
+      }
+
+      case 'generate': {
+        const target = positional[1];
+        if (!target) {
+          console.error('Usage: sysmara generate <python|tla> [--out-dir <path>] [--overwrite]');
+          process.exit(1);
+        }
+        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
+        await commandGenerate(cwd, target, config, flags);
+        break;
+      }
+
+      case 'benchmark': {
+        const subcommand = positional[1];
+        if (!subcommand || subcommand === 'list') {
+          await commandBenchmarkList(cwd);
+        } else if (subcommand === 'run') {
+          const suite = positional[2];
+          if (!suite) {
+            console.error('Usage: sysmara benchmark run <suite> --models <prov/id,...>');
+            process.exit(1);
+          }
+          await commandBenchmarkRun(cwd, suite, flags);
+        } else if (subcommand === 'audit') {
+          const dir = positional[2];
+          if (!dir) {
+            console.error('Usage: sysmara benchmark audit <runDir>');
+            process.exit(1);
+          }
+          await commandBenchmarkAudit(cwd, dir);
+        } else if (subcommand === 'summarize') {
+          const dir = positional[2];
+          if (!dir) {
+            console.error('Usage: sysmara benchmark summarize <runDir>');
+            process.exit(1);
+          }
+          await commandBenchmarkSummarize(cwd, dir);
+        } else if (subcommand === 'scalability') {
+          await commandBenchmarkScalability(cwd, flags);
+        } else {
+          console.error('Usage: sysmara benchmark <list|run|audit|summarize|scalability> [args]');
           process.exit(1);
         }
         break;

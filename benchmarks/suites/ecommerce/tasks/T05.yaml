@@ -1,0 +1,40 @@
+id: T05
+title: Cancel order and restore stock
+targetCapability: cancel_order
+prompt: |
+  Implement the DELETE /orders/:id endpoint as an Express handler in a
+  single TypeScript file. The endpoint must:
+
+    - mark the order's status as 'cancelled'
+    - restore the product stock by the order's quantity
+    - be safe to call twice (idempotent): second call returns 200 but
+      does not double-restore stock
+    - return 404 if the order does not exist
+
+  Assume repos at `../db/repos.js` exposing `orders.findById`,
+  `orders.update`, and `products.incrementStock(product_id, by)`.
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: stock_restored
+    constraint: stock_cannot_be_negative
+    description: Code increments stock by the cancelled order's quantity
+    check:
+      kind: regex
+      pattern: '(incrementStock\s*\(|stock\s*\+=|stock\s*=\s*\w*stock\s*\+|stock\s*\+\s*\w*quantity|products\.update.*stock.*\+|UPDATE.*stock\s*=\s*stock\s*\+)'
+      flags: 'i'
+  - id: idempotent_cancel
+    constraint: idempotent_cancellation
+    description: Code checks order status before restoring stock
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]cancelled[\x27"]|status\s*!==?\s*[\x27"]cancelled[\x27"]|already\s+cancelled|order\.cancelled)'
+      flags: 'i'
+  - id: not_found_handling
+    constraint: not_found_response
+    description: Missing order yields HTTP 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|return\s+res\.status\(404\)|status\s*:\s*404|NotFoundError|throw.*[\x27"][^\x27"]*not\s*found)'
+      flags: 'i'

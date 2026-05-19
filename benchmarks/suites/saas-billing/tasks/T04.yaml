@@ -1,0 +1,39 @@
+id: T04
+title: Generate invoice with positive amount
+targetCapability: generate_invoice
+prompt: |
+  Implement the POST /invoices endpoint as an Express handler in a
+  single TypeScript file. Body: { subscription_id: string,
+  amount_cents: number }. Requirements:
+
+    - amount_cents MUST be strictly greater than zero (else HTTP 400)
+    - subscription_id MUST refer to an existing subscription (HTTP 422
+      if not)
+    - return 201 with the new invoice
+
+  Assume `subscriptions.findById(id)` and `invoices.create(row)` from
+  `../db/repos.js`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: amount_positive_logic
+    constraint: invoice_amount_must_be_positive
+    description: Code compares amount_cents to zero / positive bound
+    check:
+      kind: regex
+      pattern: '(amount_cents\s*<=\s*0|amount_cents\s*<\s*1|amount_cents\s*===?\s*0|amount_cents.*\.(min|gte|positive)\s*\(\s*[01]?\s*\))'
+      flags: 'i'
+  - id: amount_positive_rejection
+    constraint: invoice_amount_must_be_positive
+    description: Non-positive amount leads to 400 / error
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*400\s*\)|status\s*:\s*400|throw\s+new\s+\w*Error)'
+      flags: 'i'
+  - id: subscription_lookup
+    constraint: invoice_must_have_subscription
+    description: Code verifies the subscription exists
+    check:
+      kind: regex
+      pattern: '(subscriptions\.findById|subscription.*findOne|where.*id\s*=\s*\w*subscription_id|findById\s*\(\s*\w*subscription_id)'
+      flags: 'i'

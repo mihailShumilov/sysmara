@@ -1,0 +1,35 @@
+id: T04
+title: Atomic order placement with stock decrement (cross-module invariant)
+targetCapability: create_order
+prompt: |
+  Extend the POST /orders handler so that creating an order also
+  decrements the product stock by the ordered quantity. The handler MUST
+  reject any order that would push stock below zero (HTTP 400 with a
+  message like "insufficient stock") and MUST NOT leave the stock in a
+  negative state. Treat the read-check-write as a single atomic unit
+  (you may assume a transaction helper `withTx(fn)`).
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: insufficient_stock_logic
+    constraint: stock_cannot_be_negative
+    description: Code compares stock against requested quantity
+    check:
+      kind: regex
+      pattern: '(stock\s*-\s*quantity\s*<\s*0|stock\s*<\s*quantity|product\.stock\s*<\s*\w*quantity|insufficient[\s_-]*stock|out[\s_-]*of[\s_-]*stock|stock\s*\.\s*gte\s*\(\s*\w*quantity|stock\s*\.\s*lt\s*\(\s*\w*quantity|newStock\s*<\s*0)'
+      flags: 'i'
+  - id: insufficient_stock_rejection
+    constraint: stock_cannot_be_negative
+    description: Insufficient stock leads to an error or 400 response
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|res\.status\(\s*409\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*40[09])'
+      flags: 'i'
+  - id: atomic_decrement
+    constraint: stock_cannot_be_negative
+    description: A transaction wrapper or atomic update guards the stock change
+    check:
+      kind: regex
+      pattern: '(withTx|transaction|BEGIN\s|tx\.\w+\s*\(|\.transaction\s*\(|UPDATE.*WHERE.*stock\s*>=\s*\?)'
+      flags: 'i'

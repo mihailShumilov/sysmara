@@ -1,0 +1,20 @@
+id: logistics
+title: Logistics dispatch backend
+description: |
+  Three-module logistics domain (warehouse, fleet, shipping) with four
+  named invariants and one access policy spanning all three modules.
+  Exercises cross-module weight aggregation, driver-status checks at
+  shipment creation, hazmat certification policy enforcement, and
+  scheduled-delivery temporal constraints.
+specDir: spec
+tasks:
+  - T01.yaml
+  - T02.yaml
+  - T03.yaml
+  - T04.yaml
+  - T05.yaml
+  - T06.yaml
+  - T07.yaml
+  - T08.yaml
+  - T09.yaml
+  - T10.yaml

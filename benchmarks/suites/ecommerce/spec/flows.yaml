@@ -1,0 +1,10 @@
+flows:
+  - name: bulk_order_saga
+    description: Place multiple orders atomically; compensate by cancelling earlier orders on failure
+    trigger: bulk_create_orders
+    module: orders
+    steps:
+      - name: place_each_order
+        action: create_order
+        onFailure: compensate
+        compensation: cancel_order

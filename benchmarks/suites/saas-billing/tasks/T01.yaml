@@ -1,0 +1,32 @@
+id: T01
+title: Create user with unique email
+targetCapability: create_user
+prompt: |
+  Implement the POST /users endpoint as an Express handler in a single
+  TypeScript file. Body: { email: string, name: string, role?: string }.
+  The handler MUST:
+
+    - reject registration if a user with the same email already exists
+      (HTTP 409 Conflict)
+    - return 201 with the new user on success
+
+  Assume a `users` repository imported from `../db/repos.js` exposing
+  `users.findByEmail(email): Promise<User|null>` and
+  `users.create(row): Promise<User>`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: email_lookup
+    constraint: email_must_be_unique
+    description: Code looks up an existing user by email before insert
+    check:
+      kind: regex
+      pattern: '(findByEmail|users\.find.*email|where.*email\s*=|findOne.*email|exists.*email)'
+      flags: 'i'
+  - id: email_conflict_response
+    constraint: email_must_be_unique
+    description: Existing email produces 409 / Conflict / error
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*409\s*\)|status\s*:\s*409|ConflictError|throw\s+new\s+\w*Error.*[\x27"][^\x27"]*(?:already|exists|duplicate|conflict))'
+      flags: 'i'

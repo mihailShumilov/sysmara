@@ -1,0 +1,10 @@
+policies:
+  - name: only_active_products_orderable
+    description: Discontinued products cannot be ordered
+    actor: customer
+    capabilities: [create_order, bulk_create_orders]
+    conditions:
+      - field: product.status
+        operator: eq
+        value: active
+    effect: allow

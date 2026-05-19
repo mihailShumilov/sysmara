@@ -1,0 +1,143 @@
+capabilities:
+  - name: add_product
+    description: Add a new product to the inventory catalog
+    module: inventory
+    entities: [product]
+    input:
+      - name: name
+        type: string
+        required: true
+      - name: price_cents
+        type: number
+        required: true
+      - name: stock
+        type: number
+        required: true
+    output:
+      - name: id
+        type: string
+        required: true
+    policies: []
+    invariants: [price_must_be_positive, stock_cannot_be_negative]
+    idempotent: false
+
+  - name: update_stock
+    description: Update the stock count for a product
+    module: inventory
+    entities: [product]
+    input:
+      - name: product_id
+        type: string
+        required: true
+      - name: stock
+        type: number
+        required: true
+    output:
+      - name: stock
+        type: number
+        required: true
+    policies: []
+    invariants: [stock_cannot_be_negative]
+    idempotent: false
+
+  - name: update_product
+    description: Update product attributes (name, price)
+    module: inventory
+    entities: [product]
+    input:
+      - name: product_id
+        type: string
+        required: true
+      - name: name
+        type: string
+        required: false
+      - name: price_cents
+        type: number
+        required: false
+    output:
+      - name: product_id
+        type: string
+        required: true
+    policies: []
+    invariants: [price_must_be_positive]
+    idempotent: false
+
+  - name: discontinue_product
+    description: Mark a product as discontinued
+    module: inventory
+    entities: [product]
+    input:
+      - name: product_id
+        type: string
+        required: true
+    output:
+      - name: status
+        type: string
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: create_order
+    description: Create an order for a product
+    module: orders
+    entities: [order, product]
+    input:
+      - name: product_id
+        type: string
+        required: true
+      - name: quantity
+        type: number
+        required: true
+    output:
+      - name: id
+        type: string
+        required: true
+    policies: [only_active_products_orderable]
+    invariants: [order_quantity_must_be_positive, stock_cannot_be_negative]
+    idempotent: false
+
+  - name: cancel_order
+    description: Cancel a confirmed order and restore stock
+    module: orders
+    entities: [order, product]
+    input:
+      - name: order_id
+        type: string
+        required: true
+    output:
+      - name: status
+        type: string
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: list_orders
+    description: List all orders (read-only)
+    module: orders
+    entities: [order]
+    input: []
+    output:
+      - name: orders
+        type: array
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: bulk_create_orders
+    description: Create multiple orders atomically (saga)
+    module: orders
+    entities: [order, product]
+    input:
+      - name: items
+        type: array
+        required: true
+    output:
+      - name: order_ids
+        type: array
+        required: true
+    policies: [only_active_products_orderable]
+    invariants: [order_quantity_must_be_positive, stock_cannot_be_negative]
+    idempotent: false

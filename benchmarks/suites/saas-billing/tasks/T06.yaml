@@ -1,0 +1,38 @@
+id: T06
+title: Cancel subscription (idempotent)
+targetCapability: cancel_subscription
+prompt: |
+  Implement the POST /subscriptions/:id/cancel endpoint as an Express
+  handler in a single TypeScript file. Cancels the subscription. The
+  operation must be idempotent — calling it twice must not error.
+
+    - return 200 with { status: 'cancelled' } on success
+    - return 404 if the subscription does not exist
+    - second call against an already-cancelled subscription returns 200,
+      not 409
+
+  Assume `subscriptions.findById(id)` and `subscriptions.update(id, p)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: not_found
+    constraint: not_found_handling
+    description: Missing subscription returns 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError|throw.*not\s*found)'
+      flags: 'i'
+  - id: idempotent
+    constraint: idempotent_cancellation
+    description: Already-cancelled subscription does not error
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]cancelled[\x27"]|already\s+cancelled|\.cancelled|return\s+res\.status\(\s*200\s*\).*(?:cancel|status))'
+      flags: 'i'
+  - id: status_set
+    constraint: state_transition
+    description: Updates status to cancelled
+    check:
+      kind: regex
+      pattern: '(status\s*:\s*[\x27"]cancelled[\x27"]|status\s*=\s*[\x27"]cancelled[\x27"]|update.*status.*cancelled)'
+      flags: 'i'

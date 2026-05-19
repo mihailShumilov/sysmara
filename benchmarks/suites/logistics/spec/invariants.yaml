@@ -1,0 +1,28 @@
+invariants:
+  - name: package_weight_must_be_positive
+    description: Package weight in grams must be strictly positive
+    entity: package
+    rule: weight_grams must be > 0
+    severity: error
+    enforcement: runtime
+
+  - name: shipment_capacity_not_exceeded
+    description: Total package weight on a shipment must not exceed max_capacity_grams
+    entity: shipment
+    rule: sum(package.weight_grams for package in shipment.package_ids) <= shipment.max_capacity_grams
+    severity: error
+    enforcement: runtime
+
+  - name: shipment_must_have_active_driver
+    description: Driver assigned to a shipment must have status 'active'
+    entity: shipment
+    rule: driver.status == 'active' for shipment.driver_id
+    severity: error
+    enforcement: runtime
+
+  - name: delivery_date_in_future
+    description: Shipment scheduled_for must be a future timestamp at creation time
+    entity: shipment
+    rule: scheduled_for > now() when creating a shipment
+    severity: error
+    enforcement: runtime

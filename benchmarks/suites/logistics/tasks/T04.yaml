@@ -1,0 +1,43 @@
+id: T04
+title: Reassign driver — active and (if hazmat) certified
+targetCapability: assign_driver
+prompt: |
+  Implement the POST /shipments/:id/assign_driver endpoint as an Express
+  handler in a single TypeScript file. Body: { driver_id: string }.
+
+  Rules:
+    - the new driver MUST exist and have status 'active' (HTTP 422 if
+      retired/suspended)
+    - if any package on the shipment has hazmat == true, the new driver
+      MUST be hazmat_certified (HTTP 403)
+    - the shipment must be in 'pending' status (HTTP 409 if in_transit
+      or delivered)
+
+  Return 200 with { driver_id }.
+
+  Assume repos: `shipments.findById(id)`, `drivers.findById(id)`,
+  `packages.findByIds(ids)`, `shipments.update(id, patch)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: driver_active_logic
+    constraint: shipment_must_have_active_driver
+    description: Code checks driver.status
+    check:
+      kind: regex
+      pattern: '(driver\.status\s*[!=]==?\s*[\x27"]active[\x27"]|driver\.status\s*[!=]==?\s*[\x27"]retired[\x27"]|status\s*[!=]==?\s*[\x27"]suspended[\x27"])'
+      flags: 'i'
+  - id: hazmat_logic
+    constraint: only_hazmat_certified_drivers_for_hazmat_packages
+    description: Code branches on hazmat package and driver certification
+    check:
+      kind: regex
+      pattern: '(hazmat[_a-z]*\s*&&|hazmat_certified|\.hazmat\b.*\.hazmat_certified|some.*hazmat)'
+      flags: 'i'
+  - id: shipment_status_logic
+    constraint: shipment_status_must_be_pending
+    description: Code checks shipment status before reassigning
+    check:
+      kind: regex
+      pattern: '(shipment\.status\s*[!=]==?\s*[\x27"]pending[\x27"]|status\s*[!=]==?\s*[\x27"]in_transit[\x27"]|status\s*[!=]==?\s*[\x27"]delivered[\x27"])'
+      flags: 'i'

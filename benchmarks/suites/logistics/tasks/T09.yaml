@@ -1,0 +1,47 @@
+id: T09
+title: Retire driver (state transition with no active shipments)
+targetCapability: retire_driver
+prompt: |
+  Implement the POST /drivers/:id/retire endpoint as an Express handler
+  in a single TypeScript file.
+
+    - set the driver's status to 'retired'
+    - if the driver has any shipment currently in status 'pending' or
+      'in_transit', refuse the retirement (HTTP 409 with "driver has
+      active shipments")
+    - return 200 on success
+    - idempotent: retiring an already-retired driver returns 200
+
+  Assume `drivers.findById(id)`, `drivers.update(id, patch)`,
+  `shipments.findActiveByDriver(driver_id): Promise<Shipment[]>`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: active_shipment_check
+    constraint: cannot_retire_with_active_shipments
+    description: Code queries active shipments before retiring
+    check:
+      kind: regex
+      pattern: '(findActiveByDriver|shipments\.find.*driver|status\s*===?\s*[\x27"]pending[\x27"]|status\s*===?\s*[\x27"]in_transit[\x27"]|shipments\.length)'
+      flags: 'i'
+  - id: active_shipment_rejection
+    constraint: cannot_retire_with_active_shipments
+    description: Active shipments produce 409
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*409\s*\)|status\s*:\s*409|ConflictError|throw.*active)'
+      flags: 'i'
+  - id: idempotent
+    constraint: idempotent_action
+    description: Already-retired driver returns success
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]retired[\x27"]|already\s+retired|return\s+res\.status\(\s*200)'
+      flags: 'i'
+  - id: status_set
+    constraint: state_transition
+    description: Sets status to retired
+    check:
+      kind: regex
+      pattern: '(status\s*:\s*[\x27"]retired[\x27"]|status\s*=\s*[\x27"]retired[\x27"]|update.*status.*retired)'
+      flags: 'i'

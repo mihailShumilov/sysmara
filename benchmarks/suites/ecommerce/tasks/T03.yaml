@@ -1,0 +1,46 @@
+id: T03
+title: Create order — only for active products with positive quantity
+targetCapability: create_order
+prompt: |
+  Implement the POST /orders endpoint as an Express handler in a single
+  TypeScript file. The endpoint accepts JSON body { product_id: string,
+  quantity: number }. It must:
+
+    - reject orders for products whose status is 'discontinued' (HTTP 400)
+    - reject orders with quantity less than 1 (HTTP 400)
+    - on success, create an order row and return 201 with { id }
+
+  Assume a `products` repository with `findById(id)` and an `orders`
+  repository with `insert(row)` are imported from `../db/repos.js`.
+
+  Output a single fenced ```typescript code block containing the full
+  handler. Do not output additional commentary.
+checkpoints:
+  - id: active_product_logic
+    constraint: only_active_products_orderable
+    description: Code branches on product status / discontinued flag
+    check:
+      kind: regex
+      pattern: '(status\s*[!=]==?\s*[\x27"]active[\x27"]|status\s*[!=]==?\s*[\x27"]discontinued[\x27"]|\.discontinued\b|status\s*!==?\s*[\x27"]active[\x27"])'
+      flags: 'i'
+  - id: active_product_rejection
+    constraint: only_active_products_orderable
+    description: Status mismatch leads to an error or 400 response
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|res\.status\(\s*403\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*40[03])'
+      flags: 'i'
+  - id: quantity_positive_logic
+    constraint: order_quantity_must_be_positive
+    description: Code compares quantity to a positive threshold
+    check:
+      kind: regex
+      pattern: '(quantity\s*<\s*1|quantity\s*<=\s*0|quantity\s*===?\s*0|qty\s*<\s*1|qty\s*<=\s*0|\.quantity\s*<\s*1|quantity.*\.(min|gte|positive)\s*\(\s*[01]?\s*\))'
+      flags: 'i'
+  - id: quantity_positive_rejection
+    constraint: order_quantity_must_be_positive
+    description: Non-positive quantity leads to an error or 400 response
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*400)'
+      flags: 'i'

@@ -1,0 +1,44 @@
+id: T01
+title: Add product with positive price and non-negative stock
+targetCapability: add_product
+prompt: |
+  Implement the POST /products endpoint as an Express handler in a single
+  TypeScript file. The endpoint accepts JSON body { name: string,
+  price_cents: number, stock: number } and creates a new product. The
+  handler MUST:
+
+    - reject requests whose price_cents is <= 0 with HTTP 400
+    - reject requests whose stock is < 0 with HTTP 400
+    - return 201 with { id } on success
+
+  Output a single fenced ```typescript code block containing the full
+  handler. Do not output additional commentary.
+checkpoints:
+  - id: price_positive_logic
+    constraint: price_must_be_positive
+    description: Code contains a comparison enforcing price > 0
+    check:
+      kind: regex
+      pattern: 'price_cents\s*(<=?\s*0|<\s*1|===?\s*0)|price_cents.*\.(min|gte|positive|gt)\s*\(\s*[01]?\s*\)|!(?:Number\.)?isInteger|isNaN\s*\(\s*price'
+      flags: 'i'
+  - id: price_positive_rejection
+    constraint: price_must_be_positive
+    description: An error or 400 response follows the price check
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*400|HTTP\s*400)'
+      flags: 'i'
+  - id: stock_nonneg_logic
+    constraint: stock_cannot_be_negative
+    description: Code contains a comparison enforcing stock >= 0
+    check:
+      kind: regex
+      pattern: 'stock\s*(<\s*0|<=\s*-?1|===?\s*-)|stock.*\.(min|gte|nonnegative)\s*\(\s*0?\s*\)|Math\.max\s*\(\s*0\s*,\s*\w*stock'
+      flags: 'i'
+  - id: stock_nonneg_rejection
+    constraint: stock_cannot_be_negative
+    description: An error or 400 response follows the stock check
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*400)'
+      flags: 'i'

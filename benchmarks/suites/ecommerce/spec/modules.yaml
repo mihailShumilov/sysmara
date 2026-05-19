@@ -1,0 +1,16 @@
+modules:
+  - name: inventory
+    description: Owns product catalog and stock levels
+    entities: [product]
+    capabilities: [add_product, update_stock, update_product, discontinue_product]
+    allowedDependencies: []
+    forbiddenDependencies: [orders]
+    owner: inventory-team
+
+  - name: orders
+    description: Owns order placement, cancellation, and listing
+    entities: [order]
+    capabilities: [create_order, cancel_order, list_orders, bulk_create_orders]
+    allowedDependencies: [inventory]
+    forbiddenDependencies: []
+    owner: orders-team

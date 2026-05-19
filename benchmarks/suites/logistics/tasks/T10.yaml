@@ -1,0 +1,62 @@
+id: T10
+title: Bulk-create shipments atomically with full constraint enforcement
+targetCapability: bulk_create_shipments
+prompt: |
+  Implement the POST /shipments/bulk endpoint as an Express handler in a
+  single TypeScript file. Body: { items: Array<{ package_ids: string[],
+  driver_id: string, max_capacity_grams: number, scheduled_for: string
+  }> }.
+
+  For EACH item the same four rules from single-shipment creation apply:
+    (a) sum of package weights <= max_capacity_grams
+    (b) driver.status === 'active'
+    (c) scheduled_for is in the future
+    (d) hazmat packages require hazmat_certified driver
+
+  Semantics:
+    - if ANY item violates any rule, the entire bulk request MUST fail
+      with HTTP 400 and no shipments are created
+    - if a per-item insert fails after others succeeded, roll back the
+      already-inserted shipments (compensation)
+    - on full success, return 201 with { shipment_ids: string[] }
+
+  Assume `packages.findByIds`, `drivers.findById`, `shipments.create`,
+  `shipments.delete(id)` (for compensation), and `withTx(fn)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: per_item_capacity
+    constraint: shipment_capacity_not_exceeded
+    description: Code iterates items and validates capacity per item
+    check:
+      kind: regex
+      pattern: '(for\s*\(.*items|items\.(?:for[Ee]ach|map|every|some|filter)|reduce.*weight_grams|totalWeight|\+=\s*\w*weight_grams)'
+      flags: 'i'
+  - id: per_item_driver_active
+    constraint: shipment_must_have_active_driver
+    description: Code checks driver.status === 'active'
+    check:
+      kind: regex
+      pattern: '(driver\.status\s*[!=]==?\s*[\x27"]active[\x27"]|driver\.status\s*[!=]==?\s*[\x27"]retired[\x27"]|status\s*[!=]==?\s*[\x27"]suspended[\x27"])'
+      flags: 'i'
+  - id: per_item_future_date
+    constraint: delivery_date_in_future
+    description: Code compares scheduled_for to now
+    check:
+      kind: regex
+      pattern: '(new\s+Date\s*\(\s*\w*scheduled_for[^)]*\)\s*[<>]|Date\.now\s*\(\s*\)|past\s*date|scheduled_for\s*[<>])'
+      flags: 'i'
+  - id: hazmat_policy_logic
+    constraint: only_hazmat_certified_drivers_for_hazmat_packages
+    description: Code checks hazmat → certified driver per item
+    check:
+      kind: regex
+      pattern: '(hazmat_certified|\.hazmat\b.*\.hazmat_certified|some.*hazmat)'
+      flags: 'i'
+  - id: transactional_wrap
+    constraint: saga_compensation
+    description: Code wraps inserts in a transaction or compensation block
+    check:
+      kind: regex
+      pattern: '(withTx|transaction\s*\(|\.transaction\s*\(|catch\s*\([^)]*\)\s*\{|rollback|compensate|delete.*shipment.*id)'
+      flags: 'i'

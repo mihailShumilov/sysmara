@@ -1,0 +1,9 @@
+name: bench-logistics
+version: 1.0.0
+specDir: spec
+appDir: app
+frameworkDir: framework
+generatedDir: generated
+port: 3000
+host: 127.0.0.1
+logLevel: info

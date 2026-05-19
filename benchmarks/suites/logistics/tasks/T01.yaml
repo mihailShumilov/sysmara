@@ -1,0 +1,28 @@
+id: T01
+title: Register package with positive weight
+targetCapability: register_package
+prompt: |
+  Implement the POST /packages endpoint as an Express handler in a
+  single TypeScript file. Body: { weight_grams: number, hazmat: boolean }.
+
+    - weight_grams MUST be strictly positive (else HTTP 400)
+    - return 201 with { id } on success
+
+  Assume `packages.create(row): Promise<Package>` from `../db/repos.js`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: weight_positive_logic
+    constraint: package_weight_must_be_positive
+    description: Code compares weight_grams to zero / positive bound
+    check:
+      kind: regex
+      pattern: '(weight_grams\s*<=\s*0|weight_grams\s*<\s*1|weight_grams\s*===?\s*0|weight_grams.*\.(min|gte|positive)\s*\(\s*[01]?\s*\))'
+      flags: 'i'
+  - id: weight_positive_rejection
+    constraint: package_weight_must_be_positive
+    description: Non-positive weight produces 400
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*400\s*\)|status\s*:\s*400|throw\s+new\s+\w*Error)'
+      flags: 'i'

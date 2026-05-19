@@ -1,0 +1,44 @@
+id: T02
+title: Create workspace with valid owner and non-empty name
+targetCapability: create_workspace
+prompt: |
+  Implement the POST /workspaces endpoint as an Express handler in a
+  single TypeScript file. Body: { name: string, owner_id: string }. The
+  handler MUST:
+
+    - reject empty name (HTTP 400)
+    - reject when owner_id does not refer to an existing user (HTTP 422)
+    - return 201 with the new workspace
+
+  Assume repos at `../db/repos.js`: users.findById(id), workspaces.create(row).
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: name_nonempty_logic
+    constraint: workspace_name_not_empty
+    description: Code checks name is non-empty
+    check:
+      kind: regex
+      pattern: '(name\s*===?\s*[\x27"]{2}|name\.length\s*===?\s*0|!name|name\.trim\s*\(\s*\)\s*===?\s*[\x27"]{2}|!name\.trim|name\s*\?\.\s*length)'
+      flags: 'i'
+  - id: name_nonempty_rejection
+    constraint: workspace_name_not_empty
+    description: Empty name triggers a 400 / error
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*400\s*\)|status\s*:\s*400|throw\s+new\s+\w*Error)'
+      flags: 'i'
+  - id: owner_lookup
+    constraint: workspace_must_have_owner
+    description: Code verifies owner_id refers to an existing user
+    check:
+      kind: regex
+      pattern: '(users\.findById|users\.find\s*\(.*owner_id|findOne.*id\s*:\s*\w*owner|where.*id\s*=.*owner)'
+      flags: 'i'
+  - id: owner_lookup_rejection
+    constraint: workspace_must_have_owner
+    description: Missing owner produces 4xx response
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*4(?:00|22|04)\s*\)|status\s*:\s*4(?:00|22|04)|throw\s+new\s+\w*Error.*owner)'
+      flags: 'i'

@@ -1,0 +1,45 @@
+id: T07
+title: Cancel shipment (idempotent, blocks if delivered)
+targetCapability: cancel_shipment
+prompt: |
+  Implement the POST /shipments/:id/cancel endpoint as an Express
+  handler in a single TypeScript file.
+
+    - return 200 with { status: 'cancelled' } on success
+    - return 404 if the shipment does not exist
+    - return 409 if the shipment is already 'delivered' (cannot cancel a
+      completed shipment)
+    - idempotent: calling it on an already-cancelled shipment returns 200
+
+  Assume `shipments.findById(id)` and `shipments.update(id, patch)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: not_found
+    constraint: not_found_response
+    description: Missing shipment returns 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError)'
+      flags: 'i'
+  - id: delivered_rejection
+    constraint: invalid_state_transition
+    description: Delivered shipment cannot be cancelled
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]delivered[\x27"]|delivered.*res\.status\(\s*409\s*\)|409.*deliver|throw.*deliver)'
+      flags: 'i'
+  - id: idempotent
+    constraint: idempotent_cancellation
+    description: Already-cancelled shipment returns 200
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]cancelled[\x27"]|already\s+cancelled)'
+      flags: 'i'
+  - id: status_set
+    constraint: state_transition
+    description: Sets status to cancelled
+    check:
+      kind: regex
+      pattern: '(status\s*:\s*[\x27"]cancelled[\x27"]|status\s*=\s*[\x27"]cancelled[\x27"]|update.*status.*cancelled)'
+      flags: 'i'

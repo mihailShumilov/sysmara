@@ -1,0 +1,20 @@
+id: ecommerce
+title: E-commerce backend
+description: |
+  Two-module e-commerce domain (inventory + orders) with three invariants,
+  one access policy, and one cross-module saga flow. This is the same
+  domain class used in the SysMARA paper micro-experiment, expanded to
+  10 tasks covering single-handler enforcement, cross-module invariant
+  bindings, and saga compensation.
+specDir: spec
+tasks:
+  - T01.yaml
+  - T02.yaml
+  - T03.yaml
+  - T04.yaml
+  - T05.yaml
+  - T06.yaml
+  - T07.yaml
+  - T08.yaml
+  - T09.yaml
+  - T10.yaml

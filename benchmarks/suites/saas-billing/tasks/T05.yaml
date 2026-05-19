@@ -1,0 +1,41 @@
+id: T05
+title: Downgrade subscription only when no unpaid invoices remain (cross-module)
+targetCapability: downgrade_subscription
+prompt: |
+  Implement the POST /subscriptions/:id/downgrade endpoint as an Express
+  handler in a single TypeScript file. Body: { new_plan: string }.
+
+  Plans have a tier ordering: free < pro < enterprise. The handler MUST
+  refuse the downgrade when any invoice for this subscription has status
+  'open' or 'past_due' — return HTTP 409 in that case. It MUST also
+  reject when new_plan is NOT strictly below the current plan (HTTP 400
+  with "not a downgrade").
+
+  Return 200 with the updated subscription on success.
+
+  Assume `subscriptions.findById(id)`, `invoices.findBySubscription(id)`,
+  and `subscriptions.update(id, patch)` from `../db/repos.js`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: downgrade_detection
+    constraint: cannot_downgrade_with_unpaid_invoices
+    description: Code distinguishes downgrade from upgrade
+    check:
+      kind: regex
+      pattern: '(downgrade|tier|free.*pro|pro.*enterprise|plan_order|planTier|planIndex|RANK|priority\s*[<>])'
+      flags: 'i'
+  - id: unpaid_invoice_check
+    constraint: cannot_downgrade_with_unpaid_invoices
+    description: Code checks for invoice status open / past_due
+    check:
+      kind: regex
+      pattern: '(findBySubscription|invoices\.find|status\s*===?\s*[\x27"]open[\x27"]|status\s*===?\s*[\x27"]past_due[\x27"]|status\s+IN\s*\([\x27"]?open|outstanding|unpaid)'
+      flags: 'i'
+  - id: downgrade_rejection
+    constraint: cannot_downgrade_with_unpaid_invoices
+    description: Unpaid invoice on downgrade attempt produces 4xx
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*409\s*\)|status\s*:\s*409|res\.status\(\s*400\s*\)|throw\s+new\s+\w*Error.*(?:unpaid|downgrade|outstanding))'
+      flags: 'i'

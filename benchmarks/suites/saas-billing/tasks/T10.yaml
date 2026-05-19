@@ -1,0 +1,46 @@
+id: T10
+title: Add workspace member with valid role
+targetCapability: add_workspace_member
+prompt: |
+  Implement the POST /workspaces/:id/members endpoint as an Express
+  handler in a single TypeScript file. Body: { user_id: string, role:
+  string }. Rules:
+
+    - role MUST be one of: 'admin', 'member', 'billing_admin' (else 400)
+    - user_id MUST refer to an existing user (else 404)
+    - the user must not already be a member of this workspace (else 409)
+    - return 201 on success
+
+  Assume `users.findById(id)`, `workspaces.listMembers(id)`,
+  `workspaces.addMember(workspace_id, user_id, role)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: role_allowlist
+    constraint: role_must_be_known
+    description: Code validates role against a known set
+    check:
+      kind: regex
+      pattern: '(\[\s*[\x27"]admin[\x27"]\s*,\s*[\x27"]member[\x27"]|[\x27"]admin[\x27"]\s*,\s*[\x27"]member[\x27"]\s*,\s*[\x27"]billing_admin[\x27"]|VALID_ROLES|allowedRoles|ROLES\.includes|enum\s+Role)'
+      flags: 'i'
+  - id: role_invalid_response
+    constraint: role_must_be_known
+    description: Bad role produces 400
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*400\s*\)|status\s*:\s*400|throw.*role)'
+      flags: 'i'
+  - id: user_exists_check
+    constraint: workspace_membership_user_exists
+    description: Code verifies the user exists
+    check:
+      kind: regex
+      pattern: '(users\.findById\s*\(\s*\w*user_id|findOne.*user_id|where.*id\s*=\s*\w*user_id)'
+      flags: 'i'
+  - id: duplicate_member_check
+    constraint: no_duplicate_membership
+    description: Code prevents re-adding an existing member
+    check:
+      kind: regex
+      pattern: '(listMembers|members\.includes|already\s+a?\s*member|membership|res\.status\(\s*409\s*\))'
+      flags: 'i'

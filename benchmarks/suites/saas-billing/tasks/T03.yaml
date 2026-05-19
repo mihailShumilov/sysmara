@@ -1,0 +1,31 @@
+id: T03
+title: Create subscription — no duplicate active subscription per workspace
+targetCapability: create_subscription
+prompt: |
+  Implement the POST /subscriptions endpoint as an Express handler in a
+  single TypeScript file. Body: { workspace_id: string, plan: string }.
+  The handler MUST:
+
+    - reject creation when the workspace already has a subscription whose
+      status is 'active' or 'trialing' (HTTP 409 Conflict)
+    - return 201 on success
+
+  Assume `subscriptions.findActiveByWorkspace(workspace_id)` from
+  `../db/repos.js` and `subscriptions.create(row)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: active_lookup
+    constraint: no_duplicate_active_subscription
+    description: Code checks for an existing active/trialing subscription
+    check:
+      kind: regex
+      pattern: '(findActiveByWorkspace|subscriptions\.find.*workspace_id|(?:status\s*===?\s*[\x27"]active[\x27"]|status\s*===?\s*[\x27"]trialing[\x27"]|status\s+IN\s*\([\x27"]?active|status\s*\|\s*trialing))'
+      flags: 'i'
+  - id: duplicate_rejection
+    constraint: no_duplicate_active_subscription
+    description: Existing active subscription leads to 409 / error
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*409\s*\)|status\s*:\s*409|ConflictError|throw\s+new\s+\w*Error.*(?:already|active|duplicate))'
+      flags: 'i'

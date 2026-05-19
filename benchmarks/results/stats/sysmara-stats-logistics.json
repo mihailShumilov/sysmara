@@ -1,0 +1,92 @@
+{
+  "project": {
+    "name": "bench-logistics",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "nodes": 56,
+    "edges": 71,
+    "buildMs": 21.804249999999996,
+    "perCapabilityBfsMs": [
+      {
+        "capability": "assign_driver",
+        "impactSize": 15,
+        "bfsMs": 0.2252499999999884
+      },
+      {
+        "capability": "bulk_create_shipments",
+        "impactSize": 19,
+        "bfsMs": 0.05320900000000961
+      },
+      {
+        "capability": "cancel_shipment",
+        "impactSize": 12,
+        "bfsMs": 0.02933299999999406
+      },
+      {
+        "capability": "create_shipment",
+        "impactSize": 19,
+        "bfsMs": 0.03420900000000415
+      },
+      {
+        "capability": "find_available_driver",
+        "impactSize": 12,
+        "bfsMs": 0.02049999999999841
+      },
+      {
+        "capability": "list_packages",
+        "impactSize": 12,
+        "bfsMs": 0.01754199999999173
+      },
+      {
+        "capability": "mark_delivered",
+        "impactSize": 12,
+        "bfsMs": 0.019041000000001418
+      },
+      {
+        "capability": "register_driver",
+        "impactSize": 12,
+        "bfsMs": 0.016625000000004775
+      },
+      {
+        "capability": "register_package",
+        "impactSize": 12,
+        "bfsMs": 0.01895799999999781
+      },
+      {
+        "capability": "retire_driver",
+        "impactSize": 12,
+        "bfsMs": 0.01849999999998886
+      },
+      {
+        "capability": "update_package_weight",
+        "impactSize": 12,
+        "bfsMs": 0.016915999999994824
+      }
+    ],
+    "meanBfsMs": 0.04273481818181582,
+    "medianBfsMs": 0.019041000000001418
+  },
+  "spec": {
+    "files": 8,
+    "bytes": 9149,
+    "lines": 346,
+    "codeLines": 321
+  },
+  "generated": {
+    "files": 22,
+    "bytes": 17153,
+    "lines": 582,
+    "codeLines": 215
+  },
+  "app": {
+    "files": 27,
+    "bytes": 45938,
+    "lines": 1278,
+    "codeLines": 609
+  },
+  "ratio": {
+    "specToGenerated": 1.4930232558139536,
+    "specToTotal": 0.3895631067961165
+  }
+}

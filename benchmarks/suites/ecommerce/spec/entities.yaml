@@ -1,0 +1,55 @@
+entities:
+  - name: product
+    description: A sellable item in the catalog
+    module: inventory
+    fields:
+      - name: id
+        type: string
+        required: true
+        description: Unique product identifier
+      - name: name
+        type: string
+        required: true
+        description: Display name
+      - name: price_cents
+        type: number
+        required: true
+        description: Price in cents (must be > 0)
+      - name: stock
+        type: number
+        required: true
+        description: Current stock count (must be >= 0)
+      - name: status
+        type: string
+        required: true
+        description: Product lifecycle status (active | discontinued)
+    invariants:
+      - price_must_be_positive
+      - stock_cannot_be_negative
+
+  - name: order
+    description: A customer order for one or more products
+    module: orders
+    fields:
+      - name: id
+        type: string
+        required: true
+        description: Unique order identifier
+      - name: product_id
+        type: string
+        required: true
+        description: Product being ordered
+      - name: quantity
+        type: number
+        required: true
+        description: Quantity ordered (must be >= 1)
+      - name: status
+        type: string
+        required: true
+        description: Order status (pending | confirmed | cancelled)
+      - name: created_at
+        type: date
+        required: true
+        description: Order creation timestamp
+    invariants:
+      - order_quantity_must_be_positive

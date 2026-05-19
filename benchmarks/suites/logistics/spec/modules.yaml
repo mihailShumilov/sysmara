@@ -1,0 +1,21 @@
+modules:
+  - name: warehouse
+    description: Package intake, weighing, and tracking
+    entities: [package]
+    capabilities: [register_package, update_package_weight, list_packages]
+    allowedDependencies: []
+    forbiddenDependencies: [shipping]
+
+  - name: fleet
+    description: Drivers and vehicles
+    entities: [driver]
+    capabilities: [register_driver, retire_driver, find_available_driver]
+    allowedDependencies: []
+    forbiddenDependencies: [shipping]
+
+  - name: shipping
+    description: Shipments composed of packages and drivers
+    entities: [shipment]
+    capabilities: [create_shipment, assign_driver, mark_delivered, cancel_shipment, bulk_create_shipments]
+    allowedDependencies: [warehouse, fleet]
+    forbiddenDependencies: []

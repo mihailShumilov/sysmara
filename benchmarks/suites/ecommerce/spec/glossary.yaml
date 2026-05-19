@@ -1,0 +1,7 @@
+glossary:
+  - term: product
+    definition: A sellable item in the inventory catalog with price and stock.
+  - term: order
+    definition: A customer request to purchase a quantity of one product.
+  - term: discontinued
+    definition: Product lifecycle state in which the product can no longer be ordered.

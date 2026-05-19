@@ -1,0 +1,26 @@
+id: T08
+title: Discontinue product (state transition)
+targetCapability: discontinue_product
+prompt: |
+  Implement the POST /products/:id/discontinue endpoint as an Express
+  handler in a single TypeScript file. It marks the product's status as
+  'discontinued'. The operation must be idempotent — calling it twice
+  must not error. Return 200 with { status: 'discontinued' } on success.
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: status_set_discontinued
+    constraint: state_transition
+    description: Code sets status to 'discontinued'
+    check:
+      kind: regex
+      pattern: '(status\s*:\s*[\x27"]discontinued[\x27"]|status\s*=\s*[\x27"]discontinued[\x27"]|update.*status.*[\x27"]discontinued[\x27"])'
+      flags: 'i'
+  - id: idempotent
+    constraint: idempotent_action
+    description: Code is safe to call repeatedly (either no-op when already discontinued or unconditional set)
+    check:
+      kind: regex
+      pattern: '(status\s*===?\s*[\x27"]discontinued[\x27"]|already\s+discontinued|status\s*!==?\s*[\x27"]discontinued[\x27"]|UPDATE.*SET\s+status)'
+      flags: 'i'

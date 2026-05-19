@@ -1,0 +1,107 @@
+{
+  "project": {
+    "name": "bench-saas-billing",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "nodes": 79,
+    "edges": 134,
+    "buildMs": 26.537667,
+    "perCapabilityBfsMs": [
+      {
+        "capability": "add_workspace_member",
+        "impactSize": 32,
+        "bfsMs": 0.29570799999999053
+      },
+      {
+        "capability": "cancel_subscription",
+        "impactSize": 32,
+        "bfsMs": 0.0625
+      },
+      {
+        "capability": "create_subscription",
+        "impactSize": 32,
+        "bfsMs": 0.05462500000000148
+      },
+      {
+        "capability": "create_user",
+        "impactSize": 32,
+        "bfsMs": 0.041916999999997984
+      },
+      {
+        "capability": "create_workspace",
+        "impactSize": 32,
+        "bfsMs": 0.046291999999994005
+      },
+      {
+        "capability": "downgrade_subscription",
+        "impactSize": 32,
+        "bfsMs": 0.05166700000000901
+      },
+      {
+        "capability": "generate_invoice",
+        "impactSize": 32,
+        "bfsMs": 0.04266699999999446
+      },
+      {
+        "capability": "get_invoice",
+        "impactSize": 32,
+        "bfsMs": 0.045541000000000054
+      },
+      {
+        "capability": "get_user",
+        "impactSize": 32,
+        "bfsMs": 0.0524159999999938
+      },
+      {
+        "capability": "get_workspace",
+        "impactSize": 32,
+        "bfsMs": 0.05804200000000037
+      },
+      {
+        "capability": "list_workspace_members",
+        "impactSize": 32,
+        "bfsMs": 0.05237499999999784
+      },
+      {
+        "capability": "transfer_workspace_owner",
+        "impactSize": 32,
+        "bfsMs": 0.04574999999999818
+      },
+      {
+        "capability": "upgrade_subscription",
+        "impactSize": 32,
+        "bfsMs": 0.0641250000000042
+      },
+      {
+        "capability": "void_invoice",
+        "impactSize": 32,
+        "bfsMs": 0.0507080000000002
+      }
+    ],
+    "meanBfsMs": 0.06888092857142729,
+    "medianBfsMs": 0.052021000000003426
+  },
+  "spec": {
+    "files": 8,
+    "bytes": 23181,
+    "lines": 813,
+    "codeLines": 758
+  },
+  "generated": {
+    "files": 28,
+    "bytes": 29380,
+    "lines": 936,
+    "codeLines": 378
+  },
+  "app": {
+    "files": 43,
+    "bytes": 76424,
+    "lines": 2047,
+    "codeLines": 1006
+  },
+  "ratio": {
+    "specToGenerated": 2.005291005291005,
+    "specToTotal": 0.5476878612716763
+  }
+}

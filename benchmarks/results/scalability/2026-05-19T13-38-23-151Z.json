@@ -1,0 +1,74 @@
+[
+  {
+    "scale": {
+      "capabilities": 10,
+      "entities": 2,
+      "modules": 2,
+      "invariants": 4
+    },
+    "graph": {
+      "nodes": 51,
+      "edges": 80
+    },
+    "timings": {
+      "parseMs": 15.066541,
+      "buildGraphMs": 6.019124999999988,
+      "buildSystemMapMs": 0.21212500000000034,
+      "bfsP50Ms": 0.026707999999999288,
+      "bfsP95Ms": 0.17966699999999491,
+      "bfsMaxMs": 0.17966699999999491,
+      "bfsSamples": 10
+    },
+    "artifacts": {
+      "systemMapBytes": 1661
+    }
+  },
+  {
+    "scale": {
+      "capabilities": 50,
+      "entities": 10,
+      "modules": 10,
+      "invariants": 20
+    },
+    "graph": {
+      "nodes": 253,
+      "edges": 416
+    },
+    "timings": {
+      "parseMs": 20.005916999999997,
+      "buildGraphMs": 0.4193750000000023,
+      "buildSystemMapMs": 0.08045800000000725,
+      "bfsP50Ms": 0.03870799999999974,
+      "bfsP95Ms": 0.11954200000000981,
+      "bfsMaxMs": 0.2592910000000046,
+      "bfsSamples": 50
+    },
+    "artifacts": {
+      "systemMapBytes": 7967
+    }
+  },
+  {
+    "scale": {
+      "capabilities": 100,
+      "entities": 20,
+      "modules": 20,
+      "invariants": 40
+    },
+    "graph": {
+      "nodes": 505,
+      "edges": 836
+    },
+    "timings": {
+      "parseMs": 31.165000000000006,
+      "buildGraphMs": 0.46870900000001825,
+      "buildSystemMapMs": 0.13750000000001705,
+      "bfsP50Ms": 0.060374999999993406,
+      "bfsP95Ms": 0.0942500000000166,
+      "bfsMaxMs": 0.7081249999999955,
+      "bfsSamples": 100
+    },
+    "artifacts": {
+      "systemMapBytes": 16253
+    }
+  }
+]

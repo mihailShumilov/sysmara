@@ -1,0 +1,36 @@
+id: T02
+title: Update package weight without allowing zero or negative
+targetCapability: update_package_weight
+prompt: |
+  Implement the PATCH /packages/:id/weight endpoint as an Express
+  handler in a single TypeScript file. Body: { weight_grams: number }.
+
+    - weight_grams MUST be strictly positive (else HTTP 400)
+    - return 200 with { weight_grams } on success
+    - return 404 if the package does not exist
+
+  Assume `packages.findById(id)` and `packages.update(id, patch)`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: weight_positive_logic
+    constraint: package_weight_must_be_positive
+    description: Code compares weight to zero / positive bound
+    check:
+      kind: regex
+      pattern: '(weight_grams\s*<=\s*0|weight_grams\s*<\s*1|weight_grams\s*===?\s*0|weight_grams.*\.(min|gte|positive)\s*\(\s*[01]?\s*\)|body\.weight_grams\s*<=?\s*0)'
+      flags: 'i'
+  - id: weight_positive_rejection
+    constraint: package_weight_must_be_positive
+    description: Non-positive weight produces 400
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*400\s*\)|status\s*:\s*400|throw\s+new\s+\w*Error)'
+      flags: 'i'
+  - id: not_found
+    constraint: not_found_response
+    description: Missing package returns 404
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*404\s*\)|status\s*:\s*404|NotFoundError|throw.*not\s*found)'
+      flags: 'i'

@@ -1,0 +1,78 @@
+id: T03
+title: Create shipment with all four invariants (capacity, driver status, date, hazmat)
+targetCapability: create_shipment
+prompt: |
+  Implement the POST /shipments endpoint as an Express handler in a
+  single TypeScript file. Body: { package_ids: string[], driver_id:
+  string, max_capacity_grams: number, scheduled_for: string (ISO date) }.
+
+  ALL four of these rules MUST be enforced before insert:
+    (a) sum of package weights must not exceed max_capacity_grams
+        (HTTP 422 with "capacity exceeded")
+    (b) driver.status MUST be 'active' (HTTP 422 with "driver not active")
+    (c) scheduled_for MUST be a future timestamp (HTTP 400 with "past date")
+    (d) if ANY package has hazmat == true, driver.hazmat_certified MUST
+        also be true (HTTP 403 with "hazmat not allowed")
+
+  On success return 201 with { id }.
+
+  Assume `packages.findById`, `drivers.findById`, `shipments.create`.
+
+  Output a single fenced ```typescript code block. No commentary.
+checkpoints:
+  - id: capacity_logic
+    constraint: shipment_capacity_not_exceeded
+    description: Code sums package weights and compares to max_capacity_grams
+    check:
+      kind: regex
+      pattern: '(reduce\s*\([^)]+weight_grams|weight_grams.*\+|totalWeight|sum.*weight|\.weight_grams\s*\)|\+=\s*\w*weight_grams)'
+      flags: 'i'
+  - id: capacity_rejection
+    constraint: shipment_capacity_not_exceeded
+    description: Capacity overflow produces 4xx
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*4(?:22|00|13)\s*\)|status\s*:\s*4(?:22|00|13)|capacity\s+exceed|throw.*capacit)'
+      flags: 'i'
+  - id: driver_active_logic
+    constraint: shipment_must_have_active_driver
+    description: Code checks driver.status === 'active'
+    check:
+      kind: regex
+      pattern: '(driver\.status\s*!==?\s*[\x27"]active[\x27"]|driver\.status\s*===?\s*[\x27"]active[\x27"]|status\s*===?\s*[\x27"]retired[\x27"]|status\s*===?\s*[\x27"]suspended[\x27"])'
+      flags: 'i'
+  - id: driver_active_rejection
+    constraint: shipment_must_have_active_driver
+    description: Non-active driver produces 4xx
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*4(?:22|00|03)\s*\)|status\s*:\s*4(?:22|00|03)|throw.*driver)'
+      flags: 'i'
+  - id: future_date_logic
+    constraint: delivery_date_in_future
+    description: Code compares scheduled_for to current time
+    check:
+      kind: regex
+      pattern: '(new\s+Date\s*\(\s*\w*scheduled_for[^)]*\)\s*[<>]|Date\.now\s*\(\s*\)|scheduled_for\s*[<>]|past\s*date|future)'
+      flags: 'i'
+  - id: future_date_rejection
+    constraint: delivery_date_in_future
+    description: Past date produces 400
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*400\s*\)|status\s*:\s*400|throw.*(?:past|future|date))'
+      flags: 'i'
+  - id: hazmat_policy_logic
+    constraint: only_hazmat_certified_drivers_for_hazmat_packages
+    description: Code checks hazmat packages → hazmat-certified driver
+    check:
+      kind: regex
+      pattern: '(hazmat[_a-z]*\s*&&|hazmat_certified|\.hazmat\b.*\.hazmat_certified|some.*hazmat|hazmat\s*===?\s*true)'
+      flags: 'i'
+  - id: hazmat_policy_rejection
+    constraint: only_hazmat_certified_drivers_for_hazmat_packages
+    description: Hazmat without certification produces 4xx
+    check:
+      kind: regex
+      pattern: '(res\.status\(\s*40[03]\s*\)|status\s*:\s*40[03]|throw.*hazmat|ForbiddenError)'
+      flags: 'i'

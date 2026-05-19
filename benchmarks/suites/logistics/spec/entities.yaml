@@ -1,0 +1,66 @@
+entities:
+  - name: package
+    description: A physical package awaiting shipment
+    module: warehouse
+    fields:
+      - name: id
+        type: string
+        required: true
+      - name: weight_grams
+        type: number
+        required: true
+      - name: hazmat
+        type: boolean
+        required: true
+      - name: status
+        type: string
+        required: true
+        description: warehouse | in_transit | delivered | cancelled
+    invariants:
+      - package_weight_must_be_positive
+
+  - name: driver
+    description: A driver who can be assigned to shipments
+    module: fleet
+    fields:
+      - name: id
+        type: string
+        required: true
+      - name: name
+        type: string
+        required: true
+      - name: status
+        type: string
+        required: true
+        description: active | retired | suspended
+      - name: hazmat_certified
+        type: boolean
+        required: true
+
+  - name: shipment
+    description: An outbound shipment carrying one or more packages
+    module: shipping
+    fields:
+      - name: id
+        type: string
+        required: true
+      - name: package_ids
+        type: string
+        required: true
+      - name: driver_id
+        type: string
+        required: true
+      - name: max_capacity_grams
+        type: number
+        required: true
+      - name: scheduled_for
+        type: date
+        required: true
+      - name: status
+        type: string
+        required: true
+        description: pending | in_transit | delivered | cancelled
+    invariants:
+      - shipment_capacity_not_exceeded
+      - shipment_must_have_active_driver
+      - delivery_date_in_future

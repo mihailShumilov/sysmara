@@ -1,0 +1,10 @@
+policies:
+  - name: only_hazmat_certified_drivers_for_hazmat_packages
+    description: Hazmat packages may only be assigned to hazmat-certified drivers
+    actor: dispatcher
+    capabilities: [create_shipment, bulk_create_shipments, assign_driver]
+    conditions:
+      - field: driver.hazmat_certified
+        operator: eq
+        value: 'true'
+    effect: allow

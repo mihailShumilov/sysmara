@@ -6,3 +6,11 @@ dist/
 coverage/
 .env
 .env.*
+!.env.example
+!benchmarks/.env.example
+benchmarks/.env
+
+# Benchmark per-suite build artefacts (regenerable via `sysmara build`)
+benchmarks/suites/*/app/
+benchmarks/suites/*/framework/
+benchmarks/suites/*/generated/

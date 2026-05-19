@@ -1,0 +1,188 @@
+capabilities:
+  - name: register_package
+    description: Register a new package in the warehouse with weight and hazmat flag
+    module: warehouse
+    entities: [package]
+    input:
+      - name: weight_grams
+        type: number
+        required: true
+      - name: hazmat
+        type: boolean
+        required: true
+    output:
+      - name: id
+        type: string
+        required: true
+    policies: []
+    invariants: [package_weight_must_be_positive]
+
+  - name: update_package_weight
+    description: Update a package's measured weight after re-weighing
+    module: warehouse
+    entities: [package]
+    input:
+      - name: package_id
+        type: string
+        required: true
+      - name: weight_grams
+        type: number
+        required: true
+    output:
+      - name: weight_grams
+        type: number
+        required: true
+    policies: []
+    invariants: [package_weight_must_be_positive]
+
+  - name: list_packages
+    description: List all packages in the warehouse
+    module: warehouse
+    entities: [package]
+    input: []
+    output:
+      - name: packages
+        type: array
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: register_driver
+    description: Add a new driver to the fleet
+    module: fleet
+    entities: [driver]
+    input:
+      - name: name
+        type: string
+        required: true
+      - name: hazmat_certified
+        type: boolean
+        required: true
+    output:
+      - name: id
+        type: string
+        required: true
+    policies: []
+    invariants: []
+
+  - name: retire_driver
+    description: Mark a driver as retired
+    module: fleet
+    entities: [driver]
+    input:
+      - name: driver_id
+        type: string
+        required: true
+    output:
+      - name: status
+        type: string
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: find_available_driver
+    description: Find an active driver (read-only)
+    module: fleet
+    entities: [driver]
+    input:
+      - name: hazmat_required
+        type: boolean
+        required: false
+    output:
+      - name: driver
+        type: driver
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: create_shipment
+    description: Create a shipment carrying one or more packages with a driver
+    module: shipping
+    entities: [shipment, package, driver]
+    input:
+      - name: package_ids
+        type: array
+        required: true
+      - name: driver_id
+        type: string
+        required: true
+      - name: max_capacity_grams
+        type: number
+        required: true
+      - name: scheduled_for
+        type: date
+        required: true
+    output:
+      - name: id
+        type: string
+        required: true
+    policies: [only_hazmat_certified_drivers_for_hazmat_packages]
+    invariants: [shipment_capacity_not_exceeded, shipment_must_have_active_driver, delivery_date_in_future]
+
+  - name: assign_driver
+    description: Reassign the driver of an existing pending shipment
+    module: shipping
+    entities: [shipment, driver]
+    input:
+      - name: shipment_id
+        type: string
+        required: true
+      - name: driver_id
+        type: string
+        required: true
+    output:
+      - name: driver_id
+        type: string
+        required: true
+    policies: [only_hazmat_certified_drivers_for_hazmat_packages]
+    invariants: [shipment_must_have_active_driver]
+
+  - name: mark_delivered
+    description: Mark a shipment as delivered
+    module: shipping
+    entities: [shipment]
+    input:
+      - name: shipment_id
+        type: string
+        required: true
+    output:
+      - name: status
+        type: string
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: cancel_shipment
+    description: Cancel a pending or in-transit shipment
+    module: shipping
+    entities: [shipment]
+    input:
+      - name: shipment_id
+        type: string
+        required: true
+    output:
+      - name: status
+        type: string
+        required: true
+    policies: []
+    invariants: []
+    idempotent: true
+
+  - name: bulk_create_shipments
+    description: Create multiple shipments atomically
+    module: shipping
+    entities: [shipment, package, driver]
+    input:
+      - name: items
+        type: array
+        required: true
+    output:
+      - name: shipment_ids
+        type: array
+        required: true
+    policies: [only_hazmat_certified_drivers_for_hazmat_packages]
+    invariants: [shipment_capacity_not_exceeded, shipment_must_have_active_driver]

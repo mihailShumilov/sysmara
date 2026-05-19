@@ -19,6 +19,7 @@ import {
   generateInvariantImpl,
   generateServiceImpl,
 } from './generators-impl.js';
+import { generateInvariantPropertyTest } from '../generators/invariant-property-tests.js';
 
 /**
  * A single scaffold file to be written to the app/ directory.
@@ -99,6 +100,16 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
       content: genInvariant(invariant),
       source: `invariant:${invariant.name}`,
     });
+    // Also emit a property test for this invariant. Tests live alongside
+    // the validator so they regenerate whenever the spec changes.
+    const entity = specs.entities.find((e) => e.name === invariant.entity);
+    if (entity) {
+      files.push({
+        path: `tests/invariants/${invariant.name}.property.test.ts`,
+        content: generateInvariantPropertyTest(invariant, entity),
+        source: `invariant:${invariant.name}:property-test`,
+      });
+    }
   }
 
   for (const mod of specs.modules) {

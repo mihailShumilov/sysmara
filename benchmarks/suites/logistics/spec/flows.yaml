@@ -1,0 +1,9 @@
+flows:
+  - name: shipment_dispatch
+    description: Create shipment, then mark packages as in_transit (compensate by cancelling)
+    trigger: create_shipment
+    module: shipping
+    steps:
+      - name: create_shipment
+        action: create_shipment
+        onFailure: abort

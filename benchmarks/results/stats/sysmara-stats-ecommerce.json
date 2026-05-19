@@ -1,0 +1,77 @@
+{
+  "project": {
+    "name": "bench-ecommerce",
+    "version": "1.0.0"
+  },
+  "graph": {
+    "nodes": 41,
+    "edges": 53,
+    "buildMs": 18.661500000000004,
+    "perCapabilityBfsMs": [
+      {
+        "capability": "add_product",
+        "impactSize": 13,
+        "bfsMs": 0.22825000000000273
+      },
+      {
+        "capability": "bulk_create_orders",
+        "impactSize": 14,
+        "bfsMs": 0.048292000000003554
+      },
+      {
+        "capability": "cancel_order",
+        "impactSize": 14,
+        "bfsMs": 0.03499999999999659
+      },
+      {
+        "capability": "create_order",
+        "impactSize": 14,
+        "bfsMs": 0.025041000000001645
+      },
+      {
+        "capability": "discontinue_product",
+        "impactSize": 13,
+        "bfsMs": 0.018084000000001765
+      },
+      {
+        "capability": "list_orders",
+        "impactSize": 9,
+        "bfsMs": 0.014875000000003524
+      },
+      {
+        "capability": "update_product",
+        "impactSize": 13,
+        "bfsMs": 0.016375000000010687
+      },
+      {
+        "capability": "update_stock",
+        "impactSize": 13,
+        "bfsMs": 0.01675000000000182
+      }
+    ],
+    "meanBfsMs": 0.05033337500000279,
+    "medianBfsMs": 0.021562500000001705
+  },
+  "spec": {
+    "files": 8,
+    "bytes": 7420,
+    "lines": 283,
+    "codeLines": 264
+  },
+  "generated": {
+    "files": 16,
+    "bytes": 12441,
+    "lines": 433,
+    "codeLines": 163
+  },
+  "app": {
+    "files": 20,
+    "bytes": 36514,
+    "lines": 1087,
+    "codeLines": 582
+  },
+  "ratio": {
+    "specToGenerated": 1.6196319018404908,
+    "specToTotal": 0.35436241610738256
+  }
+}

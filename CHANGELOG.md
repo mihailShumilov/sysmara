@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] — 2026-05-19
+
+### Added
+
+- **Benchmark harness (`sysmara benchmark`)** — reproducible measurement of architectural violation rate across three experimental conditions (PROMPT_ONLY, GRAPH_ONLY, GRAPH_AND_SCAFFOLD) and multiple LLM models. Adapters for Anthropic, OpenAI, and Google Gemini ship in `src/benchmarks/adapters/`. Each cell's prompt, response, and audit decision is captured under `benchmarks/results/<runId>/` so an independent reviewer can re-score from the raw artefacts. Subcommands: `benchmark list`, `benchmark run <suite>`, `benchmark audit <runDir>`, `benchmark summarize <runDir>`, `benchmark scalability`.
+- **Three benchmark suites** under `benchmarks/suites/`: `ecommerce` (2 modules, 8 capabilities, 3 invariants), `saas-billing` (3 modules, 15 capabilities, 8 invariants), `logistics` (3 modules, 11 capabilities, 4 invariants, 1 hazmat policy). 30 tasks total with deterministic audit rubrics.
+- **`sysmara stats`** — emits real "developer-tax" metrics for any SysMARA project: nodes/edges, YAML lines, generated TypeScript lines, scaffold lines, spec-to-total ratio, BFS impact-set p50/median latency per capability.
+- **Scalability harness (`sysmara benchmark scalability`)** — synthetic spec generator at configurable scales (10 / 50 / 100 / 500 / 1000 / 5000 capabilities), measuring parse, graph-build, system-map-build, and BFS latencies. Deterministic per scale.
+- **`sysmara generate python`** — emits a FastAPI + Pydantic scaffold from the same YAML spec format that drives the TypeScript scaffold. Demonstrates that the spec is language-agnostic; only the emitter is per-language.
+- **`sysmara generate tla`** — emits a TLA+ specification stub per saga flow for formal verification via TLC. Bridges the SysMARA graph to formal-methods tooling.
+- **Property-based invariant tests** — `sysmara build` now emits `app/tests/invariants/<name>.property.test.ts` files containing boundary-case tests derived from each invariant's rule pattern. Failing test = wrong validator body, even when the call site is present. Closes the "call site present ≠ logic correct" gap.
+- **`.env` loading for the benchmark harness** — credentials live in `benchmarks/.env` (gitignored). Template at `benchmarks/.env.example`.
+
+### Changed
+
+- CLI argument parser now treats bare `--flag` (no value, not followed by another argument) as a boolean flag set to `true`. Fixes silent dropping of trailing boolean flags such as `--dry-run`.
+
+## [0.8.3] — 2026-05-05
+
+### Fixed
+
+- **`sysmara db generate` and `db migrate` persist output to disk**: both commands previously logged "Generated N file(s)" but only returned content via `--json` — nothing was actually written. They now write to `database.outputDir` from `sysmara.config.yaml` (default `./app/database`), with `generatedDir` as fallback. The `--json` payload now also includes `outputDir` and the absolute `written` paths so callers can chain follow-up steps (e.g. running `psql` against the resulting file).
+
+### Added
+
+- **Smarter column-type inference for string fields in the sysmara-orm schema generator** — four additive heuristics, all gated to keep existing specs unchanged:
+  - Description-flagged JSON: if a `type: string` field's `description` mentions JSON, JSONB, `Record<…>`, or `T[]` arrays, emit `JSONB` (postgres) / `JSON` (mysql) instead of `VARCHAR(255)`
+  - Long-text by name: common names (`description`, `content`, `body`, `notes`, `comment`, `recommendation`, `summary`, `excerpt`, `bio`, `about`, `markdown`, `html`, `text`, `message`) and suffixes (`*_html`, `*_md`, `*_content`, `*_body`, `*_description`, `*_text`, `*_notes`) emit `TEXT`
+  - `maxLength` constraint sizing: `{ type: maxLength, value: 320 }` becomes `VARCHAR(320)` instead of always `VARCHAR(255)` — RFC-compliant emails fit
+  - `*_at` date promotion: fields declared as `type: date` whose name ends in `_at` become `TIMESTAMPTZ` on postgres and `DATETIME(3)` on mysql; SQLite still uses `TEXT`
+- 9 new generator tests pin the new behaviour and verify back-compat (short string fields without hints still emit `VARCHAR(255)`)
+- 4 new integration tests for `sysmara db generate` covering the happy path, the `generatedDir` fallback, and the `--json`-mode payload shape
+
 ## [0.8.0] — 2026-03-30
 
 ### Fixed

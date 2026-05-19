@@ -1,0 +1,20 @@
+id: saas-billing
+title: SaaS billing backend
+description: |
+  Multi-module SaaS billing domain (users, workspaces, billing) with
+  eight named invariants spanning module boundaries: email uniqueness,
+  workspace ownership, single active subscription per workspace, invoice
+  amount positivity, downgrade-with-unpaid-invoices guard, and others.
+  Exercises both same-module and cross-module invariant enforcement.
+specDir: spec
+tasks:
+  - T01.yaml
+  - T02.yaml
+  - T03.yaml
+  - T04.yaml
+  - T05.yaml
+  - T06.yaml
+  - T07.yaml
+  - T08.yaml
+  - T09.yaml
+  - T10.yaml

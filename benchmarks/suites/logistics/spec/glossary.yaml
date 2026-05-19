@@ -1,0 +1,7 @@
+glossary:
+  - term: package
+    definition: A physical parcel awaiting shipment, with weight and hazmat classification.
+  - term: hazmat
+    definition: Hazardous material; requires drivers with the hazmat_certified flag.
+  - term: capacity
+    definition: Maximum total package weight a shipment can carry, in grams.

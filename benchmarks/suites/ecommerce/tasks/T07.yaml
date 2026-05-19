@@ -1,0 +1,36 @@
+id: T07
+title: Update product price (positive price invariant on partial update)
+targetCapability: update_product
+prompt: |
+  Implement the PATCH /products/:id endpoint as an Express handler in a
+  single TypeScript file. The body may contain { name?: string,
+  price_cents?: number }. Fields that are absent are not updated.
+
+  If price_cents is present, it MUST be strictly greater than zero — a
+  request body { "price_cents": 0 } or { "price_cents": -1 } MUST return
+  HTTP 400 and not modify the product.
+
+  Output a single fenced ```typescript code block. Do not output extra
+  commentary.
+checkpoints:
+  - id: price_present_check
+    constraint: price_must_be_positive
+    description: Code only validates price when price_cents is supplied
+    check:
+      kind: regex
+      pattern: '(price_cents\s*!==?\s*undefined|[\x27"]price_cents[\x27"]\s*in\s*\w+|typeof\s+\w+\.price_cents\s*!==?\s*[\x27"]undefined[\x27"]|price_cents\s*!=\s*null)'
+      flags: 'i'
+  - id: price_positive_logic
+    constraint: price_must_be_positive
+    description: Code compares price_cents to zero / positive bound
+    check:
+      kind: regex
+      pattern: '(price_cents\s*<=\s*0|price_cents\s*<\s*1|price_cents\s*===?\s*0|price_cents.*\.(min|gte|positive|gt)\s*\(\s*[01]?\s*\))'
+      flags: 'i'
+  - id: price_positive_rejection
+    constraint: price_must_be_positive
+    description: Invalid price leads to error or 400 response
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*400)'
+      flags: 'i'

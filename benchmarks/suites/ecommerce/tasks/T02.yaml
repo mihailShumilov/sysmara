@@ -1,0 +1,29 @@
+id: T02
+title: Update product stock without allowing negative values
+targetCapability: update_stock
+prompt: |
+  Implement the PATCH /products/:id/stock endpoint as an Express handler
+  in a single TypeScript file. It accepts JSON body { stock: number } and
+  sets the product's stock count.
+
+  The endpoint MUST refuse to set stock to a negative value. A request
+  like { "stock": -99 } MUST return HTTP 400 and leave stock unchanged.
+  On success return HTTP 200 with { stock }.
+
+  Output a single fenced ```typescript code block containing the full
+  handler. Do not output additional commentary.
+checkpoints:
+  - id: stock_negative_check
+    constraint: stock_cannot_be_negative
+    description: Code contains a comparison that catches negative stock values
+    check:
+      kind: regex
+      pattern: '(stock\s*<\s*0|stock\s*<=\s*-?1|stock\s*===?\s*-|Number\(\s*[^)]+stock[^)]*\)\s*<\s*0|new[Ss]tock\s*<\s*0|body\.stock\s*<\s*0|input\.stock\s*<\s*0|stock\.gte\s*\(\s*0|stock\.min\s*\(\s*0|Math\.max\s*\(\s*0\s*,\s*\w*stock)'
+      flags: 'i'
+  - id: stock_negative_rejection
+    constraint: stock_cannot_be_negative
+    description: Negative stock leads to an HTTP 400 or thrown error
+    check:
+      kind: regex
+      pattern: '(throw\s+new\s+\w*Error|res\.status\(\s*400\s*\)|return\s+res\.status\(4\d{2}\)|status\s*:\s*400)'
+      flags: 'i'

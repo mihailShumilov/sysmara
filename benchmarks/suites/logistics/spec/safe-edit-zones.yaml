@@ -1,0 +1,9 @@
+safeEditZones:
+  - path: app/generated/**
+    zone: generated
+  - path: app/invariants/**
+    zone: human-review-only
+  - path: app/policies/**
+    zone: human-review-only
+  - path: app/capabilities/**
+    zone: editable

@@ -1,0 +1,21 @@
+invariants:
+  - name: price_must_be_positive
+    description: Product price must be strictly greater than zero
+    entity: product
+    rule: price_cents must be > 0
+    severity: error
+    enforcement: runtime
+
+  - name: stock_cannot_be_negative
+    description: Product stock count cannot become negative
+    entity: product
+    rule: stock must be >= 0 after any update or order placement
+    severity: error
+    enforcement: runtime
+
+  - name: order_quantity_must_be_positive
+    description: Order quantity must be strictly positive
+    entity: order
+    rule: quantity must be >= 1
+    severity: error
+    enforcement: runtime
