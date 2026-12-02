@@ -396,6 +396,45 @@ describe('FlowExecutor', () => {
       expect(result.errors.length).toBeGreaterThan(0);
       expect(result.errors[0]).toContain('nonexistent_cap');
     });
+
+    it('reports an unknown compensation on a step whose own onFailure is not compensate', () => {
+      const specs = makeTestSpecs();
+      specs.flows = [{
+        name: 'mixed_flow',
+        description: 'x',
+        trigger: 'create_user',
+        module: 'auth',
+        steps: [
+          // step1 aborts on its own failure, but its compensation still runs when step2 compensates
+          { name: 'step1', action: 'create_user', onFailure: 'abort', compensation: 'missing_undo' },
+          { name: 'step2', action: 'create_profile', onFailure: 'compensate', compensation: 'delete_profile' },
+        ],
+      }];
+
+      const result = new FlowExecutor(specs).validate('mixed_flow');
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toEqual([
+        'Step "step1" compensation references unknown capability "missing_undo"',
+      ]);
+      expect(result.capabilitiesRequired).toEqual(['create_user', 'missing_undo', 'create_profile', 'delete_profile']);
+    });
+
+    it('accepts a known compensation on a non-compensating step and lists it as required', () => {
+      const specs = makeTestSpecs();
+      specs.flows = [{
+        name: 'mixed_flow',
+        description: 'x',
+        trigger: 'create_user',
+        module: 'auth',
+        steps: [{ name: 'step1', action: 'create_user', onFailure: 'skip', compensation: 'delete_user' }],
+      }];
+
+      const result = new FlowExecutor(specs).validate('mixed_flow');
+
+      expect(result.valid).toBe(true);
+      expect(result.capabilitiesRequired).toEqual(['create_user', 'delete_user']);
+    });
   });
 
   describe('listFlows', () => {

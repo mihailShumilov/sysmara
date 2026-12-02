@@ -395,7 +395,9 @@ export class FlowExecutor {
         );
       }
 
-      if (step.onFailure === 'compensate' && step.compensation) {
+      // runCompensation() runs the compensation of every completed step, not
+      // just steps whose own onFailure is "compensate" — validate them all.
+      if (step.compensation) {
         capabilitiesRequired.push(step.compensation);
         if (!this.capabilityMap.has(step.compensation)) {
           errors.push(
