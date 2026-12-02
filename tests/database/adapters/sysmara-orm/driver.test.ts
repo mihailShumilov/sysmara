@@ -235,10 +235,77 @@ describe('InMemoryDriver', () => {
     expect((await driver.query('SELECT * FROM "todo"')).rows.map((r) => r.id)).toEqual(['t2']);
   });
 
-  it('ignores DELETE without a WHERE clause', async () => {
+  it('deletes every row for DELETE without a WHERE clause', async () => {
+    await seed('a', 'b');
+    expect((await driver.query('DELETE FROM "todo"')).rowCount).toBe(2);
+    expect((await driver.query('SELECT * FROM "todo"')).rows).toEqual([]);
+  });
+
+  it('deletes only rows matching every AND-ed condition', async () => {
+    await seed('a', 'b', 'a');
+    expect((await driver.query('DELETE FROM "todo" WHERE "title" = $1 AND "rank" = $2', ['a', 3])).rowCount).toBe(1);
+    expect((await driver.query('SELECT "id" FROM "todo"')).rows.map((r) => r.id)).toEqual(['t1', 't2']);
+  });
+
+  it('updates every row for UPDATE without a WHERE clause', async () => {
+    await seed('a', 'b');
+    const { rows, rowCount } = await driver.query('UPDATE "todo" SET "title" = $1 RETURNING *', ['z']);
+    expect(rowCount).toBe(2);
+    expect(rows.map((r) => r.title)).toEqual(['z', 'z']);
+    expect((await driver.query('SELECT "title" FROM "todo"')).rows).toEqual([{ title: 'z' }, { title: 'z' }]);
+  });
+
+  it('updates only rows matching every AND-ed condition', async () => {
+    await seed('a', 'b', 'a');
+    const { rowCount } = await driver.query('UPDATE "todo" SET "title" = $1 WHERE "title" = $2 AND "rank" = $3', ['z', 'a', 3]);
+    expect(rowCount).toBe(1);
+    expect((await driver.query('SELECT "title" FROM "todo" ORDER BY "rank"')).rows.map((r) => r.title)).toEqual(['a', 'b', 'z']);
+  });
+
+  it('throws for an UPDATE WHERE condition it cannot interpret', async () => {
     await seed('a');
-    expect((await driver.query('DELETE FROM "todo"')).rowCount).toBe(0);
-    expect((await driver.query('SELECT * FROM "todo"')).rows).toHaveLength(1);
+    await expect(driver.query('UPDATE "todo" SET "title" = $1 WHERE "rank" > $2', ['z', 0]))
+      .rejects.toThrow('InMemoryDriver cannot interpret WHERE condition: "rank" > $2');
+  });
+
+  it('throws for an UPDATE SET clause it cannot interpret', async () => {
+    await seed('a');
+    await expect(driver.query('UPDATE "todo" SET "rank" = "rank" + 1 WHERE "id" = $1', ['t1']))
+      .rejects.toThrow('InMemoryDriver cannot interpret SET clause: "rank" = "rank" + 1');
+  });
+
+  it('throws for a DELETE WHERE condition it cannot interpret', async () => {
+    await expect(driver.query('DELETE FROM "todo" WHERE "rank" < $1', [5]))
+      .rejects.toThrow('InMemoryDriver cannot interpret WHERE condition: "rank" < $1');
+  });
+
+  it('projects SELECT to the listed columns only', async () => {
+    await seed('a');
+    const { rows } = await driver.query('SELECT "id", "title" FROM "todo"');
+    expect(rows).toEqual([{ id: 't1', title: 'a' }]);
+  });
+
+  it('returns NULL for selected columns a row does not have', async () => {
+    await driver.query('INSERT INTO "todo" ("id") VALUES ($1)', ['t1']);
+    expect((await driver.query('SELECT "id", "title" FROM "todo"')).rows).toEqual([{ id: 't1', title: null }]);
+  });
+
+  it('returns every column for SELECT *', async () => {
+    await seed('a');
+    const [row] = (await driver.query('SELECT * FROM "todo"')).rows;
+    expect(Object.keys(row ?? {}).sort()).toEqual(['created_at', 'id', 'rank', 'title', 'updated_at']);
+  });
+
+  it('throws for a SELECT list that is not plain columns', async () => {
+    await expect(driver.query('SELECT COUNT(*) FROM "todo"'))
+      .rejects.toThrow('InMemoryDriver cannot interpret SELECT column: COUNT(*)');
+  });
+
+  it('returns copies so callers cannot mutate stored rows', async () => {
+    await seed('a');
+    const [row] = (await driver.query('SELECT * FROM "todo"')).rows;
+    if (row) row.title = 'mutated';
+    expect((await driver.query('SELECT "title" FROM "todo"')).rows).toEqual([{ title: 'a' }]);
   });
 });
 

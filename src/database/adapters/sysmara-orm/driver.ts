@@ -531,10 +531,11 @@ export class SqliteDriver implements DatabaseDriver {
 
 /**
  * The SELECT shape the in-memory driver understands. Capture groups:
- * 1 WHERE body, 2 ORDER BY column, 3 direction, 4 LIMIT token, 5 OFFSET token.
+ * 1 column list, 2 WHERE body, 3 ORDER BY column, 4 direction, 5 LIMIT token,
+ * 6 OFFSET token.
  */
 const SELECT_PATTERN = new RegExp(
-  '^\\s*SELECT\\s+.+?\\s+FROM\\s+["`]?\\w+["`]?' +
+  '^\\s*SELECT\\s+(.+?)\\s+FROM\\s+["`]?\\w+["`]?' +
     '(?:\\s+WHERE\\s+(.+?))?' +
     '(?:\\s+ORDER\\s+BY\\s+["`]?(\\w+)["`]?(?:\\s+(ASC|DESC))?)?' +
     '(?:\\s+LIMIT\\s+(\\$\\d+|\\d+))?' +
@@ -542,6 +543,15 @@ const SELECT_PATTERN = new RegExp(
     '\\s*;?\\s*$',
   'is',
 );
+
+/** UPDATE shape: 1 SET body, 2 optional WHERE body; trailing `RETURNING *` allowed. */
+const UPDATE_PATTERN = /^\s*UPDATE\s+["`]?\w+["`]?\s+SET\s+(.+?)(?:\s+WHERE\s+(.+?))?(?:\s+RETURNING\s+\*)?\s*;?\s*$/is;
+
+/** DELETE shape: 1 optional WHERE body. */
+const DELETE_PATTERN = /^\s*DELETE\s+FROM\s+["`]?\w+["`]?(?:\s+WHERE\s+(.+?))?\s*;?\s*$/is;
+
+/** A single `"col" = $N` comparison (WHERE condition or SET assignment). */
+const COLUMN_EQUALS_PARAM = /^\s*["`]?(\w+)["`]?\s*=\s*(\$\d+)\s*$/;
 
 /** Storage-class rank following SQLite ordering: NULL < numeric < text < other. */
 function sqlTypeRank(value: unknown): number {
@@ -664,30 +674,53 @@ export class InMemoryDriver implements DatabaseDriver {
     return value;
   }
 
+  /**
+   * Builds a row predicate from a WHERE body of AND-ed `"col" = $N` conditions.
+   * A missing WHERE body matches every row.
+   *
+   * @throws Error if a condition is not a plain equality against a placeholder
+   */
+  private wherePredicate(whereClause: string | undefined, sql: string, params: unknown[]): (row: Row) => boolean {
+    if (whereClause === undefined) return () => true;
+    const conditions = whereClause.split(/\s+AND\s+/i).map((cond) => {
+      const condMatch = COLUMN_EQUALS_PARAM.exec(cond);
+      if (!condMatch || condMatch[1] === undefined || condMatch[2] === undefined) {
+        throw new Error(`InMemoryDriver cannot interpret WHERE condition: ${cond.trim()}`);
+      }
+      return { field: condMatch[1], value: this.resolveParam(sql, params, condMatch[2]) };
+    });
+    return (row) => conditions.every(({ field, value }) => row[field] === value);
+  }
+
+  /**
+   * Parses a SELECT column list into column names, or `null` for `*`.
+   *
+   * @throws Error if an entry is not a plain (optionally quoted) column name
+   */
+  private parseColumns(list: string): string[] | null {
+    if (list.trim() === '*') return null;
+    return list.split(',').map((entry) => {
+      const colMatch = /^\s*["`]?(\w+)["`]?\s*$/.exec(entry);
+      if (colMatch?.[1] === undefined) {
+        throw new Error(`InMemoryDriver cannot interpret SELECT column: ${entry.trim()}`);
+      }
+      return colMatch[1];
+    });
+  }
+
   private handleSelect(tableName: string, sql: string, params: unknown[]): QueryResult {
     const parsed = SELECT_PATTERN.exec(sql);
-    if (!parsed) {
+    if (!parsed || parsed[1] === undefined) {
       throw new Error(
         `InMemoryDriver cannot interpret SQL: ${sql.trim()}. ` +
-          'Supported: SELECT ... FROM <table> [WHERE "col" = $N [AND ...]] ' +
+          'Supported: SELECT * | "col", ... FROM <table> [WHERE "col" = $N [AND ...]] ' +
           '[ORDER BY "col" [ASC|DESC]] [LIMIT n] [OFFSET n]',
       );
     }
-    const [, whereClause, orderColumn, orderDirection, limitToken, offsetToken] = parsed;
+    const [, columnList, whereClause, orderColumn, orderDirection, limitToken, offsetToken] = parsed;
+    const columns = this.parseColumns(columnList);
 
-    let rows = [...(this.tables.get(tableName) ?? [])];
-
-    if (whereClause !== undefined) {
-      for (const cond of whereClause.split(/\s+AND\s+/i)) {
-        const condMatch = /^\s*["`]?(\w+)["`]?\s*=\s*(\$\d+)\s*$/.exec(cond);
-        if (!condMatch || condMatch[1] === undefined || condMatch[2] === undefined) {
-          throw new Error(`InMemoryDriver cannot interpret WHERE condition: ${cond.trim()}`);
-        }
-        const field = condMatch[1];
-        const value = this.resolveParam(sql, params, condMatch[2]);
-        rows = rows.filter(r => r[field] === value);
-      }
-    }
+    let rows = (this.tables.get(tableName) ?? []).filter(this.wherePredicate(whereClause, sql, params));
 
     if (orderColumn !== undefined) {
       const sign = orderDirection?.toUpperCase() === 'DESC' ? -1 : 1;
@@ -698,7 +731,13 @@ export class InMemoryDriver implements DatabaseDriver {
     const limit = limitToken === undefined ? undefined : this.resolveCount(sql, params, limitToken, 'LIMIT');
     rows = rows.slice(offset, limit === undefined ? undefined : offset + limit);
 
-    return { rows, rowCount: rows.length };
+    const projected = rows.map((row): Row => {
+      if (columns === null) return { ...row };
+      const out: Row = {};
+      for (const column of columns) out[column] = row[column] ?? null;
+      return out;
+    });
+    return { rows: projected, rowCount: projected.length };
   }
 
   private handleInsert(tableName: string, sql: string, params: unknown[]): QueryResult {
@@ -730,39 +769,35 @@ export class InMemoryDriver implements DatabaseDriver {
     table.push(row);
     this.tables.set(tableName, table);
 
-    return { rows: [row], rowCount: 1 };
+    return { rows: [{ ...row }], rowCount: 1 };
   }
 
   private handleUpdate(tableName: string, sql: string, params: unknown[]): QueryResult {
     const table = this.tables.get(tableName) ?? [];
-
-    // Parse SET clause
-    const setMatch = sql.match(/SET\s+(.+?)\s+WHERE/i);
-    const whereMatch = sql.match(/WHERE\s+["`]?(\w+)["`]?\s*=\s*(\$\d+)/i);
-
-    if (setMatch?.[1] === undefined || whereMatch?.[1] === undefined || whereMatch[2] === undefined) {
-      return { rows: [], rowCount: 0 };
+    const parsed = UPDATE_PATTERN.exec(sql);
+    if (parsed?.[1] === undefined) {
+      throw new Error(
+        `InMemoryDriver cannot interpret SQL: ${sql.trim()}. ` +
+          'Supported: UPDATE <table> SET "col" = $N, ... [WHERE "col" = $N [AND ...]] [RETURNING *]',
+      );
     }
 
-    const idField = whereMatch[1];
-    const idValue = this.resolveParam(sql, params, whereMatch[2]);
-
-    const setClauses = setMatch[1].split(',').map(s => s.trim());
     const updates: Record<string, unknown> = {};
-
-    for (const clause of setClauses) {
-      const clauseMatch = clause.match(/["`]?(\w+)["`]?\s*=\s*(\$\d+)/);
-      if (clauseMatch?.[1] !== undefined && clauseMatch[2] !== undefined) {
-        updates[clauseMatch[1]] = this.resolveParam(sql, params, clauseMatch[2]);
+    for (const clause of parsed[1].split(',')) {
+      const clauseMatch = COLUMN_EQUALS_PARAM.exec(clause);
+      if (!clauseMatch || clauseMatch[1] === undefined || clauseMatch[2] === undefined) {
+        throw new Error(`InMemoryDriver cannot interpret SET clause: ${clause.trim()}`);
       }
+      updates[clauseMatch[1]] = this.resolveParam(sql, params, clauseMatch[2]);
     }
 
+    const matches = this.wherePredicate(parsed[2], sql, params);
     const updatedRows: Row[] = [];
     for (const row of table) {
-      if (row[idField] === idValue) {
+      if (matches(row)) {
         Object.assign(row, updates);
         row.updated_at = new Date().toISOString();
-        updatedRows.push(row);
+        updatedRows.push({ ...row });
       }
     }
 
@@ -771,18 +806,19 @@ export class InMemoryDriver implements DatabaseDriver {
 
   private handleDelete(tableName: string, sql: string, params: unknown[]): QueryResult {
     const table = this.tables.get(tableName) ?? [];
-    const whereMatch = sql.match(/WHERE\s+["`]?(\w+)["`]?\s*=\s*(\$\d+)/i);
+    const parsed = DELETE_PATTERN.exec(sql);
+    if (!parsed) {
+      throw new Error(
+        `InMemoryDriver cannot interpret SQL: ${sql.trim()}. ` +
+          'Supported: DELETE FROM <table> [WHERE "col" = $N [AND ...]]',
+      );
+    }
 
-    if (whereMatch?.[1] === undefined || whereMatch[2] === undefined) return { rows: [], rowCount: 0 };
-
-    const field = whereMatch[1];
-    const value = this.resolveParam(sql, params, whereMatch[2]);
-
-    const before = table.length;
-    const remaining = table.filter(r => r[field] !== value);
+    const matches = this.wherePredicate(parsed[1], sql, params);
+    const remaining = table.filter((row) => !matches(row));
     this.tables.set(tableName, remaining);
 
-    return { rows: [], rowCount: before - remaining.length };
+    return { rows: [], rowCount: table.length - remaining.length };
   }
 }
 
