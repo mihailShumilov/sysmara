@@ -467,7 +467,7 @@ invariants:
 - **`sysmara benchmark scalability`** — deterministic synthetic generator + measurement sweep from 10 to 5,000 capabilities
 - **`sysmara generate python`** — FastAPI/Pydantic scaffold from the same YAML spec (multi-language emission)
 - **`sysmara generate tla`** — TLA+ stub per saga flow for formal verification with TLC
-- **Property-based invariant tests** — `sysmara build` now emits `app/tests/invariants/*.property.test.ts` with boundary cases derived from each invariant's rule pattern
+- **Property-based invariant tests (opt-in)** — `sysmara build --property-tests` (or `scaffold.propertyTests: true` in `sysmara.config.yaml`) emits `app/tests/invariants/*.property.test.ts` with boundary cases derived from each invariant's rule pattern. Off by default; emitted files are in the `editable` zone and never overwritten
 - Spec parsing and validation with Zod schemas
 - Cross-reference validation engine
 - System graph generation (nodes + typed edges)
@@ -528,6 +528,7 @@ sysmara add <type> <name>
 
 # Parse, validate, build graph, compile, and diagnose
 sysmara build
+sysmara build --property-tests   # also emit app/tests/invariants/*.property.test.ts (opt-in)
 
 # Build system-graph.json and system-map.json
 sysmara graph
@@ -561,6 +562,7 @@ sysmara db status      # show migration status
 
 # Generate starter app/ implementation files from specs (skip existing)
 sysmara scaffold
+sysmara scaffold --property-tests   # include property-based invariant tests (opt-in)
 
 # Start the server with auto-wired routes
 sysmara start

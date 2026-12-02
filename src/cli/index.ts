@@ -52,7 +52,8 @@ Commands:
                                Create a new project with DB, Docker, env, package.json, README
   add <type> <name>            Add entity, capability, policy, invariant, module, or flow
   validate                     Validate all specs
-  build                        Full build: validate, graph, compile, diagnose
+  build [--property-tests]     Full build: validate, graph, compile, diagnose
+                               (--property-tests also emits app/tests/invariants/*.property.test.ts)
   graph                        Generate system-graph.json and system-map.json
   compile                      Run capability compiler
   doctor                       Comprehensive system health check
@@ -68,7 +69,7 @@ Commands:
   flow validate <name>         Validate a flow (check capabilities exist)
   flow run <name> --input <j>  Execute a flow with JSON input
   flow log                     Show execution log summary
-  scaffold                     Generate starter app/ files from specs (skip existing)
+  scaffold [--property-tests]  Generate starter app/ files from specs (skip existing)
   start [--port N] [--host H] [--no-schema]
                                Start the server with auto-wired routes from specs
   stats [--json]               Show developer-tax stats (graph size, YAML LOC, BFS latency)
@@ -89,6 +90,18 @@ Options:
   --json                       Output in JSON format (where supported)
   --version, -v                Show version`;
   console.log(help.trim());
+}
+
+/**
+ * Resolve the `--property-tests` / `--no-property-tests` CLI flags. Returns
+ * undefined when neither is given so the config key (or the default, false)
+ * decides.
+ */
+function parsePropertyTestsFlag(flags: Record<string, string>): boolean | undefined {
+  if (flags['no-property-tests'] !== undefined) return false;
+  const v = flags['property-tests'];
+  if (v === undefined) return undefined;
+  return v !== 'false';
 }
 
 /**
@@ -180,7 +193,10 @@ async function main(): Promise<void> {
       case 'build': {
         const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
         const noImpl = flags['no-implement'] !== undefined;
-        await commandBuild(cwd, config, jsonMode, { implement: !noImpl });
+        await commandBuild(cwd, config, jsonMode, {
+          implement: !noImpl,
+          propertyTests: parsePropertyTestsFlag(flags),
+        });
         break;
       }
 
@@ -289,7 +305,9 @@ async function main(): Promise<void> {
 
       case 'scaffold': {
         const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandScaffold(cwd, config, jsonMode);
+        await commandScaffold(cwd, config, jsonMode, {
+          propertyTests: parsePropertyTestsFlag(flags),
+        });
         break;
       }
 

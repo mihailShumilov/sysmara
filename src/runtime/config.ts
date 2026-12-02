@@ -53,7 +53,7 @@ export function resolveConfig(configPath?: string): SysmaraConfig {
       // Only pick known config keys
       const knownKeys: Array<keyof SysmaraConfig> = [
         'name', 'version', 'specDir', 'appDir', 'frameworkDir',
-        'generatedDir', 'port', 'host', 'logLevel', 'database',
+        'generatedDir', 'port', 'host', 'logLevel', 'database', 'scaffold',
       ];
 
       for (const key of knownKeys) {

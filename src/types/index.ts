@@ -547,6 +547,17 @@ export interface SysmaraConfig {
   host: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   database?: DatabaseConfig;
+  scaffold?: ScaffoldConfig;
+}
+
+/**
+ * Scaffold configuration section within `sysmara.config.yaml`.
+ *
+ * @property propertyTests - When true, `sysmara build` / `sysmara scaffold` also emit
+ *   property-based invariant tests into `app/tests/invariants/`. Default: false.
+ */
+export interface ScaffoldConfig {
+  propertyTests?: boolean;
 }
 
 /**

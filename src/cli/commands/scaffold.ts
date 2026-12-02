@@ -58,6 +58,7 @@ export async function commandScaffold(
   cwd: string,
   config: SysmaraConfig,
   jsonMode: boolean,
+  options?: { propertyTests?: boolean },
 ): Promise<ScaffoldResult> {
   const specDir = path.resolve(cwd, config.specDir);
   const appDir = path.resolve(cwd, config.appDir);
@@ -78,7 +79,8 @@ export async function commandScaffold(
     process.exit(1);
   }
 
-  const { files } = scaffoldSpecs(result.specs);
+  const propertyTests = options?.propertyTests ?? config.scaffold?.propertyTests ?? false;
+  const { files } = scaffoldSpecs(result.specs, { propertyTests });
 
   const written: string[] = [];
   const skipped: string[] = [];

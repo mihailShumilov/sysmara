@@ -54,7 +54,7 @@ async function writeFile(filePath: string, content: string): Promise<void> {
  * @param jsonMode - When `true`, outputs machine-readable JSON instead of human-friendly text.
  * @throws Exits the process with code 1 if parsing fails or diagnostics contain errors.
  */
-export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode: boolean, options?: { implement?: boolean }): Promise<void> {
+export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode: boolean, options?: { implement?: boolean; propertyTests?: boolean }): Promise<void> {
   const specDir = path.resolve(cwd, config.specDir);
   const frameworkDir = path.resolve(cwd, config.frameworkDir);
   const generatedDir = path.resolve(cwd, config.generatedDir);
@@ -141,7 +141,8 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   if (!jsonMode) console.log('\n  Scaffolding app/ stubs...');
   const appDir = path.resolve(cwd, config.appDir);
   const implement = options?.implement ?? true;
-  const scaffold = scaffoldSpecs(specs, { implement });
+  const propertyTests = options?.propertyTests ?? config.scaffold?.propertyTests ?? false;
+  const scaffold = scaffoldSpecs(specs, { implement, propertyTests });
   let scaffoldWritten = 0;
   let scaffoldSkipped = 0;
 

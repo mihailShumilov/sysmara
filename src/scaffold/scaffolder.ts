@@ -47,9 +47,14 @@ export interface ScaffoldOutput {
  * Options for scaffold generation.
  *
  * @property implement - When true, generate working implementations instead of TODO stubs.
+ * @property propertyTests - When true, also emit one property-based test per invariant at
+ *   `tests/invariants/<name>.property.test.ts` (relative to appDir). Opt-in; default false,
+ *   so user apps do not receive test files they did not ask for. Emitted files carry the
+ *   `editable` edit-zone header like every other scaffolded file.
  */
 export interface ScaffoldOptions {
   implement?: boolean;
+  propertyTests?: boolean;
 }
 
 /**
@@ -63,6 +68,7 @@ export interface ScaffoldOptions {
 export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {}): ScaffoldOutput {
   const files: ScaffoldFile[] = [];
   const impl = options.implement ?? false;
+  const emitPropertyTests = options.propertyTests ?? false;
 
   const genEntity = impl ? generateEntityImpl : generateEntityStub;
   const genCapability = impl ? generateCapabilityImpl : generateCapabilityStub;
@@ -100,8 +106,10 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
       content: genInvariant(invariant),
       source: `invariant:${invariant.name}`,
     });
-    // Also emit a property test for this invariant. Tests live alongside
-    // the validator so they regenerate whenever the spec changes.
+    // Optionally emit a property test for this invariant (opt-in via
+    // `propertyTests`). Like all scaffold output it is written once into
+    // the editable zone and never overwritten.
+    if (!emitPropertyTests) continue;
     const entity = specs.entities.find((e) => e.name === invariant.entity);
     if (entity) {
       files.push({

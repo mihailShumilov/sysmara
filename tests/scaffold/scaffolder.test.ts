@@ -53,6 +53,60 @@ describe('scaffoldSpecs', () => {
     expect(paths).toContain('services/auth.ts');
   });
 
+  describe('property tests (opt-in)', () => {
+    const specsWithInvariant = () =>
+      makeSpecs({
+        entities: [
+          {
+            name: 'product',
+            description: 'A product',
+            module: 'catalog',
+            fields: [
+              { name: 'id', type: 'string', required: true },
+              { name: 'price_cents', type: 'number', required: true },
+            ],
+          },
+        ],
+        invariants: [
+          { name: 'price_must_be_positive', description: 'Price > 0', entity: 'product', rule: 'price_cents must be greater than 0', severity: 'error', enforcement: 'runtime' },
+        ],
+      });
+
+    it('does not emit property tests by default', () => {
+      const result = scaffoldSpecs(specsWithInvariant());
+      expect(result.files.some((f) => f.path.startsWith('tests/'))).toBe(false);
+      expect(result.files.some((f) => f.source.endsWith(':property-test'))).toBe(false);
+    });
+
+    it('does not emit property tests when propertyTests is false', () => {
+      const result = scaffoldSpecs(specsWithInvariant(), { propertyTests: false });
+      expect(result.files.map((f) => f.path)).not.toContain('tests/invariants/price_must_be_positive.property.test.ts');
+    });
+
+    it('emits one property test per invariant when propertyTests is true', () => {
+      const result = scaffoldSpecs(specsWithInvariant(), { propertyTests: true });
+      const test = result.files.find((f) => f.path === 'tests/invariants/price_must_be_positive.property.test.ts');
+      expect(test).toBeDefined();
+      expect(test!.source).toBe('invariant:price_must_be_positive:property-test');
+      // Declares its edit zone like every other scaffolded file.
+      expect(test!.content).toContain('Edit Zone: editable');
+    });
+
+    it('skips property tests for invariants whose entity is unknown', () => {
+      const specs = specsWithInvariant();
+      specs.invariants[0]!.entity = 'missing_entity';
+      const result = scaffoldSpecs(specs, { propertyTests: true });
+      expect(result.files.some((f) => f.path.startsWith('tests/'))).toBe(false);
+    });
+
+    it('works together with implement mode', () => {
+      const result = scaffoldSpecs(specsWithInvariant(), { implement: true, propertyTests: true });
+      expect(result.files.map((f) => f.path)).toEqual(
+        expect.arrayContaining(['invariants/price_must_be_positive.ts', 'tests/invariants/price_must_be_positive.property.test.ts']),
+      );
+    });
+  });
+
   it('returns empty files array for empty specs', () => {
     const result = scaffoldSpecs(makeSpecs());
     expect(result.files).toHaveLength(0);
