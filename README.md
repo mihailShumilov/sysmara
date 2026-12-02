@@ -93,7 +93,9 @@ npx @sysmara/core init --db postgresql --orm sysmara-orm
 
 This creates the full project structure: YAML specs, database config, Docker environment (`docker-compose.yml`, `Dockerfile`), environment files (`.env.example`, `.env.local`), and `.gitignore`.
 
-Options: `--db` (postgresql/mysql/sqlite), `--orm` (sysmara-orm/prisma/drizzle/typeorm).
+Options: `--db` (`postgresql`/`mysql`/`sqlite`; `pg` and `postgres` are accepted as aliases for `postgresql`), `--orm` (`sysmara-orm`/`prisma`/`drizzle`/`typeorm`), `--no-implement` (scaffold TODO stubs instead of working handlers). Unknown `--db` or `--orm` values are rejected with an error.
+
+`sysmara.config.yaml` is validated on every command. A missing file means defaults are used; malformed YAML, an unknown `database.adapter` / `database.provider`, or a wrongly typed key (e.g. `port: "abc"`) stops the command with an error naming the file and the offending key.
 
 ### Build and start
 
@@ -274,7 +276,7 @@ SysMARA ORM is an AI-native ORM built from the ground up for agent workflows —
 }
 ```
 
-AI agents can read this log to understand what the system is doing — not guess from opaque ORM internals.
+AI agents can read this log to understand what the system is doing — not guess from opaque ORM internals. The in-memory log keeps the most recent 1000 entries (oldest dropped first); change the cap with `new SysmaraORM(dbConfig, specs, { operationLogMaxEntries: 5000 })`.
 
 **Impact-aware migrations.** Before applying a migration, the engine runs impact analysis and shows which capabilities and invariants are affected:
 
@@ -307,7 +309,7 @@ const users = await repo.findMany({ role: "admin" });
 await repo.update(found.id, { role: "member" });
 await repo.delete(found.id);
 
-// Read operation log
+// Read operation log (most recent entries, capped at 1000 by default)
 const log = orm.getOperationLog();
 
 await orm.disconnect();     // close connection
@@ -457,7 +459,7 @@ invariants:
     message: A user with this email already exists
 ```
 
-## v0.8.0 Status
+## v0.8.3 Status
 
 ### Production-Ready
 
@@ -473,12 +475,14 @@ invariants:
 - Safe edit zone validation
 - HTTP runtime with typed handlers and **header-based actor extraction** (`X-Actor-Id`, `X-Actor-Roles`)
 - Change Plan Protocol with risk classification and impact analysis
-- CLI commands: init, add, build, graph, compile, scaffold, start, doctor, explain, impact, plan, check boundaries, db, flow
+- CLI commands: init, add, validate, build, graph, compile, scaffold, start, doctor, explain, impact, plan, check boundaries, db, flow
 - **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server
 - **Real database drivers** — PostgreSQL (`pg`), MySQL (`mysql2`), SQLite (`better-sqlite3`), in-memory fallback
 - **Server entry point generation** — `sysmara build` generates `app/server.ts` with all routes wired (including status-transition and association routes)
-- **Proper error mapping** — policy violations return 403, not found returns 404, validation returns 400
-- **Pagination** — list handlers support `?limit=N&offset=N&order_by=field&order_dir=ASC|DESC` (default limit 50)
+- **Proper error mapping** — policy violations return 403, not found returns 404, validation returns 400, oversized request bodies return 413 (in both `sysmara start` and generated handlers)
+- **Pagination** — list handlers support `?limit=N&offset=N&order_by=field&order_dir=asc|desc` (default limit 50); `order_dir` is case-insensitive, and an invalid direction or a non-integer/negative `limit`/`offset` returns 400
+- **Request limits** — request bodies are capped at 1 MiB by default (`maxBodySize` server option)
+- **Validated configuration** — `sysmara.config.yaml`, including the `database` section, is checked against a schema
 - **tsconfig.json generation** — `sysmara init` generates a TypeScript config out of the box
 - Database adapter interface and registry
 - Prisma adapter (schema + repository generation)
@@ -512,19 +516,21 @@ Requires Node.js 20 or later.
 ```bash
 # Initialize a new project with example specs, tsconfig.json, Docker, env files
 sysmara init
-sysmara init --db postgresql --orm sysmara-orm
+sysmara init --db postgresql --orm sysmara-orm   # --db: postgresql|mysql|sqlite (pg, postgres = postgresql)
+sysmara init --db sqlite --no-implement          # scaffold TODO stubs instead of working handlers
 
 # Add a spec (entity, capability, policy, invariant, module, flow)
 sysmara add <type> <name>
 
-# Parse, validate, build graph, compile, and diagnose
+# Parse and cross-validate all specs
+sysmara validate
+
+# Parse, validate, build graph, compile, scaffold, and diagnose
 sysmara build
+sysmara build --no-implement   # scaffold TODO stubs instead of working handlers
 
 # Build system-graph.json and system-map.json
 sysmara graph
-
-# Run diagnostics and output report
-sysmara diagnose
 
 # Run the capability compiler
 sysmara compile
@@ -564,9 +570,12 @@ sysmara flow validate <name>             # validate a flow
 sysmara flow run <name> --input <json>   # execute a flow
 sysmara flow log                         # show execution log summary
 
-# Show help
+# Show help / version
 sysmara help
+sysmara --version
 ```
+
+Most commands accept `--json` for machine-readable output.
 
 ## API
 
@@ -637,15 +646,23 @@ await orm.disconnect();
 ### Runtime Server
 
 ```typescript
-import { SysmaraServer, Router } from '@sysmara/core';
+import { SysmaraServer, NotFoundError } from '@sysmara/core';
 
-const router = new Router();
-router.get('/health', async () => ({ status: 'ok' }));
+const server = new SysmaraServer({
+  port: 3000,
+  maxBodySize: 512 * 1024, // bytes; default 1 MiB, larger bodies get HTTP 413
+});
 
-const server = new SysmaraServer({ port: 3000 });
-server.use(router);
+server.get('/users/:id', 'get_user', async (ctx) => {
+  const user = await findUser(ctx.params.id);
+  if (!user) throw new NotFoundError('user not found'); // → HTTP 404
+  return user;
+});
+
 await server.start();
 ```
+
+Throw `NotFoundError` (404), `ValidationError` / `BadRequestError` (400), `ForbiddenError` (403) or `PayloadTooLargeError` (413) from handlers; any other `SysmaraError` uses its own status code, and unknown errors become 500.
 
 ## License
 

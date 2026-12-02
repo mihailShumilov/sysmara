@@ -5,14 +5,72 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.0] — 2026-03-30
+## [Unreleased]
+
+### Fixed
+
+- **SQL injection via `order_dir`**: the SysMARA ORM query builder interpolated the sort direction into `ORDER BY` unchecked, and it came straight from `?order_dir=` in `sysmara start` and generated list handlers. The direction is now whitelisted (`asc`/`desc`, case-insensitive); anything else raises `ValidationError` (HTTP 400)
+- **Pagination parameters**: `limit`/`offset` that are not non-negative integers (e.g. `?limit=abc`, `?offset=-5`) now return HTTP 400 instead of reaching the database as `NaN`, in `sysmara start`, generated list handlers, and `CapabilityQueryBuilder.select()`
+- **`build --no-implement` produced an app that did not compile**: the generated `app/server.ts` imports `setOrm` from every capability handler, but TODO stubs did not export it. Stubs now export `setOrm` and keep the injected ORM for later use; implement-mode output is unchanged
+- **`--db` help text**: help advertised `--db <pg|mysql|sqlite>` although `init` only understood `postgresql`. Help now shows `postgresql|mysql|sqlite`, and `pg`/`postgres` are accepted as aliases
+- **Unknown CLI flag values were silently cast**: unknown `--db` / `--orm` values and invalid `start --port` values now fail with a clear error
+- **`sysmara --version` reported 0.8.0**: the CLI now reads its version from the package's `package.json` at runtime
+- **Config errors were swallowed**: `resolveConfig()` ignored every error and fell back to defaults. Only a missing (ENOENT) or empty `sysmara.config.yaml` yields defaults now; unreadable files, malformed YAML, non-mapping documents and schema violations throw `ConfigError` naming the file and the offending keys, with the underlying error as `cause`
+- **`sysmara start` sent errors with HTTP 200**: missing required input, a missing `id` parameter and unknown records now return 400 `VALIDATION_ERROR`, 400 `BAD_REQUEST` and 404 `NOT_FOUND` respectively
+- **Unbounded request bodies**: `SysmaraServer` now caps request bodies (default 1 MiB) and answers 413 `PAYLOAD_TOO_LARGE`, stops reading and closes the connection when the limit is exceeded
+- **Unbounded operation log**: the ORM operation log is now a ring buffer that keeps the most recent 1000 entries by default
+- **Generated `app/server.ts` failed to typecheck** against `config.database` because `DatabaseConfig.adapter`/`provider` were typed as `string`
+- `examples/ai-prompts/blog-platform/sysmara.config.yaml` used nested `paths:`/`server:` keys that were never read; it now uses the supported flat format
+
+### Added
+
+- `ServerOptions.maxBodySize` and `DEFAULT_MAX_BODY_SIZE`; `PayloadTooLargeError` (HTTP 413)
+- `ConfigError` (with `filePath` and `issues`) and `databaseConfigSchema`; `sysmaraConfigSchema` now includes the optional `database` section (`adapter`, `provider`, `connectionString`, `outputDir`)
+- `normalizeOrderDirection()` and the `OrderDirection` type
+- `OperationLog` options (`maxEntries`, `Infinity` for unbounded), `OperationLog.getDroppedCount()`, `DEFAULT_OPERATION_LOG_MAX_ENTRIES`; `SysmaraORM` accepts a third `options` argument (`{ operationLogMaxEntries }`) and exposes `getOperationLogCapacity()`
+- `sysmara help` documents `build [--no-implement]`
+
+### Changed
+
+- `resolveConfig()` validates the merged configuration with zod and throws `ConfigError` instead of silently using defaults
+- `DatabaseConfig.adapter` and `DatabaseConfig.provider` are typed as `AdapterName` and `DatabaseProvider` (both types now live in the core types module and are still re-exported from the database module)
+- `CapabilityQueryBuilder.select()` and `SysmaraRepository.findMany()` accept lowercase `orderDir` values and throw `ValidationError` for invalid `orderDir`, `limit` or `offset`
+- `OperationLog.size()` and `getAll()` reflect only the retained entries (at most `maxEntries`)
+
+## [0.8.3] — 2026-05-05
+
+### Added
+
+- **Smarter column-type inference for string fields** in the SysMARA ORM schema generator (SQLite output unchanged):
+  - `type: string` fields whose description mentions JSON, JSONB, `Record<…>` or `T[]` become `JSONB` (PostgreSQL) / `JSON` (MySQL)
+  - Long-text names (`description`, `content`, `body`, `notes`, `summary`, `bio`, `message`, …) and suffixes (`*_html`, `*_md`, `*_content`, `*_body`, `*_description`, `*_text`, `*_notes`) become `TEXT` instead of `VARCHAR(255)`
+  - A `maxLength` constraint sizes the column, e.g. `VARCHAR(320)`
+  - `type: date` fields named `*_at` (including `created_at`, `updated_at`, `deleted_at`) become `TIMESTAMPTZ` (PostgreSQL) / `DATETIME(3)` (MySQL)
+
+### Fixed
+
+- **`sysmara db generate` and `sysmara db migrate` now write files**: both commands previously reported "Generated N file(s)" without writing anything outside `--json` mode. Output goes to `database.outputDir` (default `./app/database`), falling back to `generatedDir`; the `--json` payload also includes `outputDir` and the absolute `written` paths
+
+## [0.8.2] — 2026-03-30
+
+### Added
+
+- **Pagination in list handlers**: scaffolded list handlers and `sysmara start` support `?limit=N&offset=N&order_by=field&order_dir=ASC|DESC` query parameters (default: limit 50, offset 0). `SysmaraRepository.findMany()` also accepts pagination options.
+- **tsconfig.json generation**: `sysmara init` now generates a `tsconfig.json` configured for ES2022/NodeNext — projects have a proper TypeScript build setup out of the box
+- **Status transition and association route inference in generated server**: generated `app/server.ts` now maps status-transition capabilities (publish_, approve_, etc.) to `PATCH /:id/<verb>` and association capabilities (tag_, untag_, etc.) to `POST /:id/<verb>`
+- **ORM fails fast when not connected**: `orm.repository()` now throws `"ORM not connected. Call await orm.connect() before creating repositories."` instead of silently returning empty results (findById → null, findMany → [], create → echo). This makes the error obvious when `connect()` is forgotten.
+- `@types/pg` added to devDependencies
+
+## [0.8.1] — 2026-03-30
+
+There is no 0.8.0 release tag: the changes previously listed under 0.8.0 shipped in 0.8.1 and 0.8.2.
 
 ### Fixed
 
 - **List handlers use `ctx.query` instead of `ctx.body`**: scaffolded list_* capability handlers now read filters from query parameters (GET requests have no body)
 - **Policy violations return 403 instead of 500**: scaffolded policy enforcement now throws `ForbiddenError` (HTTP 403) instead of generic `Error` (which was caught as 500 INTERNAL_ERROR)
 - **Generated server.ts parses real specs**: the generated `app/server.ts` entry point now calls `parseSpecDirectory()` and passes real specs to the ORM constructor instead of empty arrays
-- **CLI version synced with package.json**: CLI `--version` now reports the correct version
+- **CLI version string bumped**: still hard-coded, so `--version` kept reporting 0.8.0 through 0.8.3 (fixed in Unreleased)
 
 ### Added
 
@@ -20,10 +78,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Status transition capability scaffolding**: operations like `publish_post`, `archive_post`, `submit_post_for_review`, `approve_comment`, `reject_comment`, `flag_content` now generate proper status-transition logic (find entity, update status field) instead of falling through to a read-only `findById`
 - **Association capability scaffolding**: operations like `tag_post`, `untag_post` now generate proper create/delete logic on the association entity instead of incorrect `findById` calls
 - **Expanded operation inference**: `inferOperation()` now recognizes 20+ verb prefixes for status transitions (`publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, etc.) and association operations (`tag_`, `untag_`, `link_`, `unlink_`, `invite_`, `kick_`)
-- **Pagination in list handlers**: scaffolded list handlers now support `?limit=N&offset=N&order_by=field&order_dir=ASC|DESC` query parameters (default: limit 50, offset 0). `SysmaraRepository.findMany()` also accepts pagination options.
-- **tsconfig.json generation**: `sysmara init` now generates a `tsconfig.json` configured for ES2022/NodeNext — projects have a proper TypeScript build setup out of the box
-- **Status transition and association route inference in generated server**: generated `app/server.ts` now maps status-transition capabilities (publish_, approve_, etc.) to `PATCH /:id/<verb>` and association capabilities (tag_, untag_, etc.) to `POST /:id/<verb>`
-- **ORM fails fast when not connected**: `orm.repository()` now throws `"ORM not connected. Call await orm.connect() before creating repositories."` instead of silently returning empty results (findById → null, findMany → [], create → echo). This makes the error obvious when `connect()` is forgotten.
 
 ## [0.7.2] — 2026-03-21
 
@@ -62,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - CLI version string now matches package.json (`0.7.0`)
 
-## [Unreleased]
+## [0.6.2] — 2026-03-16
 
 ### Added
 
