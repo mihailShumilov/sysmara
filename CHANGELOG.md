@@ -32,6 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`validateEditZones` reported every generated file as undeclared**: like the AX501 bug, zone paths (project-root-relative globs such as `app/generated/**`) were looked up literally against manifest paths relative to the generated directory. Manifest paths are now resolved under `generatedDir` and matched as globs; exact zone paths are still compared per file, while glob zones enforce coverage and that files under a protected zone are not editable. Violation paths are now project-root-relative
 - **Unknown flow compensation actions were only a warning**: `sysmara validate` reported a step whose `compensation` is not a capability as a warning with no AX code, although `FlowExecutor.validate` rejects it and compensation could never run. It is now an error in cross-validation (`UNRESOLVED_COMPENSATION_REF`) and in diagnostics (new `AX210`), so `sysmara build` fails
 - **Generated read handlers returned 500 for missing records**: the scaffolded read handler threw a plain `Error('<Entity> not found')`; it now throws `NotFoundError` (HTTP 404)
+- **In-memory ORM driver**: it now honours `ORDER BY` (asc/desc) and `OFFSET`, so pagination and sorting work without a database; SQL it cannot interpret throws a clear error instead of returning wrong results
+- **In-memory ORM driver ignored unscoped writes and column lists**: `UPDATE`/`DELETE` without `WHERE` were silently ignored; they now affect every row. `UPDATE`/`DELETE` honour every AND-ed `WHERE` condition and reject conditions or `SET` clauses they cannot interpret. `SELECT "col", ...` returns only the listed columns (missing ones as `null`), and returned rows are copies
+- **Repository update/delete on a missing id reported success**: they now throw `NotFoundError` (HTTP 404); the MySQL driver now reports affected rows for INSERT/UPDATE/DELETE
+- **Updates with no fields produced invalid SQL**: they are now rejected with `ValidationError` (HTTP 400)
+- **MySQL insert and update failed on a real server**: the repository sent PostgreSQL-only `RETURNING *`. The MySQL driver now runs the statement without it and reads the row back (by the provided `id` or `insertId` after an insert, with the statement's `WHERE` after an update, so an update that changes no values still returns the row)
+- **MySQL statement handling**: the MySQL driver no longer skips the first statement after a `--` comment; double quotes inside string literals are no longer rewritten to backticks
+- **sysmara-orm migrations were not executable**: they now emit provider-specific DDL: real `CREATE TABLE`, typed `ADD COLUMN` (SQLite-safe defaults and unique indexes), and `DROP TABLE … CASCADE` only on PostgreSQL
+- **`sysmara db generate`, `db migrate` and `build` always generated PostgreSQL schemas**: they now pass `database.provider` to the adapter, so a SQLite or MySQL project gets DDL for its own database
+- Generated sysmara-orm repositories import from `@sysmara/core` instead of a path that does not exist in user projects, and their interfaces use the entity column names
+- Prisma schemas include back-relation fields (`prisma validate` passes); relations follow FK optionality; self-relations are named
+- Drizzle schemas add `.references()` for `<entity>_id` fields and use `uuid` FK columns on PostgreSQL
+- CHECK constraints escape quotes in enum/pattern values and ignore non-numeric bounds
+- Prisma and Drizzle schemas emit enums for enum-constrained fields
+- **`FlowExecutor.validate` missed unknown compensations**: it only checked a step's `compensation` when that step's own `onFailure` was `compensate`, but a failing step compensates every completed step. Every declared compensation is now validated and listed in `capabilitiesRequired`, consistent with `AX210` / `UNRESOLVED_COMPENSATION_REF`
 
 ### Added
 
@@ -56,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generated id-based capability handlers import `ValidationError` from `@sysmara/core`
 - `UNRESOLVED_COMPENSATION_REF` (cross-validation) is now an error rather than a warning, and includes a suggestion
 - Generated read handlers import `NotFoundError` from `@sysmara/core`
+- `DatabaseAdapter.generateSchema()` and `generateMigration()` accept an optional `provider` (default `postgresql`); sysmara-orm, Prisma and Drizzle generate provider-specific output. Backward compatible
 
 ## [0.8.3] — 2026-05-05
 

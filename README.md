@@ -232,6 +232,18 @@ database:
 
 Drivers are optional peer dependencies — install only the one you need. When no driver is installed, the ORM falls back to an in-memory store (useful for testing).
 
+The in-memory store understands the SQL the ORM generates: `SELECT * | "col", ...` (only the listed columns are returned, missing ones as `null`), `WHERE "col" = $N [AND ...]`, `ORDER BY "col" [ASC|DESC]`, `LIMIT` and `OFFSET`, `INSERT`, and `UPDATE`/`DELETE` with or without a `WHERE` clause (without one, every row is affected). SQL it cannot interpret throws an error instead of returning wrong results.
+
+MySQL has no `RETURNING` clause, so the MySQL driver runs `INSERT`/`UPDATE` without it and reads the row back: after an insert by the provided `id` (or MySQL's `insertId`), after an update with the statement's own `WHERE` clause.
+
+### Provider-specific schemas
+
+`sysmara db generate`, `sysmara db migrate` and `sysmara build` generate schemas for `database.provider`. A `sqlite` project gets SQLite DDL (`TEXT`, no `UUID`/`TIMESTAMPTZ`), a `mysql` project gets MySQL DDL. The sysmara-orm, Prisma and Drizzle adapters all honour the provider; `DatabaseAdapter.generateSchema(specs, provider?)` and `generateMigration(prev, next, provider?)` default to `postgresql` when called without one.
+
+- **sysmara-orm** migrations are executable: real `CREATE TABLE`, typed `ADD COLUMN` (with SQLite-safe defaults and unique indexes), and `DROP TABLE ... CASCADE` only on PostgreSQL.
+- **Prisma** schemas include back-relation fields (`prisma validate` passes), make relations optional when the foreign key is, name self-relations and emit enums for enum-constrained fields.
+- **Drizzle** schemas add `.references()` for `<entity>_id` fields, use `uuid` foreign-key columns on PostgreSQL and emit enums for enum-constrained fields.
+
 ### Supported Adapters
 
 | Adapter | Type | Best for |
@@ -306,8 +318,8 @@ const user = await orm.capability("create_user", { email: "alice@example.com", r
 const repo = orm.repository("user");
 const found = await repo.findOne({ email: "alice@example.com" });
 const users = await repo.findMany({ role: "admin" });
-await repo.update(found.id, { role: "member" });
-await repo.delete(found.id);
+await repo.update(found.id, { role: "member" });  // NotFoundError (404) if the id does not exist,
+await repo.delete(found.id);                       // ValidationError (400) for an update with no fields
 
 // Read operation log (most recent entries, capped at 1000 by default)
 const log = orm.getOperationLog();
