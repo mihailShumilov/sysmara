@@ -91,16 +91,7 @@ describe('implement-mode app from `sysmara init` + `sysmara build`', () => {
       .rejects.toThrow('process.exit(1)');
   }
 
-  it('currently fails tsc only in the read handler', async () => {
-    await initAndBuild();
-    expect(await typecheckApp(dir)).toEqual(['app/capabilities/get_user.ts:43 TS2352']);
-  }, 30_000);
-
-  // BUG: scaffold/generators-impl.ts generateCapabilityImpl (~lines 221, 249, 257, 265,
-  // 292) casts the typed `<Cap>Input` interface with `input as Record<string, unknown>`.
-  // When the Input interface has required non-`unknown` fields the types do not
-  // overlap, so tsc reports TS2352 and a freshly generated app does not compile.
-  it.fails('type-checks without errors', async () => {
+  it('type-checks without errors', async () => {
     await initAndBuild();
     expect(await typecheckApp(dir)).toEqual([]);
   }, 30_000);
@@ -165,27 +156,7 @@ describe('implement-mode handlers for every operation kind', () => {
     }
   }
 
-  it('currently fails tsc in the read, update, delete, status and association handlers', async () => {
-    await writeApp();
-    expect(await typecheckApp(dir)).toEqual([
-      // TS2352: `input as Record<string, unknown>` (see above)
-      'app/capabilities/delete_post.ts:43 TS2352',
-      'app/capabilities/get_post.ts:43 TS2352',
-      'app/capabilities/publish_post.ts:43 TS2352',
-      // TS2304: `PostTag` is used but only the primary entity type `Post` is imported
-      'app/capabilities/tag_post.ts:42 TS2304',
-      'app/capabilities/tag_post.ts:43 TS2304',
-      'app/capabilities/untag_post.ts:42 TS2304',
-      'app/capabilities/untag_post.ts:43 TS2352',
-      'app/capabilities/update_post.ts:43 TS2352',
-    ]);
-  }, 30_000);
-
-  // BUG: (1) the `input as Record<string, unknown>` casts above; (2) generators-impl.ts
-  // generateCapabilityImpl (~line 174) imports only the primary entity type, but the
-  // associate/dissociate bodies (~lines 278-292) use the second entity's type
-  // (e.g. `PostTag`), giving TS2304 "Cannot find name".
-  it.fails('type-checks without errors', async () => {
+  it('type-checks without errors', async () => {
     await writeApp();
     expect(await typecheckApp(dir)).toEqual([]);
   }, 30_000);

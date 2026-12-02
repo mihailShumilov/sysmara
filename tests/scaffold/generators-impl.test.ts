@@ -5,7 +5,12 @@ import {
   generateInvariantImpl,
   generateServiceImpl,
 } from '../../src/scaffold/generators-impl.js';
-import type { SystemSpecs } from '../../src/types/index.js';
+import type { CapabilitySpec, HandlerContext, SystemSpecs } from '../../src/types/index.js';
+import { ValidationError } from '../../src/runtime/errors.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -120,11 +125,11 @@ describe('generateCapabilityImpl', () => {
     expect(content).toContain('if (offsetStr && !/^\\d+$/.test(offsetStr)) {');
   });
 
-  it('does not import ValidationError for non-list handlers', () => {
+  it('does not import ValidationError for handlers that never need it', () => {
     const specs = makeSpecs();
     const cap = {
-      name: 'get_user',
-      description: 'Gets a user',
+      name: 'create_user',
+      description: 'Creates a user',
       module: 'auth',
       entities: ['user'],
       input: [],
@@ -232,4 +237,81 @@ describe('generateServiceImpl', () => {
     expect(content).toContain('repo.findById');
     expect(content).not.toContain('throw new Error(\'Not implemented');
   });
+});
+
+describe('generateCapabilityImpl id handling at runtime', () => {
+  const CORE_ENTRY = resolve(__dirname, '../../src/index.ts');
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'sysmara-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  interface FakeRepo {
+    findById: (id: string) => Promise<Record<string, unknown> | null>;
+    update: (id: string, data: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    delete: (id: string) => Promise<void>;
+  }
+
+  interface LoadedHandler {
+    handle: (ctx: HandlerContext) => Promise<unknown>;
+    calls: Array<[string, string, unknown?]>;
+  }
+
+  /** Writes the generated handler to disk with `@sysmara/core` pointing at src, then imports it. */
+  async function loadHandler(name: string): Promise<LoadedHandler> {
+    const cap: CapabilitySpec = {
+      name, description: name, module: 'content', entities: ['post'],
+      input: [{ name: 'id', type: 'string', required: true }], output: [], policies: [], invariants: [],
+    };
+    const src = generateCapabilityImpl(cap, makeSpecs()).replaceAll("'@sysmara/core'", JSON.stringify(CORE_ENTRY));
+    const file = join(dir, `${name}.ts`);
+    await writeFile(file, src, 'utf-8');
+    const mod = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+    const calls: Array<[string, string, unknown?]> = [];
+    const repo: FakeRepo = {
+      findById: async (id) => { calls.push(['findById', id]); return { id }; },
+      update: async (id, data) => { calls.push(['update', id, data]); return { id, ...data }; },
+      delete: async (id) => { calls.push(['delete', id]); },
+    };
+    const setOrm = mod['setOrm'] as (orm: unknown) => void;
+    setOrm({ repository: () => repo });
+    const pascal = name.split('_').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join('');
+    return { handle: mod[`handle${pascal}`] as LoadedHandler['handle'], calls };
+  }
+
+  function ctx(overrides: Partial<HandlerContext> = {}): HandlerContext {
+    return {
+      params: {}, query: {}, body: undefined,
+      actor: { id: 'a', roles: [], attributes: {} }, capability: 'x',
+      ...overrides,
+    };
+  }
+
+  it.each(['publish_post', 'get_post', 'update_post', 'delete_post', 'untag_post'])(
+    '%s without a body or :id param rejects with ValidationError',
+    async (name) => {
+      const { handle, calls } = await loadHandler(name);
+      await expect(handle(ctx())).rejects.toBeInstanceOf(ValidationError);
+      await expect(handle(ctx({ body: { id: '' } }))).rejects.toThrow('Missing required field: id');
+      expect(calls).toEqual([]);
+    },
+    30_000,
+  );
+
+  it('status handler takes the id from route params when the body is empty', async () => {
+    const { handle, calls } = await loadHandler('publish_post');
+    await expect(handle(ctx({ params: { id: 'p1' } }))).resolves.toEqual({ id: 'p1', status: 'published' });
+    expect(calls).toEqual([['findById', 'p1'], ['update', 'p1', { status: 'published' }]]);
+  }, 30_000);
+
+  it('update handler strips id from the update payload', async () => {
+    const { handle, calls } = await loadHandler('update_post');
+    await handle(ctx({ body: { id: 'p2', title: 'T' } }));
+    expect(calls).toEqual([['update', 'p2', { title: 'T' }]]);
+  }, 30_000);
 });

@@ -170,10 +170,26 @@ export function generateCapabilityImpl(
   const primaryEntity = capability.entities[0] ?? 'unknown';
   const entityPascal = toPascalCase(primaryEntity);
 
-  // Import entity for typing
-  const entityImport = capability.entities.length > 0
-    ? `import type { ${entityPascal} } from '../entities/${primaryEntity}.js';\n`
-    : '';
+  // Association handlers operate on the second entity (e.g. post_tag for tag_post)
+  const associationEntity = (capability.entities.length > 1 ? capability.entities[1] : capability.entities[0]) ?? primaryEntity;
+  const usesAssociation = op === 'associate' || op === 'dissociate';
+
+  // Import every entity type the handler body references
+  const typedEntities = capability.entities.length === 0
+    ? []
+    : [...new Set(usesAssociation ? [primaryEntity, associationEntity] : [primaryEntity])];
+  const entityImport = typedEntities
+    .map((e) => `import type { ${toPascalCase(e)} } from '../entities/${e}.js';\n`)
+    .join('');
+
+  // Resolve the record id from the body or the route params; reject a missing id
+  // with ValidationError (HTTP 400) instead of crashing on an absent body.
+  const resolveIdCode = `  const fields = (ctx.body ?? {}) as Record<string, unknown>;
+  const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+  if (!id) {
+    throw new ValidationError('Missing required field: id');
+  }
+`;
 
   // Import policy enforcers
   const policyImports = capability.policies
@@ -218,7 +234,7 @@ ${invariantCode}
     case 'read':
       body = `${policyCode}  // Find ${primaryEntity} by ID
   const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const result = await repo.findById((input as Record<string, unknown>).id as string);
+${resolveIdCode}  const result = await repo.findById(id);
   if (!result) {
     throw new Error('${entityPascal} not found');
   }
@@ -246,15 +262,16 @@ ${invariantCode}
     case 'update':
       body = `${policyCode}  // Update ${primaryEntity}
   const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { id, ...data } = input as Record<string, unknown>;
-  const result = await repo.update(id as string, data as Partial<${entityPascal}>);
+${resolveIdCode}  const data: Record<string, unknown> = { ...fields };
+  delete data.id;
+  const result = await repo.update(id, data as Partial<${entityPascal}>);
 ${invariantCode}
   return result as unknown as ${pascal}Output;`;
       break;
     case 'delete':
       body = `${policyCode}  // Delete ${primaryEntity}
   const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  await repo.delete((input as Record<string, unknown>).id as string);
+${resolveIdCode}  await repo.delete(id);
 
   return { success: true } as unknown as ${pascal}Output;`;
       break;
@@ -262,8 +279,7 @@ ${invariantCode}
       const targetStatus = inferTargetStatus(capability.name);
       body = `${policyCode}  // Status transition: set ${primaryEntity}.status to '${targetStatus}'
   const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const id = (input as Record<string, unknown>).id as string ?? ctx.params.id;
-  const existing = await repo.findById(id);
+${resolveIdCode}  const existing = await repo.findById(id);
   if (!existing) {
     throw new NotFoundError('${entityPascal} not found');
   }
@@ -275,7 +291,6 @@ ${invariantCode}
     }
     case 'associate': {
       // For operations like tag_post — create an association record
-      const associationEntity = (capability.entities.length > 1 ? capability.entities[1] : capability.entities[0]) ?? primaryEntity;
       const assocPascal = toPascalCase(associationEntity);
       body = `${policyCode}  // Create association record in ${associationEntity}
   const repo = orm.repository<${assocPascal}>('${associationEntity}', '${capability.name}');
@@ -285,12 +300,10 @@ ${invariantCode}
       break;
     }
     case 'dissociate': {
-      const associationEntity = (capability.entities.length > 1 ? capability.entities[1] : capability.entities[0]) ?? primaryEntity;
       const assocPascal = toPascalCase(associationEntity);
       body = `${policyCode}  // Remove association record from ${associationEntity}
   const repo = orm.repository<${assocPascal}>('${associationEntity}', '${capability.name}');
-  const id = (input as Record<string, unknown>).id as string ?? ctx.params.id;
-  await repo.delete(id);
+${resolveIdCode}  await repo.delete(id);
 
   return { success: true } as unknown as ${pascal}Output;`;
       break;
@@ -306,7 +319,8 @@ ${invariantCode}
   if (op === 'status_transition') {
     coreImports.push('NotFoundError');
   }
-  if (op === 'list') {
+  if (op === 'list' || op === 'read' || op === 'update' || op === 'delete'
+    || op === 'status_transition' || op === 'dissociate') {
     coreImports.push('ValidationError');
   }
 

@@ -381,7 +381,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM } from '@sysmara/core';",
+        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
         "import type { GetPostInput, GetPostOutput } from '../generated/routes/get_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -393,7 +393,12 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Find post by ID
         const repo = orm.repository<Post>('post', 'get_post');
-        const result = await repo.findById((input as Record<string, unknown>).id as string);
+        const fields = (ctx.body ?? {}) as Record<string, unknown>;
+        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+        if (!id) {
+          throw new ValidationError('Missing required field: id');
+        }
+        const result = await repo.findById(id);
         if (!result) {
           throw new Error('Post not found');
         }
@@ -445,7 +450,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM } from '@sysmara/core';",
+        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
         "import type { UpdatePostInput, UpdatePostOutput } from '../generated/routes/update_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';",
@@ -458,8 +463,14 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Update post
         const repo = orm.repository<Post>('post', 'update_post');
-        const { id, ...data } = input as Record<string, unknown>;
-        const result = await repo.update(id as string, data as Partial<Post>);
+        const fields = (ctx.body ?? {}) as Record<string, unknown>;
+        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+        if (!id) {
+          throw new ValidationError('Missing required field: id');
+        }
+        const data: Record<string, unknown> = { ...fields };
+        delete data.id;
+        const result = await repo.update(id, data as Partial<Post>);
 
         const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
         if (postTitleNotEmptyViolation) {
@@ -477,7 +488,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM } from '@sysmara/core';",
+        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
         "import type { DeletePostInput, DeletePostOutput } from '../generated/routes/delete_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -489,7 +500,12 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Delete post
         const repo = orm.repository<Post>('post', 'delete_post');
-        await repo.delete((input as Record<string, unknown>).id as string);
+        const fields = (ctx.body ?? {}) as Record<string, unknown>;
+        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+        if (!id) {
+          throw new ValidationError('Missing required field: id');
+        }
+        await repo.delete(id);
 
         return { success: true } as unknown as DeletePostOutput;
       }
@@ -502,7 +518,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, NotFoundError } from '@sysmara/core';",
+        "import { SysmaraORM, NotFoundError, ValidationError } from '@sysmara/core';",
         "import type { PublishPostInput, PublishPostOutput } from '../generated/routes/publish_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -514,7 +530,11 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Status transition: set post.status to 'published'
         const repo = orm.repository<Post>('post', 'publish_post');
-        const id = (input as Record<string, unknown>).id as string ?? ctx.params.id;
+        const fields = (ctx.body ?? {}) as Record<string, unknown>;
+        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+        if (!id) {
+          throw new ValidationError('Missing required field: id');
+        }
         const existing = await repo.findById(id);
         if (!existing) {
           throw new NotFoundError('Post not found');
@@ -536,6 +556,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import { SysmaraORM } from '@sysmara/core';",
         "import type { TagPostInput, TagPostOutput } from '../generated/routes/tag_post.js';",
         "import type { Post } from '../entities/post.js';",
+        "import type { PostTag } from '../entities/post_tag.js';",
       ]
     `);
     expect(handlerSection(src)).toMatchInlineSnapshot(`
@@ -558,9 +579,10 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM } from '@sysmara/core';",
+        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
         "import type { UntagPostInput, UntagPostOutput } from '../generated/routes/untag_post.js';",
         "import type { Post } from '../entities/post.js';",
+        "import type { PostTag } from '../entities/post_tag.js';",
       ]
     `);
     expect(handlerSection(src)).toMatchInlineSnapshot(`
@@ -570,7 +592,11 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Remove association record from post_tag
         const repo = orm.repository<PostTag>('post_tag', 'untag_post');
-        const id = (input as Record<string, unknown>).id as string ?? ctx.params.id;
+        const fields = (ctx.body ?? {}) as Record<string, unknown>;
+        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+        if (!id) {
+          throw new ValidationError('Missing required field: id');
+        }
         await repo.delete(id);
 
         return { success: true } as unknown as UntagPostOutput;
