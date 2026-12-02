@@ -223,6 +223,17 @@ function getTypeMapper(provider: DatabaseProvider): (field: EntityField) => stri
 }
 
 /**
+ * Maps a SysMARA field to the column type used by `provider`.
+ *
+ * @param field - The entity field to map
+ * @param provider - The target database provider
+ * @returns The SQL column type (e.g. `VARCHAR(255)`, `INTEGER`, `TEXT`)
+ */
+export function mapColumnType(field: EntityField, provider: DatabaseProvider): string {
+  return getTypeMapper(provider)(field);
+}
+
+/**
  * Generates SQL CHECK constraint expressions from field constraints.
  *
  * @param tableName - The table name for naming the constraint
@@ -317,7 +328,7 @@ function uuidDefault(provider: DatabaseProvider): string {
  * @param provider - The target database provider
  * @returns SQL default expression string
  */
-function timestampDefault(provider: DatabaseProvider): string {
+export function timestampDefault(provider: DatabaseProvider): string {
   switch (provider) {
     case 'postgresql':
       return 'NOW()';
@@ -336,7 +347,7 @@ function timestampDefault(provider: DatabaseProvider): string {
  * @param provider - The target database provider
  * @returns The SQL CREATE TABLE statement
  */
-function generateCreateTable(
+export function generateCreateTable(
   entity: EntitySpec,
   allEntities: EntitySpec[],
   provider: DatabaseProvider,
