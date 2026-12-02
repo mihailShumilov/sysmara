@@ -77,13 +77,31 @@ function routeSpecificity(route: Route): number {
   return route.paramNames.length;
 }
 
+/** Routes registered for a single HTTP method. */
+interface MethodBucket {
+  /** Static routes keyed by their exact path; the first registration wins. */
+  statics: Map<string, Route>;
+  /** Parameterized routes in registration order. */
+  dynamic: Route[];
+  /** `dynamic` stably sorted by specificity, or `null` when it must be rebuilt. */
+  sortedDynamic: Route[] | null;
+}
+
 /**
  * HTTP router that matches incoming requests against registered route patterns.
  * Supports parameterized path segments (`:param`) and sorts routes so that
  * static paths are matched before dynamic ones for deterministic resolution.
+ *
+ * Routes are bucketed per method. Static paths resolve through an exact-path
+ * map; parameterized routes are tried in specificity order (fewer parameters
+ * first, then registration order), sorted lazily once after changes.
  */
 export class Router {
+  /** All routes in registration order. */
   private routes: Route[] = [];
+  /** `routes` stably sorted by specificity, or `null` when it must be rebuilt. */
+  private sortedRoutes: Route[] | null = [];
+  private buckets = new Map<string, MethodBucket>();
 
   /**
    * Registers a new route in the router.
@@ -104,7 +122,21 @@ export class Router {
       handler,
     };
     this.routes.push(route);
-    this.sortRoutes();
+    this.sortedRoutes = null;
+
+    let bucket = this.buckets.get(route.method);
+    if (!bucket) {
+      bucket = { statics: new Map(), dynamic: [], sortedDynamic: [] };
+      this.buckets.set(route.method, bucket);
+    }
+    if (paramNames.length === 0) {
+      // A static pattern matches exactly its own path text, so an exact-path
+      // lookup is equivalent to the regex. Earlier registrations take precedence.
+      if (!bucket.statics.has(path)) bucket.statics.set(path, route);
+    } else {
+      bucket.dynamic.push(route);
+      bucket.sortedDynamic = null;
+    }
   }
 
   /**
@@ -116,15 +148,17 @@ export class Router {
    * @returns The matched route and extracted path parameters, or `null` if no route matches.
    */
   match(method: string, url: string): { route: Route; params: Record<string, string> } | null {
-    const upperMethod = method.toUpperCase();
+    const bucket = this.buckets.get(method.toUpperCase());
+    if (!bucket) return null;
+
     // Strip query string for matching
     const pathPart = url.split('?')[0] ?? url;
 
-    for (const route of this.routes) {
-      if (route.method !== upperMethod) {
-        continue;
-      }
+    const staticRoute = bucket.statics.get(pathPart);
+    if (staticRoute) return { route: staticRoute, params: {} };
 
+    bucket.sortedDynamic ??= sortBySpecificity(bucket.dynamic);
+    for (const route of bucket.sortedDynamic) {
       const m = route.pattern.exec(pathPart);
       if (m) {
         const params: Record<string, string> = {};
@@ -143,15 +177,18 @@ export class Router {
   }
 
   /**
-   * Returns a shallow copy of all registered routes.
+   * Returns a shallow copy of all registered routes, static routes first, then
+   * by parameter count, then in registration order.
    *
    * @returns An array of all registered {@link Route} entries.
    */
   getRoutes(): Route[] {
-    return [...this.routes];
+    this.sortedRoutes ??= sortBySpecificity(this.routes);
+    return [...this.sortedRoutes];
   }
+}
 
-  private sortRoutes(): void {
-    this.routes.sort((a, b) => routeSpecificity(a) - routeSpecificity(b));
-  }
+/** Returns a copy of `routes` stably sorted by {@link routeSpecificity}. */
+function sortBySpecificity(routes: readonly Route[]): Route[] {
+  return [...routes].sort((a, b) => routeSpecificity(a) - routeSpecificity(b));
 }

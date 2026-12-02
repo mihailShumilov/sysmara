@@ -416,7 +416,8 @@ export class SysmaraServer {
     if (!result) {
       // Check if any route matches the path with a different method
       const allMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-      const allowedMethods = allMethods.filter((m) => this.router.match(m, pathname) !== null);
+      // Each probe only scans that method's routes; the request method already missed.
+      const allowedMethods = allMethods.filter((m) => m !== method && this.router.match(m, pathname) !== null);
 
       if (allowedMethods.length > 0) {
         sendJson(res, 405, {

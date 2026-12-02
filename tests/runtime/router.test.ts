@@ -85,4 +85,115 @@ describe('Router', () => {
     expect(result).not.toBeNull();
     expect(result!.route.capability).toBe('get_current_user');
   });
+
+  describe('precedence and edge cases', () => {
+    const capOf = (router: Router, method: string, url: string) => router.match(method, url)?.route.capability ?? null;
+
+    it('prefers fewer path parameters regardless of registration order', () => {
+      const router = new Router();
+      router.add('GET', '/a/:x/:y', 'two', dummyHandler);
+      router.add('GET', '/a/:x/c', 'one', dummyHandler);
+      expect(capOf(router, 'GET', '/a/1/c')).toBe('one');
+      expect(capOf(router, 'GET', '/a/1/d')).toBe('two');
+    });
+
+    it('uses registration order among routes with the same parameter count', () => {
+      const router = new Router();
+      router.add('GET', '/a/:x/b', 'first', dummyHandler);
+      router.add('GET', '/a/b/:y', 'second', dummyHandler);
+      expect(capOf(router, 'GET', '/a/b/b')).toBe('first');
+    });
+
+    it('keeps the first registration for a duplicate method and path', () => {
+      const router = new Router();
+      router.add('GET', '/dup', 'first', dummyHandler);
+      router.add('get', '/dup', 'second', dummyHandler);
+      router.add('GET', '/dup/:id', 'p-first', dummyHandler);
+      router.add('GET', '/dup/:id', 'p-second', dummyHandler);
+      expect(capOf(router, 'GET', '/dup')).toBe('first');
+      expect(capOf(router, 'GET', '/dup/1')).toBe('p-first');
+    });
+
+    it('keeps routes for different methods on the same path separate', () => {
+      const router = new Router();
+      router.add('GET', '/items', 'list', dummyHandler);
+      router.add('POST', '/items', 'create', dummyHandler);
+      router.add('put', '/items/:id', 'update', dummyHandler);
+      expect(capOf(router, 'POST', '/items')).toBe('create');
+      expect(capOf(router, 'PUT', '/items/1')).toBe('update');
+      expect(capOf(router, 'GET', '/items/1')).toBeNull();
+      expect(capOf(router, 'PATCH', '/items')).toBeNull();
+    });
+
+    it('matches static paths literally and exactly', () => {
+      const router = new Router();
+      router.add('GET', '/a.b', 'dot', dummyHandler);
+      router.add('GET', '/v1/(x)+', 'regexy', dummyHandler);
+      router.add('GET', '/users/', 'slash', dummyHandler);
+      expect(capOf(router, 'GET', '/a.b')).toBe('dot');
+      expect(capOf(router, 'GET', '/axb')).toBeNull();
+      expect(capOf(router, 'GET', '/v1/(x)+')).toBe('regexy');
+      expect(capOf(router, 'GET', '/users/')).toBe('slash');
+      expect(capOf(router, 'GET', '/users')).toBeNull();
+      expect(capOf(router, 'GET', '/a.b/')).toBeNull();
+    });
+
+    it('requires a non-empty value for each parameter', () => {
+      const router = new Router();
+      router.add('GET', '/users/:id', 'get', dummyHandler);
+      expect(capOf(router, 'GET', '/users/')).toBeNull();
+      expect(capOf(router, 'GET', '/users/1/extra')).toBeNull();
+    });
+
+    it('URI-decodes parameters and throws on malformed encoding', () => {
+      const router = new Router();
+      router.add('GET', '/files/:name', 'file', dummyHandler);
+      router.add('GET', '/static%20path', 'static', dummyHandler);
+      expect(router.match('GET', '/files/a%20b')?.params).toEqual({ name: 'a b' });
+      expect(capOf(router, 'GET', '/static%20path')).toBe('static');
+      expect(() => router.match('GET', '/files/%E0%A4%A')).toThrow(URIError);
+    });
+
+    it('strips the query string before matching static routes', () => {
+      const router = new Router();
+      router.add('GET', '/search', 'search', dummyHandler);
+      expect(capOf(router, 'GET', '/search?q=1?x')).toBe('search');
+    });
+
+    it('lists routes static-first, then by parameter count, then registration order', () => {
+      const router = new Router();
+      router.add('GET', '/b/:x/:y', 'two', dummyHandler);
+      router.add('POST', '/a/:x', 'one-a', dummyHandler);
+      router.add('GET', '/static', 'static-a', dummyHandler);
+      router.add('GET', '/c/:x', 'one-b', dummyHandler);
+      router.add('DELETE', '/other', 'static-b', dummyHandler);
+      expect(router.getRoutes().map((r) => r.capability)).toEqual(['static-a', 'static-b', 'one-a', 'one-b', 'two']);
+      router.add('GET', '/later', 'static-c', dummyHandler);
+      expect(router.getRoutes().map((r) => r.capability)).toEqual([
+        'static-a', 'static-b', 'static-c', 'one-a', 'one-b', 'two',
+      ]);
+    });
+
+    it('matches routes added after earlier lookups', () => {
+      const router = new Router();
+      router.add('GET', '/x/:id', 'dyn', dummyHandler);
+      expect(capOf(router, 'GET', '/x/me')).toBe('dyn');
+      router.add('GET', '/x/me', 'static', dummyHandler);
+      expect(capOf(router, 'GET', '/x/me')).toBe('static');
+      router.add('GET', '/y/:a/:b', 'two', dummyHandler);
+      router.add('GET', '/y/:a/z', 'one', dummyHandler);
+      expect(capOf(router, 'GET', '/y/1/z')).toBe('one');
+    });
+  });
+
+  it('registers and resolves many static routes in linear time', () => {
+    // Regression guard: re-sorting on every add() and scanning every route per
+    // lookup took over a minute at this size; the bucketed router takes ~0.15 s.
+    const n = 30_000;
+    const router = new Router();
+    const start = performance.now();
+    for (let i = 0; i < n; i++) router.add('GET', `/r${i}`, `cap${i}`, dummyHandler);
+    for (let i = 0; i < n; i++) expect(router.match('GET', `/r${i}`)?.route.capability).toBe(`cap${i}`);
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
 });
