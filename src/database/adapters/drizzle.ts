@@ -5,7 +5,7 @@
  * migration placeholders, and typed repository classes.
  */
 
-import type { DatabaseAdapter } from '../adapter.js';
+import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 
@@ -132,6 +132,8 @@ interface DrizzleProviderConfig {
   importFrom: string;
   columnMapper: (field: EntityField) => string;
   columnImports: string[];
+  /** Column type used to annotate self-referencing `.references()` callbacks. */
+  anyColumnType: string;
 }
 
 /**
@@ -148,6 +150,7 @@ function getProviderConfig(provider: string): DrizzleProviderConfig {
         importFrom: 'drizzle-orm/mysql-core',
         columnMapper: mapDrizzleMysqlColumn,
         columnImports: ['mysqlTable', 'varchar', 'int', 'float', 'boolean', 'timestamp', 'json'],
+        anyColumnType: 'AnyMySqlColumn',
       };
     case 'sqlite':
       return {
@@ -155,6 +158,7 @@ function getProviderConfig(provider: string): DrizzleProviderConfig {
         importFrom: 'drizzle-orm/sqlite-core',
         columnMapper: mapDrizzleSqliteColumn,
         columnImports: ['sqliteTable', 'text', 'integer', 'real'],
+        anyColumnType: 'AnySQLiteColumn',
       };
     default:
       return {
@@ -162,6 +166,7 @@ function getProviderConfig(provider: string): DrizzleProviderConfig {
         importFrom: 'drizzle-orm/pg-core',
         columnMapper: mapDrizzlePgColumn,
         columnImports: ['pgTable', 'varchar', 'integer', 'real', 'boolean', 'timestamp', 'json', 'uuid'],
+        anyColumnType: 'AnyPgColumn',
       };
   }
 }
@@ -177,13 +182,64 @@ function isUnique(field: EntityField): boolean {
 }
 
 /**
+ * Returns the allowed values of a field's `enum` constraint, if it has one.
+ *
+ * @param field - The entity field to inspect
+ * @returns The enum values, or undefined
+ */
+function enumValues(field: EntityField): string[] | undefined {
+  const c = field.constraints?.find((x) => x.type === 'enum');
+  return c && Array.isArray(c.value) && c.value.length > 0 ? c.value : undefined;
+}
+
+/**
+ * Renders a value as a single-quoted TypeScript string literal.
+ *
+ * @param value - The raw string
+ * @returns The quoted literal
+ */
+function tsString(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n')}'`;
+}
+
+/**
+ * Returns the variable name of the pgEnum generated for an entity field.
+ *
+ * @param entity - The owning entity
+ * @param field - The enum field
+ * @returns The variable name, e.g. `userRoleEnum`
+ */
+function pgEnumVarName(entity: EntitySpec, field: EntityField): string {
+  return `${toCamelCase(entity.name)}${toPascalCase(field.name)}Enum`;
+}
+
+/**
+ * Returns the referenced entity name for an `<entity>_id` field, if that
+ * entity is declared.
+ *
+ * @param field - The field to inspect
+ * @param entityNames - All declared entity names
+ * @returns The referenced entity name, or undefined
+ */
+function referencedEntity(field: EntityField, entityNames: Set<string>): string | undefined {
+  if (!field.name.endsWith('_id')) return undefined;
+  const ref = field.name.slice(0, -'_id'.length);
+  return entityNames.has(ref) ? ref : undefined;
+}
+
+/**
  * Generates a Drizzle table definition for a single entity.
  *
  * @param entity - The entity specification
  * @param config - Provider-specific Drizzle configuration
+ * @param entityNames - All declared entity names, for foreign-key detection
  * @returns The Drizzle table definition source
  */
-function generateDrizzleTable(entity: EntitySpec, config: DrizzleProviderConfig): string {
+function generateDrizzleTable(
+  entity: EntitySpec,
+  config: DrizzleProviderConfig,
+  entityNames: Set<string>,
+): string {
   const tableName = entity.name;
   const varName = toCamelCase(entity.name);
   const lines: string[] = [];
@@ -192,7 +248,25 @@ function generateDrizzleTable(entity: EntitySpec, config: DrizzleProviderConfig)
   lines.push(`export const ${varName} = ${config.tableFactory}('${tableName}', {`);
 
   for (const field of entity.fields) {
-    const colCall = config.columnMapper(field);
+    const ref = field.name === 'id' ? undefined : referencedEntity(field, entityNames);
+    const values = field.name === 'id' || ref !== undefined ? undefined : enumValues(field);
+    let colCall: string;
+    if (ref !== undefined && config.tableFactory === 'pgTable') {
+      // On PostgreSQL the referenced id is a uuid column, so the FK must be one too
+      colCall = `uuid('${field.name}')`;
+    } else if (values !== undefined) {
+      const list = `[${values.map(tsString).join(', ')}]`;
+      if (config.tableFactory === 'pgTable') {
+        colCall = `${pgEnumVarName(entity, field)}('${field.name}')`;
+      } else if (config.tableFactory === 'mysqlTable') {
+        colCall = `mysqlEnum('${field.name}', ${list})`;
+      } else {
+        // SQLite has no enum type; Drizzle narrows the TypeScript type only
+        colCall = `text('${field.name}', { enum: ${list} })`;
+      }
+    } else {
+      colCall = config.columnMapper(field);
+    }
     const modifiers: string[] = [];
 
     if (field.name === 'id') {
@@ -215,7 +289,17 @@ function generateDrizzleTable(entity: EntitySpec, config: DrizzleProviderConfig)
     }
 
     if (field.name === 'created_at') {
-      modifiers.push('.defaultNow()');
+      // SQLite stores timestamps as text columns, which have no defaultNow()
+      modifiers.push(
+        config.tableFactory === 'sqliteTable' ? '.$defaultFn(() => new Date().toISOString())' : '.defaultNow()',
+      );
+    }
+
+    if (ref !== undefined) {
+      const target = toCamelCase(ref);
+      // Self-references need an explicit return type to break the inference cycle
+      const annotation = ref === entity.name ? `: ${config.anyColumnType}` : '';
+      modifiers.push(`.references(()${annotation} => ${target}.id)`);
     }
 
     lines.push(`  ${toCamelCase(field.name)}: ${colCall}${modifiers.join('')},`);
@@ -234,20 +318,43 @@ function generateDrizzleTable(entity: EntitySpec, config: DrizzleProviderConfig)
  */
 function generateDrizzleSchema(specs: SystemSpecs, provider: string): string {
   const config = getProviderConfig(provider);
+  const entityNames = new Set(specs.entities.map((e) => e.name));
+  const hasSelfReference = specs.entities.some((entity) =>
+    entity.fields.some((f) => f.name !== 'id' && referencedEntity(f, entityNames) === entity.name),
+  );
+  const enumFields = specs.entities.flatMap((entity) =>
+    entity.fields
+      .filter((f) => f.name !== 'id' && referencedEntity(f, entityNames) === undefined)
+      .flatMap((field) => {
+        const values = enumValues(field);
+        return values ? [{ entity, field, values }] : [];
+      }),
+  );
+  const imports = [...config.columnImports];
+  if (enumFields.length > 0 && config.tableFactory === 'pgTable') imports.push('pgEnum');
+  if (enumFields.length > 0 && config.tableFactory === 'mysqlTable') imports.push('mysqlEnum');
+  if (hasSelfReference) imports.push(`type ${config.anyColumnType}`);
+
+  // PostgreSQL enums are standalone types that must be declared before the tables
+  const pgEnums = config.tableFactory === 'pgTable'
+    ? enumFields.map(({ entity, field, values }) =>
+      `export const ${pgEnumVarName(entity, field)} = pgEnum(${tsString(`${entity.name}_${field.name}`)}, [${values.map(tsString).join(', ')}]);`)
+    : [];
 
   const header = `// ============================================================
 // GENERATED BY SYSMARA DATABASE ADAPTER (Drizzle)
 // DO NOT EDIT — this file will be regenerated
 // ============================================================
 
-import { ${config.columnImports.join(', ')} } from '${config.importFrom}';
+import { ${imports.join(', ')} } from '${config.importFrom}';
 `;
 
   const tables = specs.entities
-    .map((entity) => generateDrizzleTable(entity, config))
+    .map((entity) => generateDrizzleTable(entity, config, entityNames))
     .join('\n\n');
+  const enumBlock = pgEnums.length > 0 ? pgEnums.join('\n') + '\n\n' : '';
 
-  return header + '\n' + tables + '\n';
+  return header + '\n' + enumBlock + tables + '\n';
 }
 
 /**
@@ -258,9 +365,8 @@ import { ${config.columnImports.join(', ')} } from '${config.importFrom}';
 export const drizzleAdapter: DatabaseAdapter = {
   name: 'drizzle',
 
-  generateSchema(specs: SystemSpecs): GeneratedFile[] {
-    // Default to postgresql; provider can be configured via DatabaseAdapterConfig
-    const schemaContent = generateDrizzleSchema(specs, 'postgresql');
+  generateSchema(specs: SystemSpecs, provider: DatabaseProvider = 'postgresql'): GeneratedFile[] {
+    const schemaContent = generateDrizzleSchema(specs, provider);
     return [
       {
         path: 'drizzle/schema.ts',

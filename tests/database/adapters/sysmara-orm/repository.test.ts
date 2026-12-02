@@ -5,6 +5,7 @@ import { InMemoryDriver, SqliteDriver } from '../../../../src/database/adapters/
 import type { DatabaseDriver } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
 import type { CapabilitySpec, SystemSpecs } from '../../../../src/types/index.js';
+import { NotFoundError } from '../../../../src/runtime/errors.js';
 
 interface Todo {
   id: string;
@@ -118,14 +119,10 @@ describe.each(drivers)('SysmaraRepository on the %s driver', (_name, makeDriver)
     expect(await repo.findById('t1')).toMatchObject({ status: 'done' });
   });
 
-  it('update on a missing id resolves with a fabricated row', async () => {
-    expect(await repo.update('missing', { status: 'done' })).toEqual({ id: 'missing', status: 'done' });
-  });
-
-  // BUG: repository.ts update() (~line 156) falls back to `{ id, ...data }` when no row
-  // was updated, so callers (and `PUT /todos/:id`) report success for a missing record.
-  it.fails('update on a missing id signals not-found', async () => {
-    await expect(repo.update('missing', { status: 'done' })).rejects.toThrow();
+  it('update on a missing id signals not-found', async () => {
+    await expect(repo.update('missing', { status: 'done' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(repo.update('missing', { status: 'done' })).rejects.toThrow('todo "missing" not found');
+    expect(log.getAll().at(-1)?.affected_rows).toBe(0);
   });
 
   it('delete removes the row', async () => {
@@ -134,14 +131,9 @@ describe.each(drivers)('SysmaraRepository on the %s driver', (_name, makeDriver)
     expect(await repo.findById('t1')).toBeNull();
   });
 
-  it('delete on a missing id resolves without error', async () => {
-    await expect(repo.delete('missing')).resolves.toBeUndefined();
-  });
-
-  // BUG: repository.ts delete() (~line 171) ignores the driver's rowCount, so
-  // `DELETE /todos/:id` answers { success: true } for an id that never existed.
-  it.fails('delete on a missing id signals not-found', async () => {
-    await expect(repo.delete('missing')).rejects.toThrow();
+  it('delete on a missing id signals not-found', async () => {
+    await expect(repo.delete('missing')).rejects.toBeInstanceOf(NotFoundError);
+    expect(log.getAll().at(-1)?.affected_rows).toBe(0);
   });
 
   it('logs each operation with the capability, entity and only same-entity invariants', async () => {
@@ -191,17 +183,7 @@ describe('SysmaraRepository pagination and ordering', () => {
     });
   });
 
-  it('in-memory returns page 1 again for page 2 and ignores ORDER BY', async () => {
-    expect(await pages(new InMemoryDriver())).toEqual({
-      page1: ['t1', 't2'],
-      page2: ['t1', 't2'],
-      ordered: ['c', 'a', 'd', 'b'],
-    });
-  });
-
-  // BUG: see InMemoryDriver.handleSelect (driver.ts ~line 470): OFFSET and ORDER BY are
-  // ignored, so `sysmara start` without a database paginates incorrectly.
-  it.fails('in-memory matches sqlite for pagination and ordering', async () => {
+  it('in-memory matches sqlite for pagination and ordering', async () => {
     expect(await pages(new InMemoryDriver())).toEqual(await pages(new SqliteDriver(':memory:')));
   });
 });

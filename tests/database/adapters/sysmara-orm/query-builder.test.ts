@@ -229,14 +229,9 @@ describe('CapabilityQueryBuilder write queries', () => {
     expect(q.affected_fields).toEqual(['title', 'id']);
   });
 
-  it('update with no data emits an empty SET clause', () => {
-    expect(builder.update(cap, 'todo', 't1', {}).sql).toBe('UPDATE "todo" SET  WHERE "id" = $1 RETURNING *');
-  });
-
-  // BUG: query-builder.ts update() (~line 289) builds `SET  WHERE` for empty data, which
-  // is a SQL syntax error at the driver (e.g. PUT /todos/:id with an empty body -> 500).
-  it.fails('update with no data is rejected before reaching the database', () => {
-    expect(() => builder.update(cap, 'todo', 't1', {})).toThrow();
+  it('update with no data is rejected before reaching the database', () => {
+    expect(() => builder.update(cap, 'todo', 't1', {})).toThrow(ValidationError);
+    expect(() => builder.update(cap, 'todo', 't1', {})).toThrow('Update of "todo" requires at least one field to set');
   });
 
   it('delete targets the id with $1', () => {

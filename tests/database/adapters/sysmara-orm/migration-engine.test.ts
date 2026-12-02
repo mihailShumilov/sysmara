@@ -67,7 +67,7 @@ describe('MigrationEngine.diff', () => {
         action: 'create_table',
         entity: 'tag',
         details: 'Create new table "tag" with fields: id',
-        sql: '-- CREATE TABLE "tag" ("id" /* string, NOT NULL */); -- See full schema for complete DDL',
+        sql: 'CREATE TABLE IF NOT EXISTS "tag" (\n  "id" UUID DEFAULT gen_random_uuid() PRIMARY KEY\n);',
       },
     ]);
     expect(plan.affectedCapabilities).toEqual(['create_tag']);
@@ -93,7 +93,7 @@ describe('MigrationEngine.diff', () => {
         entity: 'post',
         field: 'views',
         details: 'Add column "views" (integer NOT NULL) to "post"',
-        sql: 'ALTER TABLE "post" ADD COLUMN "views" /* integer */ NOT NULL;',
+        sql: 'ALTER TABLE "post" ADD COLUMN "views" INTEGER NOT NULL;',
       },
     ]);
     expect(plan.riskLevel).toBe('low');
@@ -173,7 +173,7 @@ describe('MigrationEngine.generateSQL', () => {
       BEGIN;
 
       -- Step 1: Add column "body" (text) to "post"
-      ALTER TABLE "post" ADD COLUMN "body" /* text */;
+      ALTER TABLE "post" ADD COLUMN "body" TEXT;
 
       -- Step 2: Drop column "title" from "post"
       ALTER TABLE "post" DROP COLUMN "title";
@@ -220,7 +220,63 @@ describe('MigrationEngine.analyzeImpact', () => {
   });
 });
 
-describe('MigrationEngine SQL applied to SQLite (known bugs)', () => {
+describe('MigrationEngine provider-specific DDL', () => {
+  it('uses the provider column types for create_table', () => {
+    const next = makeSpecs({ entities: [makeEntity('post', [id, title]), makeEntity('tag', [id, { name: 'label', type: 'string', required: true }])] });
+    expect(new MigrationEngine('mysql').diff(makeSpecs(), next).steps[0]?.sql).toContain('"label" VARCHAR(255) NOT NULL');
+    expect(new MigrationEngine('sqlite').diff(makeSpecs(), next).steps[0]?.sql).toContain('"label" TEXT NOT NULL');
+  });
+
+  it('creates referenced tables before the tables that reference them', () => {
+    const next = makeSpecs({
+      entities: [
+        makeEntity('post', [id, title]),
+        makeEntity('comment', [id, { name: 'author_id', type: 'string', required: true }]),
+        makeEntity('author', [id]),
+      ],
+    });
+    const plan = new MigrationEngine('postgresql').diff(makeSpecs(), next);
+    expect(plan.steps.map((s) => s.entity)).toEqual(['author', 'comment']);
+    expect(plan.steps[1]?.sql).toContain('FOREIGN KEY ("author_id") REFERENCES "author" ("id")');
+  });
+
+  it.each([
+    ['postgresql', 'DROP TABLE IF EXISTS "post" CASCADE;'],
+    ['mysql', 'DROP TABLE IF EXISTS "post";'],
+    ['sqlite', 'DROP TABLE IF EXISTS "post";'],
+  ] as const)('drop_table on %s emits %s', (provider, sql) => {
+    expect(new MigrationEngine(provider).diff(makeSpecs(), makeSpecs({ entities: [] })).steps[0]?.sql).toBe(sql);
+  });
+
+  it.each([
+    ['postgresql', 'ALTER TABLE "post" ADD COLUMN "views" INTEGER NOT NULL;'],
+    ['mysql', 'ALTER TABLE "post" ADD COLUMN "views" INT NOT NULL;'],
+    ['sqlite', 'ALTER TABLE "post" ADD COLUMN "views" INTEGER NOT NULL DEFAULT 0;'],
+  ] as const)('required add_column on %s emits %s', (provider, sql) => {
+    const next = makeSpecs({ entities: [makeEntity('post', [id, title, { name: 'views', type: 'integer', required: true }])] });
+    expect(new MigrationEngine(provider).diff(makeSpecs(), next).steps[0]?.sql).toBe(sql);
+  });
+
+  it('adds timestamp defaults for created_at on postgres and a constant default on sqlite', () => {
+    const next = makeSpecs({ entities: [makeEntity('post', [id, title, { name: 'created_at', type: 'datetime', required: true }])] });
+    expect(new MigrationEngine('postgresql').diff(makeSpecs(), next).steps[0]?.sql)
+      .toBe('ALTER TABLE "post" ADD COLUMN "created_at" TIMESTAMPTZ DEFAULT NOW() NOT NULL;');
+    expect(new MigrationEngine('sqlite').diff(makeSpecs(), next).steps[0]?.sql)
+      .toBe(`ALTER TABLE "post" ADD COLUMN "created_at" TEXT NOT NULL DEFAULT '';`);
+  });
+
+  it('adds unique columns inline on postgres and via a unique index on sqlite', () => {
+    const slug: EntityField = { name: 'slug', type: 'string', required: false, constraints: [{ type: 'unique' }] };
+    const next = makeSpecs({ entities: [makeEntity('post', [id, title, slug])] });
+    expect(new MigrationEngine('postgresql').diff(makeSpecs(), next).steps[0]?.sql)
+      .toBe('ALTER TABLE "post" ADD COLUMN "slug" VARCHAR(255) UNIQUE;');
+    expect(new MigrationEngine('sqlite').diff(makeSpecs(), next).steps[0]?.sql).toBe(
+      'ALTER TABLE "post" ADD COLUMN "slug" TEXT;\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_post_slug" ON "post" ("slug");',
+    );
+  });
+});
+
+describe('MigrationEngine SQL applied to SQLite', () => {
   async function applyMigration(prev: SystemSpecs, next: SystemSpecs): Promise<SqliteDriver> {
     const driver = new SqliteDriver(':memory:');
     await driver.connect();
@@ -241,9 +297,7 @@ describe('MigrationEngine SQL applied to SQLite (known bugs)', () => {
     }
   });
 
-  // BUG: migration-engine.ts diff() (~line 170) emits create_table steps as SQL
-  // *comments*, so applying a generated migration never creates new tables.
-  it.fails('creates tables for new entities', async () => {
+  it('creates tables for new entities', async () => {
     const next = makeSpecs({ entities: [makeEntity('post', [id, title]), makeEntity('tag', [id])] });
     const driver = await applyMigration(makeSpecs(), next);
     try {
@@ -254,17 +308,37 @@ describe('MigrationEngine SQL applied to SQLite (known bugs)', () => {
     }
   });
 
-  // BUG: migration-engine.ts diff() (~line 183) always emits `DROP TABLE ... CASCADE`,
-  // which is a syntax error on SQLite (and MySQL ignores it), regardless of provider.
-  it.fails('drops removed tables on SQLite', async () => {
+  it('drops removed tables on SQLite', async () => {
     const driver = await applyMigration(makeSpecs(), makeSpecs({ entities: [] }));
-    await driver.disconnect();
+    try {
+      const { rows } = await driver.query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'post'`);
+      expect(rows).toHaveLength(0);
+    } finally {
+      await driver.disconnect();
+    }
   });
 
-  // BUG: migration-engine.ts diff() (~line 206) emits the column type only inside a
-  // comment (`ADD COLUMN "x" /* integer */`), so Postgres rejects it and SQLite
-  // creates an untyped column.
-  it.fails('emits a real column type for add_column', () => {
+  it('applies a required, unique add_column and a new table with a foreign key', async () => {
+    const next = makeSpecs({
+      entities: [
+        makeEntity('post', [id, title, { name: 'views', type: 'integer', required: true }, { name: 'slug', type: 'string', required: false, constraints: [{ type: 'unique' }] }]),
+        makeEntity('comment', [id, { name: 'post_id', type: 'string', required: true }]),
+      ],
+    });
+    const driver = await applyMigration(makeSpecs(), next);
+    try {
+      const { rows } = await driver.query(`SELECT name, type, "notnull" FROM pragma_table_info('post')`);
+      expect(rows).toContainEqual({ name: 'views', type: 'INTEGER', notnull: 1 });
+      await driver.query('INSERT INTO "post" ("id", "title", "slug") VALUES ($1, $2, $3)', ['p1', 'a', 's']);
+      await expect(driver.query('INSERT INTO "post" ("id", "title", "slug") VALUES ($1, $2, $3)', ['p2', 'b', 's'])).rejects.toThrow(/UNIQUE/);
+      const fks = await driver.query(`SELECT "table" FROM pragma_foreign_key_list('comment')`);
+      expect(fks.rows).toEqual([{ table: 'post' }]);
+    } finally {
+      await driver.disconnect();
+    }
+  });
+
+  it('emits a real column type for add_column', () => {
     const next = makeSpecs({ entities: [makeEntity('post', [id, title, { name: 'views', type: 'integer', required: false }])] });
     const step = new MigrationEngine('postgresql').diff(makeSpecs(), next).steps[0];
     expect(step?.sql).toMatch(/ADD COLUMN "views" INTEGER/);

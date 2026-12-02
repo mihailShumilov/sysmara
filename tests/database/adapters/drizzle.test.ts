@@ -78,13 +78,15 @@ describe('drizzleAdapter.generateSchema', () => {
       // DO NOT EDIT — this file will be regenerated
       // ============================================================
 
-      import { pgTable, varchar, integer, real, boolean, timestamp, json, uuid } from 'drizzle-orm/pg-core';
+      import { pgTable, varchar, integer, real, boolean, timestamp, json, uuid, pgEnum } from 'drizzle-orm/pg-core';
+
+      export const userRoleEnum = pgEnum('user_role', ['admin', 'member']);
 
       /** A user */
       export const user = pgTable('user', {
         id: uuid('id').defaultRandom().primaryKey(),
         email: varchar('email', { length: 255 }).notNull().unique(),
-        role: varchar('role', { length: 255 }).notNull(),
+        role: userRoleEnum('role').notNull(),
         createdAt: timestamp('created_at').notNull().defaultNow(),
       });
 
@@ -92,7 +94,7 @@ describe('drizzleAdapter.generateSchema', () => {
       export const post = pgTable('post', {
         id: uuid('id').defaultRandom().primaryKey(),
         title: varchar('title', { length: 255 }).notNull(),
-        userId: varchar('user_id', { length: 255 }).notNull(),
+        userId: uuid('user_id').notNull().references(() => user.id),
         views: integer('views'),
         published: boolean('published'),
         updatedAt: timestamp('updated_at').notNull(),
@@ -206,11 +208,71 @@ describe('drizzleAdapter.generateRepository', () => {
   });
 });
 
-describe('drizzleAdapter.generateSchema (known gaps)', () => {
-  // BUG: drizzle.ts emits `user_id` as a plain varchar with no `.references(() => user.id)`,
-  // while prisma, typeorm and sysmara-orm all derive a foreign key from `<entity>_id`.
-  it.fails('emits a foreign-key reference for <entity>_id fields', () => {
+describe('drizzleAdapter.generateSchema relations', () => {
+  it('emits a foreign-key reference for <entity>_id fields', () => {
     const content = drizzleAdapter.generateSchema(makeSpecs())[0]?.content ?? '';
     expect(content).toMatch(/userId: .*\.references\(\(\) => user\.id\)/);
+  });
+
+  it('annotates self-references and imports the column type', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'category', description: 'A category', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'category_id', type: 'string', required: false }] },
+      ],
+    });
+    const content = drizzleAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain("categoryId: uuid('category_id').references((): AnyPgColumn => category.id),");
+    expect(content).toContain("import { pgTable, varchar, integer, real, boolean, timestamp, json, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';");
+  });
+
+  it('does not treat <name>_id fields without a matching entity as references', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'post', description: 'A post', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'external_id', type: 'string', required: true }] },
+      ],
+    });
+    const content = drizzleAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain("externalId: varchar('external_id', { length: 255 }).notNull(),");
+    expect(content).not.toContain('AnyPgColumn');
+  });
+});
+
+describe('drizzleAdapter.generateSchema provider', () => {
+  it('uses the sqlite table builder and a JS timestamp default', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(content).toContain("import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';");
+    expect(content).toContain("createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),");
+    expect(content).toContain("userId: text('user_id').notNull().references(() => user.id),");
+  });
+
+  it('uses the mysql table builder', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'mysql')[0]?.content ?? '';
+    expect(content).toContain("export const user = mysqlTable('user', {");
+    expect(content).toContain("userId: varchar('user_id', { length: 255 }).notNull().references(() => user.id),");
+    expect(content).toContain("createdAt: timestamp('created_at').notNull().defaultNow(),");
+  });
+});
+
+describe('drizzleAdapter.generateSchema enums', () => {
+  it('uses mysqlEnum inline on mysql', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'mysql')[0]?.content ?? '';
+    expect(content).toContain("role: mysqlEnum('role', ['admin', 'member']).notNull(),");
+    expect(content).toContain("json, mysqlEnum } from 'drizzle-orm/mysql-core';");
+    expect(content).not.toContain('pgEnum');
+  });
+
+  it('uses a text enum on sqlite', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(content).toContain("role: text('role', { enum: ['admin', 'member'] }).notNull(),");
+  });
+
+  it('escapes quotes and backslashes in enum values', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'person', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'name', type: 'string', required: true, constraints: [{ type: 'enum', value: ["O'Brien", 'a\\b'] }] }] },
+      ],
+    });
+    const content = drizzleAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain("export const personNameEnum = pgEnum('person_name', ['O\\'Brien', 'a\\\\b']);");
   });
 });

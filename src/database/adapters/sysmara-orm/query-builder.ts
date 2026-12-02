@@ -273,6 +273,7 @@ export class CapabilityQueryBuilder {
    * @param id - The row ID to update
    * @param data - The column-value pairs to set
    * @returns The built query with parameterized SQL
+   * @throws ValidationError (HTTP 400) if `data` has no fields to set
    */
   update(
     capability: CapabilitySpec,
@@ -283,6 +284,11 @@ export class CapabilityQueryBuilder {
     validateEntityAccess(capability, entityName);
     const entity = resolveEntity(this.specs, entityName);
     const fields = Object.keys(data);
+    if (fields.length === 0) {
+      throw new ValidationError(`Update of "${entityName}" requires at least one field to set`, {
+        entity: entityName,
+      });
+    }
     validateFieldAccess(entity, fields);
 
     let paramIdx = 1;

@@ -223,6 +223,44 @@ function getTypeMapper(provider: DatabaseProvider): (field: EntityField) => stri
 }
 
 /**
+ * Maps a SysMARA field to the column type used by `provider`.
+ *
+ * @param field - The entity field to map
+ * @param provider - The target database provider
+ * @returns The SQL column type (e.g. `VARCHAR(255)`, `INTEGER`, `TEXT`)
+ */
+export function mapColumnType(field: EntityField, provider: DatabaseProvider): string {
+  return getTypeMapper(provider)(field);
+}
+
+/**
+ * Quotes a value as a SQL string literal for `provider`. Single quotes are
+ * doubled everywhere; MySQL also treats backslash as an escape character in
+ * string literals, so backslashes are doubled there too.
+ *
+ * @param value - The raw value
+ * @param provider - The target database provider
+ * @returns The quoted literal, e.g. `'O''Brien'`
+ */
+export function sqlStringLiteral(value: string, provider: DatabaseProvider): string {
+  const escapedBackslashes = provider === 'mysql' ? value.replace(/\\/g, '\\\\') : value;
+  return `'${escapedBackslashes.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Coerces a constraint bound to a finite number, or undefined if it is not one.
+ *
+ * @param value - The raw constraint value
+ * @returns The number, or undefined
+ */
+function sqlNumber(value: FieldConstraint['value']): number | undefined {
+  if (Array.isArray(value)) return undefined;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
  * Generates SQL CHECK constraint expressions from field constraints.
  *
  * @param tableName - The table name for naming the constraint
@@ -238,51 +276,33 @@ function generateCheckConstraints(
   provider: DatabaseProvider,
 ): string[] {
   const clauses: string[] = [];
+  const lengthFn = provider === 'sqlite' ? 'LENGTH' : 'CHAR_LENGTH';
   for (const c of constraints) {
     switch (c.type) {
       case 'min':
-        clauses.push(
-          `  CONSTRAINT chk_${tableName}_${fieldName}_min CHECK ("${fieldName}" >= ${c.value})`,
-        );
-        break;
       case 'max':
-        clauses.push(
-          `  CONSTRAINT chk_${tableName}_${fieldName}_max CHECK ("${fieldName}" <= ${c.value})`,
-        );
-        break;
       case 'minLength':
-        if (provider === 'sqlite') {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_minlen CHECK (LENGTH("${fieldName}") >= ${c.value})`,
-          );
-        } else {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_minlen CHECK (CHAR_LENGTH("${fieldName}") >= ${c.value})`,
-          );
-        }
+      case 'maxLength': {
+        // Interpolated unquoted, so only finite numbers are accepted
+        const bound = sqlNumber(c.value);
+        if (bound === undefined) break;
+        const suffix = { min: 'min', max: 'max', minLength: 'minlen', maxLength: 'maxlen' }[c.type];
+        const op = c.type === 'min' || c.type === 'minLength' ? '>=' : '<=';
+        const subject = c.type === 'min' || c.type === 'max' ? `"${fieldName}"` : `${lengthFn}("${fieldName}")`;
+        clauses.push(`  CONSTRAINT chk_${tableName}_${fieldName}_${suffix} CHECK (${subject} ${op} ${bound})`);
         break;
-      case 'maxLength':
-        if (provider === 'sqlite') {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_maxlen CHECK (LENGTH("${fieldName}") <= ${c.value})`,
-          );
-        } else {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_maxlen CHECK (CHAR_LENGTH("${fieldName}") <= ${c.value})`,
-          );
-        }
-        break;
+      }
       case 'pattern':
-        if (provider === 'postgresql') {
+        if (provider === 'postgresql' && typeof c.value === 'string') {
           clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_pattern CHECK ("${fieldName}" ~ '${c.value}')`,
+            `  CONSTRAINT chk_${tableName}_${fieldName}_pattern CHECK ("${fieldName}" ~ ${sqlStringLiteral(c.value, provider)})`,
           );
         }
         // MySQL and SQLite don't have native regex CHECK — skip
         break;
       case 'enum':
         if (Array.isArray(c.value)) {
-          const values = c.value.map((v) => `'${v}'`).join(', ');
+          const values = c.value.map((v) => sqlStringLiteral(v, provider)).join(', ');
           clauses.push(
             `  CONSTRAINT chk_${tableName}_${fieldName}_enum CHECK ("${fieldName}" IN (${values}))`,
           );
@@ -317,7 +337,7 @@ function uuidDefault(provider: DatabaseProvider): string {
  * @param provider - The target database provider
  * @returns SQL default expression string
  */
-function timestampDefault(provider: DatabaseProvider): string {
+export function timestampDefault(provider: DatabaseProvider): string {
   switch (provider) {
     case 'postgresql':
       return 'NOW()';
@@ -336,7 +356,7 @@ function timestampDefault(provider: DatabaseProvider): string {
  * @param provider - The target database provider
  * @returns The SQL CREATE TABLE statement
  */
-function generateCreateTable(
+export function generateCreateTable(
   entity: EntitySpec,
   allEntities: EntitySpec[],
   provider: DatabaseProvider,

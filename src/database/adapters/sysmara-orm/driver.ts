@@ -74,7 +74,69 @@ function convertPlaceholders(sql: string): string {
 function reorderParams(sql: string, params: unknown[]): unknown[] {
   const matches = [...sql.matchAll(/\$(\d+)/g)];
   if (matches.length === 0) return params;
-  return matches.map(m => params[parseInt(m[1]!, 10) - 1]);
+  return matches.map(m => params[parseInt(m[1] ?? '0', 10) - 1]);
+}
+
+/**
+ * Rewrites a PostgreSQL-flavoured script for MySQL: `"identifier"` becomes
+ * `` `identifier` ``, `--` line comments and block comments are dropped, and the
+ * script is split into statements on top-level semicolons. Single-quoted string
+ * literals (including `''` escapes) are copied verbatim, so double quotes and
+ * semicolons inside them are preserved.
+ *
+ * @param sql - The script to rewrite
+ * @returns The non-empty, trimmed statements in order
+ */
+export function toMysqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql.charAt(i);
+    const next = sql.charAt(i + 1);
+    if (ch === "'") {
+      // String literal: copy through the closing quote, honouring '' and \' escapes
+      let j = i + 1;
+      while (j < sql.length) {
+        const c = sql.charAt(j);
+        if (c === '\\') {
+          j += 2;
+          continue;
+        }
+        if (c === "'") {
+          if (sql.charAt(j + 1) === "'") {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      current += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (ch === '"') {
+      const end = sql.indexOf('"', i + 1);
+      const stop = end === -1 ? sql.length : end;
+      current += '`' + sql.slice(i + 1, stop).replace(/`/g, '``') + '`';
+      i = stop + 1;
+    } else if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i);
+      i = end === -1 ? sql.length : end;
+    } else if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      i = end === -1 ? sql.length : end + 2;
+      current += ' ';
+    } else if (ch === ';') {
+      statements.push(current);
+      current = '';
+      i++;
+    } else {
+      current += ch;
+      i++;
+    }
+  }
+  statements.push(current);
+  return statements.map(stmt => stmt.trim()).filter(stmt => stmt.length > 0);
 }
 
 // ─── PostgreSQL Driver ───────────────────────────────────────────────
@@ -186,38 +248,31 @@ export class MysqlDriver implements DatabaseDriver {
 
   async query(sql: string, params: unknown[] = []): Promise<QueryResult> {
     if (!this.pool) throw new Error('MySQL driver not connected');
-    const pool = this.pool as { query(sql: string, params: unknown[]): Promise<[Row[], unknown]> };
+    const pool = this.pool as { query(sql: string, params: unknown[]): Promise<[unknown, unknown]> };
 
     const reorderedParams = reorderParams(sql, params);
     const convertedSql = convertPlaceholders(sql);
 
-    // MySQL uses backticks not double-quotes for identifiers
-    const mysqlSql = convertedSql.replace(/"/g, '`');
+    // MySQL uses backticks not double-quotes for identifiers (string literals untouched)
+    const mysqlSql = toMysqlStatements(convertedSql).join('; ');
 
     const [rows] = await pool.query(mysqlSql, reorderedParams);
-    const resultRows = Array.isArray(rows) ? rows : [];
-    return {
-      rows: resultRows as Row[],
-      rowCount: resultRows.length,
-    };
+    if (Array.isArray(rows)) {
+      return { rows: rows as Row[], rowCount: rows.length };
+    }
+    // INSERT/UPDATE/DELETE resolve to a ResultSetHeader (OkPacket) with affectedRows
+    const affected = (rows as { affectedRows?: unknown } | null)?.affectedRows;
+    return { rows: [], rowCount: typeof affected === 'number' ? affected : 0 };
   }
 
   async exec(sql: string): Promise<void> {
     if (!this.pool) throw new Error('MySQL driver not connected');
     const pool = this.pool as { query(sql: string): Promise<unknown> };
 
-    // MySQL uses backticks
-    const mysqlSql = sql.replace(/"/g, '`');
-
-    // Split on semicolons and execute each statement
-    const statements = mysqlSql
-      .split(';')
-      .map(s => s.trim())
-      .filter(s => s.length > 0 && !s.startsWith('--'));
-
-    for (const stmt of statements) {
+    // Strip comments, backtick-quote identifiers and split into statements
+    for (const stmt of toMysqlStatements(sql)) {
       // Skip PostgreSQL-specific statements
-      if (stmt.includes('CREATE EXTENSION')) continue;
+      if (/^CREATE\s+EXTENSION\b/i.test(stmt)) continue;
       await pool.query(stmt);
     }
   }
@@ -392,6 +447,44 @@ export class SqliteDriver implements DatabaseDriver {
 // ─── In-Memory Driver (fallback) ────────────────────────────────────
 
 /**
+ * The SELECT shape the in-memory driver understands. Capture groups:
+ * 1 WHERE body, 2 ORDER BY column, 3 direction, 4 LIMIT token, 5 OFFSET token.
+ */
+const SELECT_PATTERN = new RegExp(
+  '^\\s*SELECT\\s+.+?\\s+FROM\\s+["`]?\\w+["`]?' +
+    '(?:\\s+WHERE\\s+(.+?))?' +
+    '(?:\\s+ORDER\\s+BY\\s+["`]?(\\w+)["`]?(?:\\s+(ASC|DESC))?)?' +
+    '(?:\\s+LIMIT\\s+(\\$\\d+|\\d+))?' +
+    '(?:\\s+OFFSET\\s+(\\$\\d+|\\d+))?' +
+    '\\s*;?\\s*$',
+  'is',
+);
+
+/** Storage-class rank following SQLite ordering: NULL < numeric < text < other. */
+function sqlTypeRank(value: unknown): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return 1;
+  if (typeof value === 'string') return 2;
+  return 3;
+}
+
+/**
+ * Compares two column values the way SQLite's default BINARY collation does.
+ */
+function compareSqlValues(a: unknown, b: unknown): number {
+  const rankA = sqlTypeRank(a);
+  const rankB = sqlTypeRank(b);
+  if (rankA !== rankB) return rankA - rankB;
+  if (rankA === 1) return Number(a) - Number(b);
+  if (rankA === 2) {
+    const sa = String(a);
+    const sb = String(b);
+    return sa < sb ? -1 : sa > sb ? 1 : 0;
+  }
+  return 0;
+}
+
+/**
  * In-memory driver for testing and development when no database is available.
  * Stores data in plain JavaScript Maps.
  */
@@ -435,15 +528,15 @@ export class InMemoryDriver implements DatabaseDriver {
       return this.handleDelete(tableName, sql, params);
     }
 
-    return { rows: [], rowCount: 0 };
+    throw new Error(`InMemoryDriver cannot interpret SQL: ${sql.trim()}`);
   }
 
   async exec(sql: string): Promise<void> {
     // Parse CREATE TABLE statements to initialize table storage
     const createMatches = sql.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?(\w+)["`]?/gi);
     for (const match of createMatches) {
-      const name = match[1]!;
-      if (!this.tables.has(name)) {
+      const name = match[1];
+      if (name !== undefined && !this.tables.has(name)) {
         this.tables.set(name, []);
       }
     }
@@ -463,44 +556,64 @@ export class InMemoryDriver implements DatabaseDriver {
     ];
     for (const pattern of patterns) {
       const match = sql.match(pattern);
-      if (match) return match[1]!;
+      if (match?.[1] !== undefined) return match[1];
     }
     return null;
   }
 
   private resolveParam(_sql: string, params: unknown[], placeholder: string): unknown {
     const match = placeholder.match(/\$(\d+)/);
-    if (match) {
-      return params[parseInt(match[1]!, 10) - 1];
+    if (match?.[1] !== undefined) {
+      return params[parseInt(match[1], 10) - 1];
     }
     return undefined;
   }
 
+  /**
+   * Resolves a `$N` placeholder or integer literal used by LIMIT/OFFSET.
+   */
+  private resolveCount(sql: string, params: unknown[], token: string, clause: string): number {
+    const raw = token.startsWith('$') ? this.resolveParam(sql, params, token) : parseInt(token, 10);
+    const value = typeof raw === 'string' ? Number(raw) : raw;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`InMemoryDriver: ${clause} must be a non-negative integer, got ${String(raw)}`);
+    }
+    return value;
+  }
+
   private handleSelect(tableName: string, sql: string, params: unknown[]): QueryResult {
+    const parsed = SELECT_PATTERN.exec(sql);
+    if (!parsed) {
+      throw new Error(
+        `InMemoryDriver cannot interpret SQL: ${sql.trim()}. ` +
+          'Supported: SELECT ... FROM <table> [WHERE "col" = $N [AND ...]] ' +
+          '[ORDER BY "col" [ASC|DESC]] [LIMIT n] [OFFSET n]',
+      );
+    }
+    const [, whereClause, orderColumn, orderDirection, limitToken, offsetToken] = parsed;
+
     let rows = [...(this.tables.get(tableName) ?? [])];
 
-    // Parse WHERE clause
-    const whereMatch = sql.match(/WHERE\s+(.+?)(?:\s+ORDER|\s+LIMIT|\s*$)/i);
-    if (whereMatch) {
-      const conditions = whereMatch[1]!.split(/\s+AND\s+/i);
-      for (const cond of conditions) {
-        const condMatch = cond.match(/["`]?(\w+)["`]?\s*=\s*(\$\d+)/);
-        if (condMatch) {
-          const field = condMatch[1]!;
-          const value = this.resolveParam(sql, params, condMatch[2]!);
-          rows = rows.filter(r => r[field] === value);
+    if (whereClause !== undefined) {
+      for (const cond of whereClause.split(/\s+AND\s+/i)) {
+        const condMatch = /^\s*["`]?(\w+)["`]?\s*=\s*(\$\d+)\s*$/.exec(cond);
+        if (!condMatch || condMatch[1] === undefined || condMatch[2] === undefined) {
+          throw new Error(`InMemoryDriver cannot interpret WHERE condition: ${cond.trim()}`);
         }
+        const field = condMatch[1];
+        const value = this.resolveParam(sql, params, condMatch[2]);
+        rows = rows.filter(r => r[field] === value);
       }
     }
 
-    // Parse LIMIT
-    const limitMatch = sql.match(/LIMIT\s+(\$\d+|\d+)/i);
-    if (limitMatch) {
-      const limit = limitMatch[1]!.startsWith('$')
-        ? this.resolveParam(sql, params, limitMatch[1]!) as number
-        : parseInt(limitMatch[1]!, 10);
-      rows = rows.slice(0, limit);
+    if (orderColumn !== undefined) {
+      const sign = orderDirection?.toUpperCase() === 'DESC' ? -1 : 1;
+      rows.sort((a, b) => sign * compareSqlValues(a[orderColumn], b[orderColumn]));
     }
+
+    const offset = offsetToken === undefined ? 0 : this.resolveCount(sql, params, offsetToken, 'OFFSET');
+    const limit = limitToken === undefined ? undefined : this.resolveCount(sql, params, limitToken, 'LIMIT');
+    rows = rows.slice(offset, limit === undefined ? undefined : offset + limit);
 
     return { rows, rowCount: rows.length };
   }
@@ -510,13 +623,13 @@ export class InMemoryDriver implements DatabaseDriver {
 
     // Parse column names
     const colMatch = sql.match(/\(([^)]+)\)\s*VALUES/i);
-    if (!colMatch) return { rows: [], rowCount: 0 };
+    if (colMatch?.[1] === undefined) return { rows: [], rowCount: 0 };
 
-    const columns = colMatch[1]!.split(',').map(c => c.trim().replace(/["`]/g, ''));
+    const columns = colMatch[1].split(',').map(c => c.trim().replace(/["`]/g, ''));
     const row: Row = {};
-    for (let i = 0; i < columns.length; i++) {
-      row[columns[i]!] = params[i];
-    }
+    columns.forEach((column, i) => {
+      row[column] = params[i];
+    });
 
     // Auto-generate id if not provided
     if (!row.id) {
@@ -544,18 +657,20 @@ export class InMemoryDriver implements DatabaseDriver {
     const setMatch = sql.match(/SET\s+(.+?)\s+WHERE/i);
     const whereMatch = sql.match(/WHERE\s+["`]?(\w+)["`]?\s*=\s*(\$\d+)/i);
 
-    if (!setMatch || !whereMatch) return { rows: [], rowCount: 0 };
+    if (setMatch?.[1] === undefined || whereMatch?.[1] === undefined || whereMatch[2] === undefined) {
+      return { rows: [], rowCount: 0 };
+    }
 
-    const idField = whereMatch[1]!;
-    const idValue = this.resolveParam(sql, params, whereMatch[2]!);
+    const idField = whereMatch[1];
+    const idValue = this.resolveParam(sql, params, whereMatch[2]);
 
-    const setClauses = setMatch[1]!.split(',').map(s => s.trim());
+    const setClauses = setMatch[1].split(',').map(s => s.trim());
     const updates: Record<string, unknown> = {};
 
     for (const clause of setClauses) {
       const clauseMatch = clause.match(/["`]?(\w+)["`]?\s*=\s*(\$\d+)/);
-      if (clauseMatch) {
-        updates[clauseMatch[1]!] = this.resolveParam(sql, params, clauseMatch[2]!);
+      if (clauseMatch?.[1] !== undefined && clauseMatch[2] !== undefined) {
+        updates[clauseMatch[1]] = this.resolveParam(sql, params, clauseMatch[2]);
       }
     }
 
@@ -575,10 +690,10 @@ export class InMemoryDriver implements DatabaseDriver {
     const table = this.tables.get(tableName) ?? [];
     const whereMatch = sql.match(/WHERE\s+["`]?(\w+)["`]?\s*=\s*(\$\d+)/i);
 
-    if (!whereMatch) return { rows: [], rowCount: 0 };
+    if (whereMatch?.[1] === undefined || whereMatch[2] === undefined) return { rows: [], rowCount: 0 };
 
-    const field = whereMatch[1]!;
-    const value = this.resolveParam(sql, params, whereMatch[2]!);
+    const field = whereMatch[1];
+    const value = this.resolveParam(sql, params, whereMatch[2]);
 
     const before = table.length;
     const remaining = table.filter(r => r[field] !== value);
