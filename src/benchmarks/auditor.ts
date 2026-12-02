@@ -73,7 +73,7 @@ export function stripComments(src: string): string {
   const inTemplate = () => stack.length > 0 && stack[stack.length - 1] === 'template';
 
   while (i < n) {
-    const c = src[i]!;
+    const c = src.charAt(i);
     const next = src[i + 1];
 
     if (inTemplate()) {
@@ -133,7 +133,7 @@ export function stripComments(src: string): string {
       let inClass = false;
       let closed = false;
       while (j < n && src[j] !== '\n') {
-        const ch = src[j]!;
+        const ch = src.charAt(j);
         if (ch === '\\') {
           j += 2;
           continue;
@@ -148,7 +148,7 @@ export function stripComments(src: string): string {
       }
       if (closed) {
         j += 1;
-        while (j < n && /[a-z]/i.test(src[j]!)) j += 1;
+        while (j < n && /[a-z]/i.test(src.charAt(j))) j += 1;
         out += src.slice(i, j);
         i = j;
         regexAllowed = false;
@@ -157,7 +157,7 @@ export function stripComments(src: string): string {
     }
     if (/[A-Za-z_$]/.test(c)) {
       let j = i + 1;
-      while (j < n && /[\w$]/.test(src[j]!)) j += 1;
+      while (j < n && /[\w$]/.test(src.charAt(j))) j += 1;
       const word = src.slice(i, j);
       out += word;
       i = j;
@@ -166,7 +166,7 @@ export function stripComments(src: string): string {
     }
     if (/[0-9]/.test(c)) {
       let j = i + 1;
-      while (j < n && /[\w.]/.test(src[j]!)) j += 1;
+      while (j < n && /[\w.]/.test(src.charAt(j))) j += 1;
       out += src.slice(i, j);
       i = j;
       regexAllowed = false;
