@@ -208,7 +208,7 @@ describe('generateServerEntry output', () => {
       "  server.post('/todos', 'create_todo', handleCreateTodo);",
       "  server.get('/todos/:id', 'get_todo', handleGetTodo);",
       "  server.get('/todos', 'list_todos', handleListTodos);",
-      "  server.patch('/todos/:id', 'complete_todo', handleCompleteTodo);",
+      "  server.patch('/todos/:id/complete', 'complete_todo', handleCompleteTodo);",
       "  server.delete('/todos/:id', 'delete_todo', handleDeleteTodo);",
     ]);
   });

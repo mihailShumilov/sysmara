@@ -12,6 +12,7 @@ import { parseSpecDirectory } from '../../spec/index.js';
 import { SysmaraServer } from '../../runtime/server.js';
 import { BadRequestError, NotFoundError, ValidationError } from '../../runtime/errors.js';
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
+import { resolveCapability } from '../../model/capability-semantics.js';
 import type { DatabaseAdapterConfig } from '../../database/adapter.js';
 import { header, success, error, info } from '../format.js';
 import { parsePortFlag } from '../args.js';
@@ -25,105 +26,6 @@ function headerActorExtractor(req: IncomingMessage): Promise<ActorContext> {
   const rolesHeader = (req.headers['x-actor-roles'] as string) ?? '';
   const roles = rolesHeader ? rolesHeader.split(',').map(r => r.trim()) : [];
   return Promise.resolve({ id, roles, attributes: {} });
-}
-
-/**
- * Infers the HTTP method and URL path from a capability name and its entities.
- *
- * Convention:
- * - create_<entity>   → POST   /<entities>
- * - get_<entity>      → GET    /<entities>/:id
- * - list_<entity>s    → GET    /<entities>
- * - update_<entity>   → PUT    /<entities>/:id
- * - delete_<entity>   → DELETE /<entities>/:id
- *
- * Falls back to POST /<capability_name> for unrecognized patterns.
- */
-function inferRoute(cap: CapabilitySpec): { method: string; path: string } {
-  const name = cap.name.toLowerCase();
-  const primaryEntity = cap.entities[0] ?? 'resource';
-
-  // Pluralize entity name (simple heuristic)
-  const plural = primaryEntity.endsWith('s') ? primaryEntity : primaryEntity + 's';
-  const basePath = `/${plural}`;
-
-  if (name.startsWith('create_') || name.startsWith('add_') || name.startsWith('register_')) {
-    return { method: 'POST', path: basePath };
-  }
-  if (name.startsWith('list_') || name.startsWith('get_all_') || name.startsWith('search_')) {
-    return { method: 'GET', path: basePath };
-  }
-  if (name.startsWith('get_') || name.startsWith('find_') || name.startsWith('fetch_')) {
-    return { method: 'GET', path: `${basePath}/:id` };
-  }
-  if (name.startsWith('update_') || name.startsWith('edit_') || name.startsWith('modify_')) {
-    return { method: 'PUT', path: `${basePath}/:id` };
-  }
-  if (name.startsWith('assign_') || name.startsWith('complete_')) {
-    return { method: 'PATCH', path: `${basePath}/:id` };
-  }
-  if (name.startsWith('delete_') || name.startsWith('remove_') || name.startsWith('deactivate_')) {
-    return { method: 'DELETE', path: `${basePath}/:id` };
-  }
-
-  // Fallback
-  return { method: 'POST', path: `/${name.replace(/_/g, '-')}` };
-}
-
-/**
- * Infers the operation type from a capability name.
- */
-type OperationType = 'create' | 'read' | 'list' | 'update' | 'delete' | 'status_transition' | 'associate' | 'dissociate';
-
-function inferOperation(name: string): OperationType {
-  const n = name.toLowerCase();
-  if (n.startsWith('create_') || n.startsWith('add_') || n.startsWith('register_')) return 'create';
-  if (n.startsWith('list_') || n.startsWith('get_all_') || n.startsWith('search_')) return 'list';
-  if (n.startsWith('update_') || n.startsWith('edit_') || n.startsWith('modify_')) return 'update';
-  if (n.startsWith('delete_') || n.startsWith('remove_') || n.startsWith('deactivate_')) return 'delete';
-  if (n.startsWith('get_') || n.startsWith('find_') || n.startsWith('fetch_')) return 'read';
-
-  // Status transition operations
-  if (n.startsWith('publish_') || n.startsWith('archive_') || n.startsWith('activate_')
-    || n.startsWith('suspend_') || n.startsWith('close_') || n.startsWith('reopen_')
-    || n.startsWith('approve_') || n.startsWith('reject_') || n.startsWith('cancel_')
-    || n.startsWith('complete_') || n.startsWith('assign_')
-    || n.startsWith('submit_') || n.startsWith('moderate_') || n.startsWith('flag_')
-    || n.startsWith('unflag_') || n.startsWith('verify_') || n.startsWith('block_')
-    || n.startsWith('unblock_')) return 'status_transition';
-
-  // Association operations
-  if (n.startsWith('tag_') || n.startsWith('link_') || n.startsWith('invite_')) return 'associate';
-  if (n.startsWith('untag_') || n.startsWith('unlink_') || n.startsWith('kick_')) return 'dissociate';
-
-  return 'read';
-}
-
-/**
- * Infers the target status from a capability name.
- */
-function inferTargetStatus(name: string): string {
-  const n = name.toLowerCase();
-  if (n.startsWith('publish_')) return 'published';
-  if (n.startsWith('archive_')) return 'archived';
-  if (n.startsWith('activate_')) return 'active';
-  if (n.startsWith('suspend_')) return 'suspended';
-  if (n.startsWith('close_')) return 'closed';
-  if (n.startsWith('reopen_')) return 'open';
-  if (n.startsWith('approve_')) return 'approved';
-  if (n.startsWith('reject_')) return 'rejected';
-  if (n.startsWith('cancel_')) return 'cancelled';
-  if (n.startsWith('complete_')) return 'completed';
-  if (n.startsWith('flag_')) return 'flagged';
-  if (n.startsWith('unflag_')) return 'approved';
-  if (n.startsWith('verify_')) return 'verified';
-  if (n.startsWith('block_')) return 'blocked';
-  if (n.startsWith('unblock_')) return 'active';
-  if (n.includes('_for_review')) return 'in_review';
-  if (n.startsWith('submit_')) return 'submitted';
-  if (n.startsWith('moderate_')) return 'moderated';
-  if (n.startsWith('assign_')) return 'assigned';
-  return 'updated';
 }
 
 /**
@@ -204,7 +106,9 @@ export function createCapabilityHandler(
   orm: SysmaraORM,
   specs: SystemSpecs,
 ): (ctx: HandlerContext) => Promise<unknown> {
-  const op = inferOperation(cap.name);
+  const resolved = resolveCapability(cap, specs);
+  // Custom capabilities have no generic behaviour; fall back to reading by id.
+  const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
   const primaryEntity = cap.entities[0] ?? 'unknown';
   const entity = specs.entities.find((e: EntitySpec) => e.name === primaryEntity);
 
@@ -271,7 +175,7 @@ export function createCapabilityHandler(
         await repo.delete(id);
         return { success: true, deleted: id };
       }
-      case 'status_transition': {
+      case 'transition': {
         const id = ctx.params.id ?? ((ctx.body as Record<string, unknown>)?.id as string);
         if (!id) {
           throw new BadRequestError('Missing id parameter');
@@ -280,10 +184,10 @@ export function createCapabilityHandler(
         if (!existing) {
           throw new NotFoundError(`${primaryEntity} not found`);
         }
-        const targetStatus = inferTargetStatus(cap.name);
+        const transition = resolved.transition ?? { field: 'status', to: 'updated' };
         const extraData = (ctx.body ?? {}) as Record<string, unknown>;
         delete extraData.id;
-        const result = await repo.update(id, { ...extraData, status: targetStatus });
+        const result = await repo.update(id, { ...extraData, [transition.field]: transition.to });
         return result;
       }
       case 'associate': {
@@ -366,7 +270,7 @@ export async function commandStart(
   const registeredRoutes: Array<{ method: string; path: string; capability: string }> = [];
 
   for (const cap of specs.capabilities) {
-    const { method, path: routePath } = inferRoute(cap);
+    const { method, path: routePath } = resolveCapability(cap, specs).route;
     const handler = createCapabilityHandler(cap, orm, specs);
     server.route(method, routePath, cap.name, handler);
     registeredRoutes.push({ method, path: routePath, capability: cap.name });

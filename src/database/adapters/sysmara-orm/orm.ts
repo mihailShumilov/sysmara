@@ -18,6 +18,7 @@ import { OperationLog } from './operation-log.js';
 import type { OperationLogEntry } from './operation-log.js';
 import { generateSchema } from './schema-generator.js';
 import { MigrationEngine } from './migration-engine.js';
+import { resolveCapability, sqlOperationOf } from '../../../model/capability-semantics.js';
 import type { MigrationPlan } from './migration-engine.js';
 import type { DatabaseDriver } from './driver.js';
 import { createDriver, createInMemoryDriver } from './driver.js';
@@ -188,16 +189,26 @@ export class SysmaraORM {
       throw new Error(`Capability "${name}" has no entities defined.`);
     }
 
-    const op = inferOperation(name);
+    const resolved = resolveCapability(cap, this.specs);
+    const op = sqlOperationOf(resolved.operation);
     const repo = this.repository<Record<string, unknown>>(primaryEntity, name);
+    // Associations live in the capability's second entity (e.g. post_tag for tag_post)
+    const assocRepo = (): SysmaraRepository<Record<string, unknown>> =>
+      this.repository<Record<string, unknown>>(cap.entities[1] ?? primaryEntity, name);
     let result: unknown;
 
-    switch (op) {
-      case 'insert': {
+    switch (resolved.operation) {
+      case 'create': {
         result = await repo.create(input);
         break;
       }
-      case 'select': {
+      case 'associate': {
+        result = await assocRepo().create(input);
+        break;
+      }
+      case 'read':
+      case 'list':
+      case 'custom': {
         if (input.id) {
           result = await repo.findById(input.id as string);
         } else {
@@ -210,8 +221,19 @@ export class SysmaraORM {
         result = await repo.update(id as string, data);
         break;
       }
+      case 'transition': {
+        const { id, ...data } = input;
+        const transition = resolved.transition ?? { field: 'status', to: 'updated' };
+        result = await repo.update(id as string, { ...data, [transition.field]: transition.to });
+        break;
+      }
       case 'delete': {
         await repo.delete(input.id as string);
+        result = { success: true };
+        break;
+      }
+      case 'dissociate': {
+        await assocRepo().delete(input.id as string);
         result = { success: true };
         break;
       }
@@ -371,24 +393,4 @@ export class SysmaraORM {
     }
     return cap;
   }
-}
-
-/**
- * Infers the SQL operation type from a capability name using naming conventions.
- *
- * @param capabilityName - The capability name to analyze
- * @returns The inferred SQL operation type
- */
-function inferOperation(capabilityName: string): OperationLogEntry['operation'] {
-  const lower = capabilityName.toLowerCase();
-  if (lower.startsWith('create') || lower.startsWith('add') || lower.startsWith('register')) {
-    return 'insert';
-  }
-  if (lower.startsWith('update') || lower.startsWith('edit') || lower.startsWith('modify')) {
-    return 'update';
-  }
-  if (lower.startsWith('delete') || lower.startsWith('remove') || lower.startsWith('deactivate')) {
-    return 'delete';
-  }
-  return 'select';
 }

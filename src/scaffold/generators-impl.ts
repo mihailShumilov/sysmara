@@ -14,63 +14,7 @@ import type {
   SystemSpecs,
 } from '../types/index.js';
 import { toPascalCase, toCamelCase, mapFieldType } from './type-utils.js';
-
-/**
- * Infers the CRUD operation type from a capability name.
- */
-type OperationType = 'create' | 'read' | 'update' | 'delete' | 'list' | 'status_transition' | 'associate' | 'dissociate';
-
-function inferOperation(name: string): OperationType {
-  const n = name.toLowerCase();
-  if (n.startsWith('create_') || n.startsWith('add_') || n.startsWith('register_')) return 'create';
-  if (n.startsWith('list_') || n.startsWith('get_all_') || n.startsWith('search_')) return 'list';
-  if (n.startsWith('update_') || n.startsWith('edit_') || n.startsWith('modify_')) return 'update';
-  if (n.startsWith('delete_') || n.startsWith('remove_') || n.startsWith('deactivate_')) return 'delete';
-  if (n.startsWith('get_') || n.startsWith('find_') || n.startsWith('fetch_')) return 'read';
-
-  // Status transition operations
-  if (n.startsWith('publish_') || n.startsWith('archive_') || n.startsWith('activate_')
-    || n.startsWith('suspend_') || n.startsWith('close_') || n.startsWith('reopen_')
-    || n.startsWith('approve_') || n.startsWith('reject_') || n.startsWith('cancel_')
-    || n.startsWith('complete_') || n.startsWith('assign_')
-    || n.startsWith('submit_') || n.startsWith('moderate_') || n.startsWith('flag_')
-    || n.startsWith('unflag_') || n.startsWith('verify_') || n.startsWith('block_')
-    || n.startsWith('unblock_')) return 'status_transition';
-
-  // Association operations (tag_post, untag_post, add_member, etc.)
-  if (n.startsWith('tag_') || n.startsWith('link_') || n.startsWith('invite_')) return 'associate';
-  if (n.startsWith('untag_') || n.startsWith('unlink_') || n.startsWith('kick_')) return 'dissociate';
-
-  return 'read';
-}
-
-/**
- * Infers the target status from a capability name for status transition operations.
- * E.g., publish_post → 'published', archive_post → 'archived', submit_post_for_review → 'in_review'
- */
-function inferTargetStatus(name: string): string {
-  const n = name.toLowerCase();
-  if (n.startsWith('publish_')) return 'published';
-  if (n.startsWith('archive_')) return 'archived';
-  if (n.startsWith('activate_')) return 'active';
-  if (n.startsWith('suspend_')) return 'suspended';
-  if (n.startsWith('close_')) return 'closed';
-  if (n.startsWith('reopen_')) return 'open';
-  if (n.startsWith('approve_')) return 'approved';
-  if (n.startsWith('reject_')) return 'rejected';
-  if (n.startsWith('cancel_')) return 'cancelled';
-  if (n.startsWith('complete_')) return 'completed';
-  if (n.startsWith('flag_')) return 'flagged';
-  if (n.startsWith('unflag_')) return 'approved';
-  if (n.startsWith('verify_')) return 'verified';
-  if (n.startsWith('block_')) return 'blocked';
-  if (n.startsWith('unblock_')) return 'active';
-  if (n.includes('_for_review')) return 'in_review';
-  if (n.startsWith('submit_')) return 'submitted';
-  if (n.startsWith('moderate_')) return 'moderated';
-  if (n.startsWith('assign_')) return 'assigned';
-  return 'updated';
-}
+import { resolveCapability } from '../model/capability-semantics.js';
 
 /**
  * Generates an entity file with full type-checked validation logic.
@@ -163,10 +107,12 @@ ${validationLines}
  */
 export function generateCapabilityImpl(
   capability: CapabilitySpec,
-  _specs: SystemSpecs,
+  specs: SystemSpecs,
 ): string {
   const pascal = toPascalCase(capability.name);
-  const op = inferOperation(capability.name);
+  const resolved = resolveCapability(capability, specs);
+  // Custom capabilities have no generic behaviour; scaffold a read by id as a starting point.
+  const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
   const primaryEntity = capability.entities[0] ?? 'unknown';
   const entityPascal = toPascalCase(primaryEntity);
 
@@ -275,16 +221,17 @@ ${resolveIdCode}  await repo.delete(id);
 
   return { success: true } as unknown as ${pascal}Output;`;
       break;
-    case 'status_transition': {
-      const targetStatus = inferTargetStatus(capability.name);
-      body = `${policyCode}  // Status transition: set ${primaryEntity}.status to '${targetStatus}'
+    case 'transition': {
+      const transitionField = resolved.transition?.field ?? 'status';
+      const targetStatus = resolved.transition?.to ?? 'updated';
+      body = `${policyCode}  // Status transition: set ${primaryEntity}.${transitionField} to '${targetStatus}'
   const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
 ${resolveIdCode}  const existing = await repo.findById(id);
   if (!existing) {
     throw new NotFoundError('${entityPascal} not found');
   }
 
-  const result = await repo.update(id, { status: '${targetStatus}' } as unknown as Partial<${entityPascal}>);
+  const result = await repo.update(id, { ${transitionField}: '${targetStatus}' } as unknown as Partial<${entityPascal}>);
 ${invariantCode}
   return result as unknown as ${pascal}Output;`;
       break;
@@ -317,11 +264,11 @@ ${resolveIdCode}  await repo.delete(id);
     coreImports.push('ForbiddenError');
   }
   // Missing records throw NotFoundError (HTTP 404)
-  if (op === 'read' || op === 'status_transition') {
+  if (op === 'read' || op === 'transition') {
     coreImports.push('NotFoundError');
   }
   if (op === 'list' || op === 'read' || op === 'update' || op === 'delete'
-    || op === 'status_transition' || op === 'dissociate') {
+    || op === 'transition' || op === 'dissociate') {
     coreImports.push('ValidationError');
   }
 
@@ -543,7 +490,11 @@ export function generateServiceImpl(
       const cap = capabilityMap.get(capName);
       const camel = toCamelCase(capName);
       const desc = cap ? cap.description : capName;
-      const op = inferOperation(capName);
+      const resolved = resolveCapability(
+        cap ?? { name: capName, description: capName, module: mod.name, entities: [], input: [], output: [], policies: [], invariants: [] },
+        specs,
+      );
+      const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
       const primaryEntity = cap?.entities[0] ?? 'unknown';
 
       let body: string;
@@ -563,9 +514,10 @@ export function generateServiceImpl(
         case 'delete':
           body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
           break;
-        case 'status_transition': {
-          const targetStatus = inferTargetStatus(capName);
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    const id = (input as Record<string, string>).id;\n    return repo.update(id, { status: '${targetStatus}' });`;
+        case 'transition': {
+          const field = resolved.transition?.field ?? 'status';
+          const targetStatus = resolved.transition?.to ?? 'updated';
+          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    const id = (input as Record<string, string>).id;\n    return repo.update(id, { ${field}: '${targetStatus}' });`;
           break;
         }
         case 'associate': {

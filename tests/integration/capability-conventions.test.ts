@@ -1,15 +1,15 @@
 /**
  * Characterization tests for capability naming conventions.
  *
- * Four modules independently infer behaviour from a capability name:
+ * Four modules consume capability semantics resolved by
+ * model/capability-semantics.ts (`resolveCapability`):
  *   - generators/server-entry.ts  (route in the generated server.ts)
  *   - cli/commands/start.ts       (route registered by `sysmara start` + handler operation)
  *   - scaffold/generators-impl.ts (operation of the implement-mode handler)
  *   - sysmara-orm/orm.ts          (operation logged by `SysmaraORM.capability()`)
  *
- * The CONVENTIONS table pins what each module does TODAY, drift included.
- * The `it.fails` tests at the bottom assert the desired agreement between
- * modules; they flip to passing once inference is unified.
+ * The CONVENTIONS table pins what each module does, and the agreement tests at
+ * the bottom assert that they all agree with each other.
  */
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
@@ -48,46 +48,46 @@ const CONVENTIONS: Convention[] = [
   ['update_post', 'PUT /posts/:id', 'PUT /posts/:id', 'update(post)', 'update', 'update'],
   ['edit_post', 'PUT /posts/:id', 'PUT /posts/:id', 'update(post)', 'update', 'update'],
   ['modify_post', 'PUT /posts/:id', 'PUT /posts/:id', 'update(post)', 'update', 'update'],
-  ['assign_post', 'PATCH /posts/:id', 'PATCH /posts/:id', 'findById(post) + update(post,assigned)', 'status:assigned', 'select'],
-  ['complete_post', 'PATCH /posts/:id', 'PATCH /posts/:id', 'findById(post) + update(post,completed)', 'status:completed', 'select'],
+  ['assign_post', 'PATCH /posts/:id/assign', 'PATCH /posts/:id/assign', 'findById(post) + update(post,assigned)', 'status:assigned', 'update'],
+  ['complete_post', 'PATCH /posts/:id/complete', 'PATCH /posts/:id/complete', 'findById(post) + update(post,completed)', 'status:completed', 'update'],
   ['delete_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'delete(post)', 'delete', 'delete'],
   ['remove_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'delete(post)', 'delete', 'delete'],
   ['deactivate_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'delete(post)', 'delete', 'delete'],
-  ['publish_post', 'PATCH /posts/:id/publish', 'POST /publish-post', 'findById(post) + update(post,published)', 'status:published', 'select'],
-  ['archive_post', 'PATCH /posts/:id/archive', 'POST /archive-post', 'findById(post) + update(post,archived)', 'status:archived', 'select'],
-  ['approve_post', 'PATCH /posts/:id/approve', 'POST /approve-post', 'findById(post) + update(post,approved)', 'status:approved', 'select'],
-  ['reject_post', 'PATCH /posts/:id/reject', 'POST /reject-post', 'findById(post) + update(post,rejected)', 'status:rejected', 'select'],
-  ['submit_post', 'PATCH /posts/:id/submit', 'POST /submit-post', 'findById(post) + update(post,submitted)', 'status:submitted', 'select'],
-  ['submit_post_for_review', 'PATCH /posts/:id/submit', 'POST /submit-post-for-review', 'findById(post) + update(post,in_review)', 'status:in_review', 'select'],
-  ['moderate_post', 'PATCH /posts/:id/moderate', 'POST /moderate-post', 'findById(post) + update(post,moderated)', 'status:moderated', 'select'],
-  ['flag_post', 'PATCH /posts/:id/flag', 'POST /flag-post', 'findById(post) + update(post,flagged)', 'status:flagged', 'select'],
-  ['unflag_post', 'POST /unflag-post', 'POST /unflag-post', 'findById(post) + update(post,approved)', 'status:approved', 'select'],
-  ['suspend_post', 'PATCH /posts/:id/suspend', 'POST /suspend-post', 'findById(post) + update(post,suspended)', 'status:suspended', 'select'],
-  ['activate_post', 'PATCH /posts/:id/activate', 'POST /activate-post', 'findById(post) + update(post,active)', 'status:active', 'select'],
-  ['close_post', 'PATCH /posts/:id/close', 'POST /close-post', 'findById(post) + update(post,closed)', 'status:closed', 'select'],
-  ['reopen_post', 'PATCH /posts/:id/reopen', 'POST /reopen-post', 'findById(post) + update(post,open)', 'status:open', 'select'],
-  ['cancel_post', 'PATCH /posts/:id/cancel', 'POST /cancel-post', 'findById(post) + update(post,cancelled)', 'status:cancelled', 'select'],
-  ['verify_post', 'PATCH /posts/:id/verify', 'POST /verify-post', 'findById(post) + update(post,verified)', 'status:verified', 'select'],
-  ['block_post', 'POST /block-post', 'POST /block-post', 'findById(post) + update(post,blocked)', 'status:blocked', 'select'],
-  ['unblock_post', 'POST /unblock-post', 'POST /unblock-post', 'findById(post) + update(post,active)', 'status:active', 'select'],
-  ['ban_post', 'PATCH /posts/:id/ban', 'POST /ban-post', 'findById(post)', 'read', 'select'],
-  ['unban_post', 'PATCH /posts/:id/unban', 'POST /unban-post', 'findById(post)', 'read', 'select'],
-  ['lock_post', 'PATCH /posts/:id/lock', 'POST /lock-post', 'findById(post)', 'read', 'select'],
-  ['unlock_post', 'PATCH /posts/:id/unlock', 'POST /unlock-post', 'findById(post)', 'read', 'select'],
-  ['pin_post', 'PATCH /posts/:id/pin', 'POST /pin-post', 'findById(post)', 'read', 'select'],
-  ['unpin_post', 'PATCH /posts/:id/unpin', 'POST /unpin-post', 'findById(post)', 'read', 'select'],
-  ['feature_post', 'PATCH /posts/:id/feature', 'POST /feature-post', 'findById(post)', 'read', 'select'],
-  ['unfeature_post', 'PATCH /posts/:id/unfeature', 'POST /unfeature-post', 'findById(post)', 'read', 'select'],
-  ['hide_post', 'PATCH /posts/:id/hide', 'POST /hide-post', 'findById(post)', 'read', 'select'],
-  ['unhide_post', 'PATCH /posts/:id/unhide', 'POST /unhide-post', 'findById(post)', 'read', 'select'],
-  ['tag_post', 'POST /posts/:id/tag', 'POST /tag-post', 'create(post_tag)', 'associate', 'select'],
-  ['untag_post', 'POST /posts/:id/untag', 'POST /untag-post', 'delete(post_tag)', 'dissociate', 'select'],
-  ['link_post', 'POST /posts/:id/link', 'POST /link-post', 'create(post_tag)', 'associate', 'select'],
-  ['unlink_post', 'POST /posts/:id/unlink', 'POST /unlink-post', 'delete(post_tag)', 'dissociate', 'select'],
-  ['invite_post', 'POST /posts/:id/invite', 'POST /invite-post', 'create(post_tag)', 'associate', 'select'],
-  ['kick_post', 'POST /posts/:id/kick', 'POST /kick-post', 'delete(post_tag)', 'dissociate', 'select'],
+  ['publish_post', 'PATCH /posts/:id/publish', 'PATCH /posts/:id/publish', 'findById(post) + update(post,published)', 'status:published', 'update'],
+  ['archive_post', 'PATCH /posts/:id/archive', 'PATCH /posts/:id/archive', 'findById(post) + update(post,archived)', 'status:archived', 'update'],
+  ['approve_post', 'PATCH /posts/:id/approve', 'PATCH /posts/:id/approve', 'findById(post) + update(post,approved)', 'status:approved', 'update'],
+  ['reject_post', 'PATCH /posts/:id/reject', 'PATCH /posts/:id/reject', 'findById(post) + update(post,rejected)', 'status:rejected', 'update'],
+  ['submit_post', 'PATCH /posts/:id/submit', 'PATCH /posts/:id/submit', 'findById(post) + update(post,submitted)', 'status:submitted', 'update'],
+  ['submit_post_for_review', 'PATCH /posts/:id/submit', 'PATCH /posts/:id/submit', 'findById(post) + update(post,in_review)', 'status:in_review', 'update'],
+  ['moderate_post', 'PATCH /posts/:id/moderate', 'PATCH /posts/:id/moderate', 'findById(post) + update(post,moderated)', 'status:moderated', 'update'],
+  ['flag_post', 'PATCH /posts/:id/flag', 'PATCH /posts/:id/flag', 'findById(post) + update(post,flagged)', 'status:flagged', 'update'],
+  ['unflag_post', 'PATCH /posts/:id/unflag', 'PATCH /posts/:id/unflag', 'findById(post) + update(post,approved)', 'status:approved', 'update'],
+  ['suspend_post', 'PATCH /posts/:id/suspend', 'PATCH /posts/:id/suspend', 'findById(post) + update(post,suspended)', 'status:suspended', 'update'],
+  ['activate_post', 'PATCH /posts/:id/activate', 'PATCH /posts/:id/activate', 'findById(post) + update(post,active)', 'status:active', 'update'],
+  ['close_post', 'PATCH /posts/:id/close', 'PATCH /posts/:id/close', 'findById(post) + update(post,closed)', 'status:closed', 'update'],
+  ['reopen_post', 'PATCH /posts/:id/reopen', 'PATCH /posts/:id/reopen', 'findById(post) + update(post,open)', 'status:open', 'update'],
+  ['cancel_post', 'PATCH /posts/:id/cancel', 'PATCH /posts/:id/cancel', 'findById(post) + update(post,cancelled)', 'status:cancelled', 'update'],
+  ['verify_post', 'PATCH /posts/:id/verify', 'PATCH /posts/:id/verify', 'findById(post) + update(post,verified)', 'status:verified', 'update'],
+  ['block_post', 'PATCH /posts/:id/block', 'PATCH /posts/:id/block', 'findById(post) + update(post,blocked)', 'status:blocked', 'update'],
+  ['unblock_post', 'PATCH /posts/:id/unblock', 'PATCH /posts/:id/unblock', 'findById(post) + update(post,active)', 'status:active', 'update'],
+  ['ban_post', 'PATCH /posts/:id/ban', 'PATCH /posts/:id/ban', 'findById(post) + update(post,banned)', 'status:banned', 'update'],
+  ['unban_post', 'PATCH /posts/:id/unban', 'PATCH /posts/:id/unban', 'findById(post) + update(post,active)', 'status:active', 'update'],
+  ['lock_post', 'PATCH /posts/:id/lock', 'PATCH /posts/:id/lock', 'findById(post) + update(post,locked)', 'status:locked', 'update'],
+  ['unlock_post', 'PATCH /posts/:id/unlock', 'PATCH /posts/:id/unlock', 'findById(post) + update(post,unlocked)', 'status:unlocked', 'update'],
+  ['pin_post', 'PATCH /posts/:id/pin', 'PATCH /posts/:id/pin', 'findById(post) + update(post,pinned)', 'status:pinned', 'update'],
+  ['unpin_post', 'PATCH /posts/:id/unpin', 'PATCH /posts/:id/unpin', 'findById(post) + update(post,unpinned)', 'status:unpinned', 'update'],
+  ['feature_post', 'PATCH /posts/:id/feature', 'PATCH /posts/:id/feature', 'findById(post) + update(post,featured)', 'status:featured', 'update'],
+  ['unfeature_post', 'PATCH /posts/:id/unfeature', 'PATCH /posts/:id/unfeature', 'findById(post) + update(post,unfeatured)', 'status:unfeatured', 'update'],
+  ['hide_post', 'PATCH /posts/:id/hide', 'PATCH /posts/:id/hide', 'findById(post) + update(post,hidden)', 'status:hidden', 'update'],
+  ['unhide_post', 'PATCH /posts/:id/unhide', 'PATCH /posts/:id/unhide', 'findById(post) + update(post,visible)', 'status:visible', 'update'],
+  ['tag_post', 'POST /posts/:id/tag', 'POST /posts/:id/tag', 'create(post_tag)', 'associate', 'insert'],
+  ['untag_post', 'POST /posts/:id/untag', 'POST /posts/:id/untag', 'delete(post_tag)', 'dissociate', 'delete'],
+  ['link_post', 'POST /posts/:id/link', 'POST /posts/:id/link', 'create(post_tag)', 'associate', 'insert'],
+  ['unlink_post', 'POST /posts/:id/unlink', 'POST /posts/:id/unlink', 'delete(post_tag)', 'dissociate', 'delete'],
+  ['invite_post', 'POST /posts/:id/invite', 'POST /posts/:id/invite', 'create(post_tag)', 'associate', 'insert'],
+  ['kick_post', 'POST /posts/:id/kick', 'POST /posts/:id/kick', 'delete(post_tag)', 'dissociate', 'delete'],
   ['frobnicate_post', 'POST /frobnicate-post', 'POST /frobnicate-post', 'findById(post)', 'read', 'select'],
-  ['addendum_post', 'POST /addendum-post', 'POST /addendum-post', 'findById(post)', 'read', 'insert'],
+  ['addendum_post', 'POST /addendum-post', 'POST /addendum-post', 'findById(post)', 'read', 'select'],
   ['create_status', 'POST /status', 'POST /status', 'create(status)', 'create', 'insert'],
   ['create_widget', 'POST /resources', 'POST /resources', 'create(unknown)', 'create', 'throws'],
   ['ping', 'POST /ping', 'POST /ping', 'findById(unknown)', 'read', 'throws'],
@@ -242,7 +242,7 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe('capability conventions (characterization of current behaviour)', () => {
+describe('capability conventions (per-module behaviour)', () => {
   it('the table covers every capability exactly once', () => {
     const names = CONVENTIONS.map(([name]) => name);
     expect(new Set(names).size).toBe(names.length);
@@ -311,33 +311,21 @@ describe('capability conventions (characterization of current behaviour)', () =>
   });
 });
 
-describe('capability conventions (desired agreement, currently broken)', () => {
-  // BUG: cli/commands/start.ts inferRoute (~line 42) lacks the status-verb and
-  // association-verb branches that generators/server-entry.ts inferRoute has,
-  // so e.g. publish_post is POST /publish-post under `sysmara start` but
-  // PATCH /posts/:id/publish in the generated server.ts.
-  it.fails('commandStart registers the same route as generateServerEntry for every capability', () => {
+describe('capability conventions (agreement between modules)', () => {
+  it('commandStart registers the same route as generateServerEntry for every capability', () => {
     for (const [name] of CONVENTIONS) {
       expect(startRoutes.get(name), name).toBe(serverEntryRoutes.get(name));
     }
   });
 
-  // BUG: sysmara-orm/orm.ts inferOperation (~line 371) only knows create/update/delete
-  // prefixes (without the trailing underscore), so status transitions, associations
-  // and dissociations are logged as `select`, and `addendum_post` as `insert`.
-  it.fails('SysmaraORM.capability() operation matches the implement-mode scaffold operation', () => {
+  it('SysmaraORM.capability() operation matches the implement-mode scaffold operation', () => {
     for (const [name, , , , implOp, ormOp] of CONVENTIONS) {
       if (ormOp === 'throws') continue;
       expect(ormOp, name).toBe(sqlOperationFor(implOp));
     }
   });
 
-  // BUG: server-entry routes ban_/unban_/lock_/unlock_/pin_/unpin_/feature_/unfeature_/
-  // hide_/unhide_ as PATCH status transitions, but the shared inferOperation copies
-  // (start.ts:78, generators-impl.ts:23) fall back to `read`, so the PATCH handler
-  // only reads the record. Conversely unflag_/block_/unblock_ are status transitions
-  // whose server-entry route is the POST /<name> fallback.
-  it.fails('every PATCH /:id/<verb> route in server-entry is backed by a status-transition handler', () => {
+  it('every PATCH /:id/<verb> route in server-entry is backed by a status-transition handler', () => {
     for (const [name, route, , , implOp] of CONVENTIONS) {
       if (/^PATCH \/\w+\/:id\/\w+$/.test(route)) {
         expect(implOp, name).toMatch(/^status:/);

@@ -72,6 +72,27 @@ export { validateInvariantSpecs, resolveInvariantsForEntity, resolveInvariantsFo
 // Boundaries — module dependency rules, capability scope, and cycle detection
 export { validateModuleBoundaries, validateCapabilityBoundaries, detectModuleCycles } from './boundaries/index.js';
 
+// Model — single source of truth for capability operations, routes and transitions
+export {
+  VERB_RULES,
+  CAPABILITY_OPERATIONS,
+  DEFAULT_TRANSITION_FIELD,
+  resolveCapability,
+  matchVerbRule,
+  pluralizeResource,
+  resourceBasePath,
+  sqlOperationOf,
+} from './model/index.js';
+export type {
+  CapabilityOperation,
+  CapabilityHttpMethod,
+  CapabilityRoute,
+  CapabilityTransition,
+  ResolvedCapability,
+  RouteShape,
+  VerbRule,
+} from './model/index.js';
+
 // Database — adapter interface, registry, and shared types
 export { registerAdapter, getAdapter, listAdapters } from './database/index.js';
 export type {

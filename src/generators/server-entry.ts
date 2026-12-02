@@ -4,7 +4,8 @@
  * all capability handlers to HTTP routes.
  */
 
-import type { SystemSpecs, CapabilitySpec } from '../types/index.js';
+import type { SystemSpecs } from '../types/index.js';
+import { resolveCapability } from '../model/capability-semantics.js';
 import type { DatabaseProvider } from '../database/adapter.js';
 import type { AdapterName } from '../database/adapter.js';
 
@@ -12,49 +13,6 @@ import type { AdapterName } from '../database/adapter.js';
 interface GeneratedTextFile {
   path: string;
   content: string;
-}
-
-/**
- * Infers the HTTP method and URL path from a capability name.
- */
-function inferRoute(cap: CapabilitySpec): { method: string; path: string } {
-  const name = cap.name.toLowerCase();
-  const primaryEntity = cap.entities[0] ?? 'resource';
-  const plural = primaryEntity.endsWith('s') ? primaryEntity : primaryEntity + 's';
-  const basePath = `/${plural}`;
-
-  if (name.startsWith('create_') || name.startsWith('add_') || name.startsWith('register_')) {
-    return { method: 'POST', path: basePath };
-  }
-  if (name.startsWith('list_') || name.startsWith('get_all_') || name.startsWith('search_')) {
-    return { method: 'GET', path: basePath };
-  }
-  if (name.startsWith('get_') || name.startsWith('find_') || name.startsWith('fetch_')) {
-    return { method: 'GET', path: `${basePath}/:id` };
-  }
-  if (name.startsWith('update_') || name.startsWith('edit_') || name.startsWith('modify_')) {
-    return { method: 'PUT', path: `${basePath}/:id` };
-  }
-  if (name.startsWith('assign_') || name.startsWith('complete_')) {
-    return { method: 'PATCH', path: `${basePath}/:id` };
-  }
-  // Status transitions: publish, archive, approve, reject, submit, moderate, flag, suspend, activate, close, reopen, cancel, verify, ban, unban, lock, unlock, pin, unpin, feature, unfeature, hide, unhide
-  const statusVerbs = ['publish_', 'archive_', 'approve_', 'reject_', 'submit_', 'moderate_', 'flag_', 'suspend_', 'activate_', 'close_', 'reopen_', 'cancel_', 'verify_', 'ban_', 'unban_', 'lock_', 'unlock_', 'pin_', 'unpin_', 'feature_', 'unfeature_', 'hide_', 'unhide_'];
-  if (statusVerbs.some((v) => name.startsWith(v))) {
-    const verb = name.split('_')[0];
-    return { method: 'PATCH', path: `${basePath}/:id/${verb}` };
-  }
-  // Association operations: tag, untag, link, unlink, invite, kick, assign, unassign
-  const assocVerbs = ['tag_', 'untag_', 'link_', 'unlink_', 'invite_', 'kick_'];
-  if (assocVerbs.some((v) => name.startsWith(v))) {
-    const verb = name.split('_')[0];
-    return { method: 'POST', path: `${basePath}/:id/${verb}` };
-  }
-  if (name.startsWith('delete_') || name.startsWith('remove_') || name.startsWith('deactivate_')) {
-    return { method: 'DELETE', path: `${basePath}/:id` };
-  }
-
-  return { method: 'POST', path: `/${name.replace(/_/g, '-')}` };
 }
 
 function toPascalCase(name: string): string {
@@ -101,7 +59,7 @@ export function generateServerEntry(
   // Generate route registrations
   const routeRegistrations = specs.capabilities
     .map((cap) => {
-      const { method, path } = inferRoute(cap);
+      const { method, path } = resolveCapability(cap, specs).route;
       const pascal = toPascalCase(cap.name);
       const methodLower = method.toLowerCase();
       return `  server.${methodLower}('${path}', '${cap.name}', handle${pascal});`;
