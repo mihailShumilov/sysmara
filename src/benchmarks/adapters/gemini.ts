@@ -26,7 +26,9 @@ export const geminiAdapter: ModelAdapter = {
   provider: 'gemini',
   async complete({ model, system, user, maxOutputTokens }) {
     const apiKey = requireGeminiKey();
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    // The key goes in the x-goog-api-key header, never in the URL: URLs
+    // end up in error messages, proxies and logs.
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const body = {
       system_instruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: user }] }],
@@ -35,7 +37,7 @@ export const geminiAdapter: ModelAdapter = {
         maxOutputTokens: maxOutputTokens ?? 4096,
       },
     };
-    const data = await postJson<GeminiResponse>(url, {}, body);
+    const data = await postJson<GeminiResponse>(url, { 'x-goog-api-key': apiKey }, body);
     const text = (data.candidates?.[0]?.content?.parts ?? [])
       .map((p) => p.text ?? '')
       .join('');

@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Property-based invariant tests (opt-in)** — `sysmara build --property-tests` / `sysmara scaffold --property-tests`, or `scaffold.propertyTests: true` in `sysmara.config.yaml`, emits `app/tests/invariants/<name>.property.test.ts` files containing boundary-case tests derived from each invariant's rule pattern. Failing test = wrong validator body, even when the call site is present. Off by default so existing apps do not receive unrequested test files; emitted files carry the `editable` edit-zone header and are never overwritten. `ScaffoldOptions.propertyTests` exposes the same switch programmatically.
 - **`.env` loading for the benchmark harness** — credentials live in `benchmarks/.env` (gitignored). Template at `benchmarks/.env.example`.
 
+### Security
+
+- **Benchmark adapters never put API keys in URLs or error messages** — the Gemini adapter sends its key in the `x-goog-api-key` header instead of a `?key=` query parameter (which was echoed into `HTTP <status> from <url>` errors and persisted in `raw/*.meta.json`). All adapter errors now pass through `redactSecrets()`, which strips URL query strings/userinfo/fragments, the literal values of `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GOOGLE_API_KEY` / `GEMINI_API_KEY`, and common credential shapes; the runner applies it again before writing meta files.
+
 ### Changed
 
 - CLI argument parser now treats bare `--flag` (no value, not followed by another argument) as a boolean flag set to `true`. Fixes silent dropping of trailing boolean flags such as `--dry-run`.

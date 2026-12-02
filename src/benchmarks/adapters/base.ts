@@ -52,23 +52,84 @@ export function requireEnv(key: string): string {
   return value;
 }
 
+/** Environment variables whose values are provider credentials. */
+const SECRET_ENV_KEYS = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GOOGLE_API_KEY',
+  'GEMINI_API_KEY',
+] as const;
+
+const REDACTED = '[redacted]';
+
+/**
+ * Strip anything credential-bearing from a URL before it is logged or
+ * persisted: userinfo (`user:pass@`), the whole query string and the
+ * fragment. Scheme, host and path are kept so errors stay diagnosable.
+ */
+export function redactUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const userinfo = u.username || u.password ? `${REDACTED}@` : '';
+    const search = u.search ? `?${REDACTED}` : '';
+    const hash = u.hash ? `#${REDACTED}` : '';
+    return `${u.protocol}//${userinfo}${u.host}${u.pathname}${search}${hash}`;
+  } catch {
+    // Not a parseable URL: conservatively cut at the first ? or #.
+    const cut = url.search(/[?#]/);
+    return cut === -1 ? url : `${url.slice(0, cut)}?${REDACTED}`;
+  }
+}
+
+/**
+ * Defense-in-depth scrubber for any text that may end up in logs or in
+ * benchmarks/results (error messages, provider error bodies). Removes:
+ *  - query strings / userinfo / fragments of every http(s) URL;
+ *  - the literal values of the provider key environment variables;
+ *  - common credential shapes (Bearer tokens, `*-api-key: value`,
+ *    `sk-...` and `AIza...` keys).
+ */
+export function redactSecrets(text: string): string {
+  let out = text.replace(/\bhttps?:\/\/[^\s"'<>`]+/g, (m) => redactUrl(m));
+  for (const key of SECRET_ENV_KEYS) {
+    const value = process.env[key];
+    if (value && value.length >= 8) {
+      out = out.split(value).join(REDACTED);
+    }
+  }
+  out = out
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`)
+    .replace(/((?:x-goog-api-key|x-api-key|api[_-]?key)\s*[:=]\s*["']?)[A-Za-z0-9._~+/=-]{6,}/gi, `$1${REDACTED}`)
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, REDACTED)
+    .replace(/\bAIza[0-9A-Za-z_-]{10,}/g, REDACTED);
+  return out;
+}
+
 /**
  * POST JSON to a URL and parse the JSON response. Throws on non-2xx with
- * the response body included so adapter errors are diagnosable in CI logs.
+ * the (truncated) response body included so adapter errors are
+ * diagnosable. Every thrown message passes through {@link redactSecrets}:
+ * credentials must never reach logs or raw/*.meta.json. Adapters must
+ * send credentials in headers, never in the URL.
  */
 export async function postJson<T>(
   url: string,
   headers: Record<string, string>,
   body: unknown,
 ): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new Error(redactSecrets(`request to ${redactUrl(url)} failed: ${(err as Error).message}`));
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => '<unreadable>');
-    throw new Error(`HTTP ${res.status} from ${url}: ${text.slice(0, 500)}`);
+    throw new Error(redactSecrets(`HTTP ${res.status} from ${redactUrl(url)}: ${text.slice(0, 500)}`));
   }
   return (await res.json()) as T;
 }

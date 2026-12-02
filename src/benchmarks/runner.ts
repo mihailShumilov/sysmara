@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import { buildContext } from './context-builder.js';
 import { auditRun, extractCode } from './auditor.js';
 import { getAdapter } from './adapters/index.js';
+import { redactSecrets } from './adapters/base.js';
 import { loadSuite, type LoadedSuite } from './suite-loader.js';
 import type {
   AuditedCell,
@@ -117,7 +118,9 @@ async function runCell(args: {
       inputTokens = result.inputTokens;
       outputTokens = result.outputTokens;
     } catch (err) {
-      error = (err as Error).message;
+      // Defense in depth: adapters already redact, but nothing
+      // credential-shaped may reach raw/*.meta.json.
+      error = redactSecrets((err as Error).message);
     }
   }
   const finishedAt = isoNow();
