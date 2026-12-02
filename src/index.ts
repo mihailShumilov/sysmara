@@ -64,6 +64,17 @@ export {
   PayloadTooLargeError,
 } from './runtime/index.js';
 export { Logger } from './runtime/index.js';
+export {
+  enforcePolicies,
+  policyPermits,
+  policyConditionsMatch,
+  policiesForCapability,
+  policyContextFor,
+  createCapabilityHandler,
+  defaultForField,
+  parsePaginationParam,
+} from './runtime/index.js';
+export type { PolicyEvaluationContext } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

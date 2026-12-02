@@ -137,9 +137,9 @@ export function generateCapabilityImpl(
   }
 `;
 
-  // Import policy enforcers
+  // Import policy specs (evaluated by the shared runtime enforcePolicies)
   const policyImports = capability.policies
-    .map((p) => `import { enforce${toPascalCase(p)} } from '../policies/${p}.js';`)
+    .map((p) => `import { ${policySpecConstName(p)} } from '../policies/${p}.js';`)
     .join('\n');
 
   // Import invariant validators
@@ -149,15 +149,13 @@ export function generateCapabilityImpl(
 
   const allImports = [entityImport, policyImports, invariantImports].filter(Boolean).join('\n');
 
-  // Policy enforcement code — throws ForbiddenError (HTTP 403) on violation
+  // Policy enforcement — same runtime as sysmara start: a matching deny policy
+  // forbids, otherwise at least one allow policy must match (ForbiddenError → HTTP 403)
   const policyCode = capability.policies.length > 0
-    ? capability.policies
-        .map((p) => `  if (!enforce${toPascalCase(p)}(ctx.actor)) {\n    throw new ForbiddenError('Policy violation: ${p}');\n  }`)
-        .join('\n') + '\n\n'
+    ? `  enforcePolicies([${capability.policies.map(policySpecConstName).join(', ')}], ctx.actor, policyContextFor(ctx));\n\n`
     : '';
 
-  // Track whether we need ForbiddenError import
-  const needsForbiddenImport = capability.policies.length > 0;
+  const needsPolicyImports = capability.policies.length > 0;
 
   // Invariant validation code (for create/update)
   const invariantCode = (op === 'create' || op === 'update') && capability.invariants.length > 0
@@ -260,8 +258,8 @@ ${resolveIdCode}  await repo.delete(id);
   // Build core framework imports
   const coreImports = ['SysmaraORM'];
   const coreTypeImports = ['HandlerContext'];
-  if (needsForbiddenImport) {
-    coreImports.push('ForbiddenError');
+  if (needsPolicyImports) {
+    coreImports.push('enforcePolicies', 'policyContextFor');
   }
   // Missing records throw NotFoundError (HTTP 404)
   if (op === 'read' || op === 'transition') {
@@ -317,53 +315,37 @@ ${body}
 }
 
 /**
- * Generates a policy enforcer with real condition logic.
+ * Name of the `PolicySpec` constant a generated policy file exports
+ * (`author_only` → `authorOnlyPolicy`, `admin_policy` → `adminPolicy`).
+ */
+export function policySpecConstName(policyName: string): string {
+  const camel = toCamelCase(policyName);
+  return camel.endsWith('Policy') ? camel : `${camel}Policy`;
+}
+
+/** Renders a condition as a one-line comment (`actor.roles in [author, editor]`). */
+function describeCondition(c: PolicySpec['conditions'][number]): string {
+  const value = Array.isArray(c.value) ? `[${c.value.join(', ')}]` : c.value;
+  return `${c.field} ${c.operator} ${value}`.trimEnd();
+}
+
+/**
+ * Generates a policy module that exports the policy spec and an enforcer.
+ *
+ * Evaluation is delegated to the runtime (`policyPermits` / `enforcePolicies`
+ * from `@sysmara/core`), the same code `sysmara start` uses, so a generated
+ * server and `sysmara start` authorize identically for the same specs.
  */
 export function generatePolicyImpl(policy: PolicySpec): string {
   const pascal = toPascalCase(policy.name);
-
-  // Generate actual condition checks
-  const conditionChecks = policy.conditions.map((c) => {
-    const fieldParts = c.field.split('.');
-
-    // Map accessor to actual code — handle 'actor.role', 'actor.id' etc.
-    const valueAccessor = fieldParts.length > 1
-      ? `actor.${fieldParts.slice(1).join('.')}`
-      : `actor.attributes.${c.field}`;
-
-    // Handle roles specially
-    const isRoleCheck = fieldParts[1] === 'role' || fieldParts[1] === 'roles';
-
-    switch (c.operator) {
-      case 'eq':
-        return `  if (${valueAccessor} !== ${JSON.stringify(c.value)}) return false;`;
-      case 'neq':
-        return `  if (${valueAccessor} === ${JSON.stringify(c.value)}) return false;`;
-      case 'in': {
-        const vals = Array.isArray(c.value) ? c.value : [c.value];
-        if (isRoleCheck) {
-          return `  if (!actor.roles.some(r => ${JSON.stringify(vals)}.includes(r))) return false;`;
-        }
-        return `  if (!${JSON.stringify(vals)}.includes(${valueAccessor} as string)) return false;`;
-      }
-      case 'not_in': {
-        const vals = Array.isArray(c.value) ? c.value : [c.value];
-        return `  if (${JSON.stringify(vals)}.includes(${valueAccessor} as string)) return false;`;
-      }
-      case 'exists':
-        return `  if (${valueAccessor} === undefined || ${valueAccessor} === null) return false;`;
-      case 'has_role': {
-        const role = Array.isArray(c.value) ? c.value[0] : c.value;
-        return `  if (!actor.roles.includes(${JSON.stringify(role)})) return false;`;
-      }
-      case 'is_owner':
-        return `  // is_owner check — compare actor.id with resource owner\n  if (actor.id !== (actor.attributes.resourceOwnerId as string)) return false;`;
-      default:
-        return `  // Unknown operator: ${c.operator}`;
-    }
-  }).join('\n');
-
-  const effectReturn = policy.effect === 'allow' ? 'true' : 'false';
+  const constName = policySpecConstName(policy.name);
+  const specLiteral = JSON.stringify(policy, null, 2);
+  const conditionDocs = policy.conditions.length > 0
+    ? policy.conditions.map((c) => ` *   - ${describeCondition(c)}`).join('\n')
+    : ' *   (none — always matches)';
+  const effectDoc = policy.effect === 'allow'
+    ? 'Returns true when every condition holds.'
+    : 'Returns false (deny) when every condition holds, true otherwise.';
 
   return `// ============================================================
 // SCAFFOLD: policy:${policy.name}
@@ -371,7 +353,8 @@ export function generatePolicyImpl(policy: PolicySpec): string {
 // Source: system/policies.yaml
 // ============================================================
 
-import type { ActorContext } from '@sysmara/core';
+import type { ActorContext, PolicyEvaluationContext, PolicySpec } from '@sysmara/core';
+import { policyPermits } from '@sysmara/core';
 
 /**
  * ${policy.description}
@@ -380,9 +363,16 @@ import type { ActorContext } from '@sysmara/core';
  * Effect: ${policy.effect}
  * Capabilities: ${policy.capabilities.join(', ')}
  */
-export function enforce${pascal}(actor: ActorContext): boolean {
-${conditionChecks || '  // No conditions — check actor identity'}
-  return ${effectReturn};
+export const ${constName}: PolicySpec = ${specLiteral};
+
+/**
+ * ${effectDoc}
+ *
+ * Conditions:
+${conditionDocs}
+ */
+export function enforce${pascal}(actor: ActorContext, context: PolicyEvaluationContext = {}): boolean {
+  return policyPermits(${constName}, actor, context);
 }
 `;
 }

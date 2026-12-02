@@ -17,7 +17,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateServerEntry } from '../../src/generators/server-entry.js';
 import { generateCapabilityImpl } from '../../src/scaffold/generators-impl.js';
-import { commandStart, createCapabilityHandler } from '../../src/cli/commands/start.js';
+import { commandStart } from '../../src/cli/commands/start.js';
+import { createCapabilityHandler } from '../../src/runtime/auto-handlers.js';
 import { SysmaraServer } from '../../src/runtime/server.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import type {

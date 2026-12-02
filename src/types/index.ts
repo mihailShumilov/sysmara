@@ -542,6 +542,7 @@ export interface RouteSpec {
  * @property body - The parsed request body
  * @property actor - Information about the authenticated actor making the request
  * @property capability - The name of the capability being invoked
+ * @property request - The HTTP method and path of the request (set by SysmaraServer)
  */
 export interface HandlerContext {
   params: Record<string, string>;
@@ -549,6 +550,7 @@ export interface HandlerContext {
   body: unknown;
   actor: ActorContext;
   capability: string;
+  request?: { method: string; path: string };
 }
 
 /**

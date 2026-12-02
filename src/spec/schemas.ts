@@ -327,6 +327,7 @@ export const handlerContextSchema = z.object({
   body: z.unknown(),
   actor: actorContextSchema,
   capability: z.string(),
+  request: z.object({ method: z.string(), path: z.string() }).optional(),
 });
 
 /** Zod schema for validating {@link DatabaseConfig} objects (the `database` config section). */

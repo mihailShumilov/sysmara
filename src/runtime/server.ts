@@ -472,6 +472,7 @@ export class SysmaraServer {
         body,
         actor,
         capability: route.capability,
+        request: { method, path: pathname },
       };
 
       // Call handler

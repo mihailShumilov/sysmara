@@ -322,11 +322,11 @@ describe('scaffold implement mode: capability handlers', () => {
       // ============================================================
 
       import type { HandlerContext } from '@sysmara/core';
-      import { SysmaraORM, ForbiddenError } from '@sysmara/core';
+      import { SysmaraORM, enforcePolicies, policyContextFor } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
       import type { Post } from '../entities/post.js';
 
-      import { enforceAuthorOnly } from '../policies/author_only.js';
+      import { authorOnlyPolicy } from '../policies/author_only.js';
       import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';
 
       // Initialize ORM (in production, share a single instance across handlers)
@@ -357,9 +357,7 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as CreatePostInput;
         const orm = getOrm(ctx);
 
-        if (!enforceAuthorOnly(ctx.actor)) {
-          throw new ForbiddenError('Policy violation: author_only');
-        }
+        enforcePolicies([authorOnlyPolicy], ctx.actor, policyContextFor(ctx));
 
         // Create post using ORM repository
         const repo = orm.repository<Post>('post', 'create_post');
@@ -673,7 +671,8 @@ describe('scaffold implement mode: other files', () => {
       // Source: system/policies.yaml
       // ============================================================
 
-      import type { ActorContext } from '@sysmara/core';
+      import type { ActorContext, PolicyEvaluationContext, PolicySpec } from '@sysmara/core';
+      import { policyPermits } from '@sysmara/core';
 
       /**
        * Only authors may write
@@ -682,10 +681,40 @@ describe('scaffold implement mode: other files', () => {
        * Effect: allow
        * Capabilities: create_post
        */
-      export function enforceAuthorOnly(actor: ActorContext): boolean {
-        if (!actor.roles.some(r => ["author","editor"].includes(r))) return false;
-        if (actor.id === undefined || actor.id === null) return false;
-        return true;
+      export const authorOnlyPolicy: PolicySpec = {
+        "name": "author_only",
+        "description": "Only authors may write",
+        "actor": "user",
+        "capabilities": [
+          "create_post"
+        ],
+        "conditions": [
+          {
+            "field": "actor.roles",
+            "operator": "in",
+            "value": [
+              "author",
+              "editor"
+            ]
+          },
+          {
+            "field": "actor.id",
+            "operator": "exists",
+            "value": ""
+          }
+        ],
+        "effect": "allow"
+      };
+
+      /**
+       * Returns true when every condition holds.
+       *
+       * Conditions:
+       *   - actor.roles in [author, editor]
+       *   - actor.id exists
+       */
+      export function enforceAuthorOnly(actor: ActorContext, context: PolicyEvaluationContext = {}): boolean {
+        return policyPermits(authorOnlyPolicy, actor, context);
       }
       "
     `);

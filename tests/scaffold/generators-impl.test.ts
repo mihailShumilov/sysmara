@@ -65,7 +65,8 @@ describe('generateCapabilityImpl', () => {
     const content = generateCapabilityImpl(cap, specs);
     expect(content).toContain('SysmaraORM');
     expect(content).toContain('repo.create');
-    expect(content).toContain('enforceAdminPolicy');
+    expect(content).toContain("import { adminPolicy } from '../policies/admin_policy.js';");
+    expect(content).toContain('enforcePolicies([adminPolicy], ctx.actor, policyContextFor(ctx));');
     expect(content).toContain('validateEmailUnique');
     expect(content).not.toContain('throw new Error(\'Not implemented');
   });
@@ -174,10 +175,26 @@ describe('generatePolicyImpl', () => {
     };
 
     const content = generatePolicyImpl(policy);
-    expect(content).toContain('actor.roles.some');
-    expect(content).toContain('return true');
+    expect(content).toContain('export const adminPolicy: PolicySpec = {');
+    expect(content).toContain('return policyPermits(adminPolicy, actor, context);');
+    expect(content).toContain(' *   - actor.role in [admin]');
     expect(content).not.toContain('void actor');
     expect(content).not.toContain('TODO');
+  });
+
+  it('embeds the policy spec verbatim so the runtime evaluates exactly what the YAML says', () => {
+    const policy = {
+      name: 'no_banned',
+      description: 'Banned users are blocked',
+      actor: 'any',
+      capabilities: ['create_user'],
+      conditions: [{ field: 'actor.roles', operator: 'has_role' as const, value: 'banned' }],
+      effect: 'deny' as const,
+    };
+    const content = generatePolicyImpl(policy);
+    const literal = /export const noBannedPolicy: PolicySpec = (\{[\s\S]*?\n\});/.exec(content)?.[1];
+    expect(JSON.parse(literal ?? 'null')).toEqual(policy);
+    expect(content).toContain('Returns false (deny) when every condition holds, true otherwise.');
   });
 });
 

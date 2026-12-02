@@ -1,7 +1,8 @@
 /**
  * @module runtime
  * Public API barrel for the SysMARA runtime layer. Re-exports the HTTP server,
- * router, configuration utilities, structured error classes, and logger.
+ * router, configuration utilities, structured error classes, policy
+ * enforcement, auto-wired capability handlers, and logger.
  */
 
 export { Router } from './router.js';
@@ -21,6 +22,17 @@ export {
   BadRequestError,
   PayloadTooLargeError,
 } from './errors.js';
+
+export {
+  enforcePolicies,
+  policyPermits,
+  policyConditionsMatch,
+  policiesForCapability,
+  policyContextFor,
+} from './policy-enforcement.js';
+export type { PolicyEvaluationContext } from './policy-enforcement.js';
+
+export { createCapabilityHandler, defaultForField, parsePaginationParam } from './auto-handlers.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';
