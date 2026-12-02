@@ -25,9 +25,10 @@ import { commandFlowList, commandFlowValidate, commandFlowRun, commandFlowLog } 
 import { commandScaffold } from './commands/scaffold.js';
 import { commandStart } from './commands/start.js';
 import { formatHelp, normalizeDbProvider, normalizeOrmAdapter, parseFlags } from './args.js';
+import { readPackageVersion } from './version.js';
 
-/** Current CLI version string, displayed by `--version`. */
-const VERSION = '0.8.0';
+/** Current CLI version string (read from package.json), displayed by `--version`. */
+const VERSION = readPackageVersion();
 
 /**
  * Prints the CLI usage information, listing all available commands and options,
