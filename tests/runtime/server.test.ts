@@ -307,13 +307,38 @@ describe('SysmaraServer lifecycle', () => {
     consoleError.mockRestore();
   });
 
-  // BUG: server.ts start() (~line 302) adds SIGINT/SIGTERM listeners on every start and
-  // stop() never removes them, so each start/stop cycle leaks two process listeners.
-  it.fails('removes its signal handlers on stop', async () => {
+  it('removes its signal handlers on stop', async () => {
     const before = process.listenerCount('SIGINT');
     const server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
     await server.start();
     await server.stop();
     expect(process.listenerCount('SIGINT')).toBe(before);
+  });
+
+  it('installs exactly one SIGINT and one SIGTERM listener while running, across restarts', async () => {
+    const beforeInt = process.listenerCount('SIGINT');
+    const beforeTerm = process.listenerCount('SIGTERM');
+    const server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    for (let i = 0; i < 3; i++) {
+      await server.start();
+      expect(process.listenerCount('SIGINT')).toBe(beforeInt + 1);
+      expect(process.listenerCount('SIGTERM')).toBe(beforeTerm + 1);
+      await server.stop();
+    }
+    expect(process.listenerCount('SIGINT')).toBe(beforeInt);
+    expect(process.listenerCount('SIGTERM')).toBe(beforeTerm);
+  });
+
+  it('stops the server when SIGTERM is emitted', async () => {
+    const server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    const stopped = new Promise<void>((resolve) => { server.onShutdown(async () => { resolve(); }); });
+    await server.start();
+    const listeners = process.listeners('SIGTERM');
+    const ours = listeners[listeners.length - 1];
+    expect(typeof ours).toBe('function');
+    if (typeof ours === 'function') ours('SIGTERM');
+    await stopped;
+    await vi.waitFor(() => expect(server.getAddress()).toBeNull());
+    expect(process.listeners('SIGTERM')).not.toContain(ours);
   });
 });

@@ -161,6 +161,8 @@ export class SysmaraServer {
   private readonly router: Router;
   private readonly options: RequiredServerOptions;
   private readonly shutdownHandlers: Array<() => Promise<void>> = [];
+  /** SIGINT/SIGTERM listener installed by {@link start}; removed by {@link stop}. */
+  private signalHandler: (() => void) | null = null;
   private readonly logger: Logger;
   private readonly startTime: number;
 
@@ -277,7 +279,8 @@ export class SysmaraServer {
 
   /**
    * Starts the HTTP server and begins accepting connections.
-   * Registers SIGINT and SIGTERM handlers for graceful shutdown.
+   * Registers SIGINT and SIGTERM handlers for graceful shutdown; they are
+   * removed again by {@link stop}.
    *
    * @returns A promise that resolves once the server is listening.
    */
@@ -295,22 +298,25 @@ export class SysmaraServer {
         resolve();
       });
 
+      this.removeSignalHandlers();
       const shutdown = (): void => {
         void this.stop();
       };
-
+      this.signalHandler = shutdown;
       process.on('SIGINT', shutdown);
       process.on('SIGTERM', shutdown);
     });
   }
 
   /**
-   * Gracefully stops the server. Runs all registered shutdown handlers,
-   * then closes the underlying HTTP server.
+   * Gracefully stops the server. Removes the SIGINT/SIGTERM handlers installed
+   * by {@link start}, runs all registered shutdown handlers, then closes the
+   * underlying HTTP server.
    *
    * @returns A promise that resolves once the server is fully stopped.
    */
   async stop(): Promise<void> {
+    this.removeSignalHandlers();
     this.logger.info('Shutting down SysMARA server...');
 
     for (const handler of this.shutdownHandlers) {
@@ -322,9 +328,10 @@ export class SysmaraServer {
       }
     }
 
-    if (this.server) {
+    const server = this.server;
+    if (server) {
       await new Promise<void>((resolve, reject) => {
-        this.server!.close((err) => {
+        server.close((err) => {
           if (err) {
             reject(err);
           } else {
@@ -363,6 +370,15 @@ export class SysmaraServer {
       path: route.path,
       capability: route.capability,
     }));
+  }
+
+  /** Detaches the process signal listeners installed by {@link start}, if any. */
+  private removeSignalHandlers(): void {
+    if (this.signalHandler) {
+      process.off('SIGINT', this.signalHandler);
+      process.off('SIGTERM', this.signalHandler);
+      this.signalHandler = null;
+    }
   }
 
   private registerBuiltinRoutes(): void {
