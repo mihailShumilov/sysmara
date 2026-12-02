@@ -4,8 +4,79 @@ import { buildSystemGraph, buildSystemMap } from '../../src/graph/index.js';
 import { runDiagnostics } from '../../src/diagnostics/index.js';
 import { compileCapabilities } from '../../src/compiler/index.js';
 import * as path from 'node:path';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 
 const EXAMPLES_DIR = path.resolve(import.meta.dirname, '../../examples');
+
+/**
+ * Discovers every example project under examples/ (recursively), i.e. every
+ * directory that contains a `system/` spec directory. Nested groups such as
+ * examples/ai-prompts/* are included.
+ */
+function discoverExampleProjects(root: string, prefix = ''): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(root).sort()) {
+    const full = path.join(root, entry);
+    if (!statSync(full).isDirectory() || entry === 'system' || entry === 'app') continue;
+    const rel = prefix ? `${prefix}/${entry}` : entry;
+    if (existsSync(path.join(full, 'system'))) {
+      found.push(rel);
+    } else {
+      found.push(...discoverExampleProjects(full, rel));
+    }
+  }
+  return found;
+}
+
+const ALL_EXAMPLES = discoverExampleProjects(EXAMPLES_DIR);
+
+describe('all example projects', () => {
+  it('discovers top-level and ai-prompts examples', () => {
+    expect(ALL_EXAMPLES).toEqual(
+      expect.arrayContaining([
+        'saas-billing',
+        'admin-approvals',
+        'content-publishing',
+        'ai-prompts/blog-platform',
+        'ai-prompts/ecommerce-api',
+        'ai-prompts/saas-task-manager',
+      ]),
+    );
+  });
+
+  describe.each(ALL_EXAMPLES)('%s', (name) => {
+    it('parses, cross-validates and diagnoses without any error', async () => {
+      const result = await loadExampleSpecs(name);
+      const parseErrors = result.diagnostics
+        .filter((d) => d.severity === 'error')
+        .map((d) => `${d.code}: ${d.message}`);
+      expect(parseErrors).toEqual([]);
+      const specs = result.specs;
+      if (!specs) throw new Error(`no specs parsed for ${name}`);
+
+      const crossErrors = crossValidate(specs)
+        .filter((d) => d.severity === 'error')
+        .map((d) => `${d.code}: ${d.message}`);
+      expect(crossErrors).toEqual([]);
+
+      const report = runDiagnostics(specs);
+      const diagErrors = report.diagnostics
+        .filter((d) => d.severity === 'error')
+        .map((d) => `${d.code}: ${d.message}`);
+      expect(diagErrors).toEqual([]);
+      expect(report.totalErrors).toBe(0);
+    });
+
+    it('builds a graph and compiles capabilities', async () => {
+      const { specs } = await loadExampleSpecs(name);
+      if (!specs) throw new Error(`no specs parsed for ${name}`);
+      const graph = buildSystemGraph(specs);
+      expect(graph.nodes.length).toBeGreaterThan(0);
+      const output = compileCapabilities(specs);
+      expect(output.files.length).toBeGreaterThan(0);
+    });
+  });
+});
 
 async function loadExampleSpecs(exampleName: string) {
   const specDir = path.join(EXAMPLES_DIR, exampleName, 'system');

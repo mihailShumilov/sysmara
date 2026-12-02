@@ -258,6 +258,56 @@ capabilities:
       - article_state_transitions_only_forward
       - published_article_must_have_reviewer
 
+  - name: assign_reviewer
+    description: Assign an editor to review an article that has been submitted for review
+    module: content
+    entities:
+      - article
+      - author
+    input:
+      - name: article_id
+        type: string
+        required: true
+        description: ID of the article awaiting review
+      - name: reviewer_id
+        type: string
+        required: false
+        description: Editor to assign — picked automatically from available editors when omitted
+    output:
+      - name: article
+        type: article
+        required: true
+        description: The article with reviewer_id set
+    policies:
+      - editor_review
+      - admin_full_access
+    invariants: []
+
+  - name: notify_author
+    description: Notify an article's author about a lifecycle change (e.g. archival)
+    module: content
+    entities:
+      - article
+      - author
+    input:
+      - name: article_id
+        type: string
+        required: true
+        description: ID of the article whose author should be notified
+      - name: event
+        type: string
+        required: true
+        description: Lifecycle event to report (published, archived, rejected)
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the notification was dispatched
+    policies:
+      - chief_editor_publish
+      - admin_full_access
+    invariants: []
+
   - name: archive_article
     description: Archive a published article, removing it from public visibility
     module: content
@@ -409,6 +459,26 @@ capabilities:
         type: comment
         required: true
         description: The comment with updated moderation status
+    policies:
+      - editor_moderate_comments
+      - admin_full_access
+    invariants: []
+
+  - name: detect_comment_spam
+    description: Run automated spam detection on a new comment and flag likely spam for moderation
+    module: engagement
+    entities:
+      - comment
+    input:
+      - name: comment_id
+        type: string
+        required: true
+        description: ID of the comment to check
+    output:
+      - name: comment
+        type: comment
+        required: true
+        description: The comment, with status set to spam when detection is positive
     policies:
       - editor_moderate_comments
       - admin_full_access

@@ -20,6 +20,10 @@ modules:
       - transfer_workspace_owner
       - list_workspace_members
       - add_workspace_member
+      - delete_workspace
+      - validate_new_owner
+      - notify_workspace_welcome
+      - notify_ownership_transferred
     allowedDependencies:
       - users
     forbiddenDependencies: []
@@ -38,6 +42,8 @@ modules:
       - generate_invoice
       - void_invoice
       - get_invoice
+      - notify_invoice_issued
+      - process_payment
     allowedDependencies:
       - users
       - workspaces

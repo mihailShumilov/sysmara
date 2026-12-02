@@ -27,6 +27,8 @@ modules:
       - list_orders
       - cancel_order
       - process_payment
+      - send_order_confirmation
+      - send_cancellation_notification
     allowedDependencies:
       - catalog
       - inventory

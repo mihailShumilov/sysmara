@@ -346,3 +346,140 @@ capabilities:
       - workspace_owner_manage
       - member_read_only
     invariants: []
+
+  - name: delete_workspace
+    description: Delete a workspace (used to roll back a failed onboarding)
+    module: workspaces
+    entities:
+      - workspace
+    input:
+      - name: workspace_id
+        type: string
+        required: true
+        description: ID of the workspace to delete
+    output:
+      - name: deleted
+        type: boolean
+        required: true
+        description: Whether the workspace was deleted
+    policies:
+      - admin_full_access
+    invariants: []
+
+  - name: validate_new_owner
+    description: Verify that the proposed new owner exists and is a member of the workspace
+    module: workspaces
+    entities:
+      - workspace
+      - user
+    input:
+      - name: workspace_id
+        type: string
+        required: true
+        description: ID of the workspace being transferred
+      - name: new_owner_id
+        type: string
+        required: true
+        description: User ID of the proposed new owner
+    output:
+      - name: valid
+        type: boolean
+        required: true
+        description: Whether the new owner is eligible
+    policies:
+      - workspace_owner_manage
+      - admin_full_access
+    invariants:
+      - workspace_must_have_owner
+
+  - name: notify_workspace_welcome
+    description: Send a welcome notification to the owner of a newly created workspace
+    module: workspaces
+    entities:
+      - workspace
+      - user
+    input:
+      - name: workspace_id
+        type: string
+        required: true
+        description: ID of the new workspace
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the notification was dispatched
+    policies:
+      - admin_full_access
+    invariants: []
+
+  - name: notify_ownership_transferred
+    description: Notify a user that workspace ownership was transferred to or from them
+    module: workspaces
+    entities:
+      - workspace
+      - user
+    input:
+      - name: workspace_id
+        type: string
+        required: true
+        description: ID of the transferred workspace
+      - name: user_id
+        type: string
+        required: true
+        description: User to notify (previous or new owner)
+      - name: direction
+        type: string
+        required: true
+        description: "Whether ownership was transferred 'from' or 'to' the user"
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the notification was dispatched
+    policies:
+      - admin_full_access
+    invariants: []
+
+  - name: notify_invoice_issued
+    description: Email a newly issued invoice to the workspace owner
+    module: billing
+    entities:
+      - invoice
+    input:
+      - name: invoice_id
+        type: string
+        required: true
+        description: ID of the issued invoice
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the email was dispatched
+    policies:
+      - admin_full_access
+      - billing_admin_manage_subscriptions
+    invariants:
+      - invoice_must_have_subscription
+
+  - name: process_payment
+    description: Charge the payment method on file for an issued invoice and mark it paid
+    module: billing
+    entities:
+      - invoice
+      - subscription
+    input:
+      - name: invoice_id
+        type: string
+        required: true
+        description: ID of the invoice to collect
+    output:
+      - name: invoice
+        type: invoice
+        required: true
+        description: The invoice after payment collection
+    policies:
+      - admin_full_access
+      - billing_admin_manage_subscriptions
+    invariants:
+      - invoice_amount_must_be_positive
+      - invoice_must_have_subscription

@@ -22,6 +22,12 @@ policies:
       - generate_invoice
       - void_invoice
       - get_invoice
+      - delete_workspace
+      - validate_new_owner
+      - notify_workspace_welcome
+      - notify_ownership_transferred
+      - notify_invoice_issued
+      - process_payment
 
   - name: workspace_owner_manage
     description: Workspace owners can manage their own workspaces and related billing
@@ -33,6 +39,7 @@ policies:
         value: resource.workspace.owner_id
     capabilities:
       - transfer_workspace_owner
+      - validate_new_owner
       - add_workspace_member
       - create_subscription
       - cancel_subscription
@@ -56,6 +63,8 @@ policies:
       - generate_invoice
       - void_invoice
       - get_invoice
+      - notify_invoice_issued
+      - process_payment
 
   - name: member_read_only
     description: Regular members can only read data within their workspace

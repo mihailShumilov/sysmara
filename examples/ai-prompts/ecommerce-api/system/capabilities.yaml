@@ -496,3 +496,43 @@ capabilities:
       - customer_owner_policy
     invariants: []
     idempotent: true
+
+  - name: send_order_confirmation
+    description: Email the customer an order confirmation with items, totals and payment status
+    module: orders
+    entities:
+      - order
+      - customer
+    input:
+      - name: order_id
+        type: uuid
+        required: true
+        description: ID of the confirmed order
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the confirmation email was dispatched
+    policies:
+      - buyer_policy
+    invariants: []
+
+  - name: send_cancellation_notification
+    description: Email the customer that their order was cancelled and any payment refunded
+    module: orders
+    entities:
+      - order
+      - customer
+    input:
+      - name: order_id
+        type: uuid
+        required: true
+        description: ID of the cancelled order
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the cancellation email was dispatched
+    policies:
+      - order_owner_policy
+    invariants: []

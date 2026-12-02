@@ -22,6 +22,11 @@ policies:
       - export_protected_data
       - modify_system_config
       - trigger_deployment
+      - assign_reviewers
+      - advance_approval_request
+      - notify_reviewers
+      - record_audit_entry
+      - notify_export_ready
 
   - name: admin_manage_users
     description: Admins can create users, change roles, and deactivate accounts
@@ -39,6 +44,8 @@ policies:
       - get_approval_request
       - list_approval_requests
       - escalate_request
+      - assign_reviewers
+      - notify_reviewers
 
   - name: reviewer_approve_requests
     description: Reviewers can view, approve, reject, and escalate approval requests
@@ -55,6 +62,7 @@ policies:
       - get_approval_request
       - list_approval_requests
       - create_approval_request
+      - advance_approval_request
 
   - name: member_request_only
     description: Members can only create approval requests and view their own
@@ -116,5 +124,6 @@ policies:
         operator: in
         value: [admin, super_admin]
     capabilities:
+      - record_audit_entry
       - get_audit_log
       - list_audit_logs

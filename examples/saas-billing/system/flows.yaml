@@ -10,11 +10,12 @@ flows:
       - name: create_workspace
         action: create_workspace
         onFailure: abort
+        compensation: delete_workspace
 
       - name: create_default_subscription
         action: create_subscription
         onFailure: compensate
-        compensation: delete_workspace
+        compensation: cancel_subscription
 
       - name: send_welcome_notification
         action: notify_workspace_welcome
@@ -56,9 +57,9 @@ flows:
         onFailure: abort
 
       - name: notify_previous_owner
-        action: notify_ownership_transferred_from
+        action: notify_ownership_transferred
         onFailure: skip
 
       - name: notify_new_owner
-        action: notify_ownership_transferred_to
+        action: notify_ownership_transferred
         onFailure: skip

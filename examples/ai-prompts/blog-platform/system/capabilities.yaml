@@ -628,3 +628,60 @@ capabilities:
     invariants: []
     sideEffects:
       - Notifies admin
+
+  - name: notify_editor_review
+    description: Notify editors that a post has been submitted and is awaiting review
+    module: content
+    entities:
+      - post
+    input:
+      - name: post_id
+        type: uuid
+        required: true
+        description: ID of the post awaiting review
+    output:
+      - name: notified
+        type: integer
+        required: true
+        description: Number of editors notified
+    policies:
+      - writer_policy
+    invariants: []
+
+  - name: notify_new_post
+    description: Notify the editorial team that a new draft post was created
+    module: content
+    entities:
+      - post
+    input:
+      - name: post_id
+        type: uuid
+        required: true
+        description: ID of the newly created post
+    output:
+      - name: notified
+        type: integer
+        required: true
+        description: Number of team members notified
+    policies:
+      - writer_policy
+    invariants: []
+
+  - name: notify_comment_approved
+    description: Notify a commenter that their comment was approved and is now visible
+    module: engagement
+    entities:
+      - comment
+    input:
+      - name: comment_id
+        type: uuid
+        required: true
+        description: ID of the approved comment
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the notification was dispatched
+    policies:
+      - moderator_policy
+    invariants: []
