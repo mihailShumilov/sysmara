@@ -14,6 +14,7 @@
 
 // Core ORM
 export { SysmaraORM } from './orm.js';
+export type { SysmaraORMOptions } from './orm.js';
 
 // Repository
 export { SysmaraRepository } from './repository.js';
@@ -23,8 +24,8 @@ export { CapabilityQueryBuilder, normalizeOrderDirection } from './query-builder
 export type { BuiltQuery, QueryOperation, OrderDirection } from './query-builder.js';
 
 // Operation log
-export { OperationLog } from './operation-log.js';
-export type { OperationLogEntry } from './operation-log.js';
+export { OperationLog, DEFAULT_OPERATION_LOG_MAX_ENTRIES } from './operation-log.js';
+export type { OperationLogEntry, OperationLogOptions } from './operation-log.js';
 
 // Schema generator
 export { generateSchema } from './schema-generator.js';

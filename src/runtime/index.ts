@@ -7,7 +7,7 @@
 export { Router } from './router.js';
 export type { Route, Handler } from './router.js';
 
-export { SysmaraServer } from './server.js';
+export { SysmaraServer, DEFAULT_MAX_BODY_SIZE } from './server.js';
 export type { ServerOptions } from './server.js';
 
 export { loadConfig, resolveConfig, ConfigError } from './config.js';
@@ -19,6 +19,7 @@ export {
   ValidationError,
   ForbiddenError,
   BadRequestError,
+  PayloadTooLargeError,
 } from './errors.js';
 
 export { Logger } from './logger.js';

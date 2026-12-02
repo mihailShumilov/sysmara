@@ -47,11 +47,18 @@ export { changePlanSchema } from './plan/index.js';
 export type { PlanRequest } from './plan/index.js';
 
 // Runtime — HTTP server, router, config, errors, and logger
-export { SysmaraServer } from './runtime/index.js';
+export { SysmaraServer, DEFAULT_MAX_BODY_SIZE } from './runtime/index.js';
 export { Router } from './runtime/index.js';
 export { loadConfig, resolveConfig, ConfigError } from './runtime/index.js';
 export type { ConfigIssue } from './runtime/index.js';
-export { SysmaraError, NotFoundError, ValidationError, ForbiddenError, BadRequestError } from './runtime/index.js';
+export {
+  SysmaraError,
+  NotFoundError,
+  ValidationError,
+  ForbiddenError,
+  BadRequestError,
+  PayloadTooLargeError,
+} from './runtime/index.js';
 export { Logger } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
@@ -108,6 +115,7 @@ export {
   CapabilityQueryBuilder,
   normalizeOrderDirection,
   OperationLog,
+  DEFAULT_OPERATION_LOG_MAX_ENTRIES,
   MigrationEngine,
   generateSysmaraSchema,
   sysmaraOrmAdapter,
@@ -117,6 +125,8 @@ export {
 } from './database/index.js';
 export type {
   OperationLogEntry,
+  OperationLogOptions,
+  SysmaraORMOptions,
   BuiltQuery,
   QueryOperation,
   OrderDirection,

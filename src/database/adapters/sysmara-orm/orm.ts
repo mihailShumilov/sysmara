@@ -23,6 +23,16 @@ import type { DatabaseDriver } from './driver.js';
 import { createDriver, createInMemoryDriver } from './driver.js';
 
 /**
+ * Runtime options for a {@link SysmaraORM} instance.
+ *
+ * @property operationLogMaxEntries - Maximum operation log entries kept in memory
+ *   (oldest dropped first). Defaults to 1000; pass `Infinity` for an unbounded log.
+ */
+export interface SysmaraORMOptions {
+  operationLogMaxEntries?: number;
+}
+
+/**
  * The AI-first ORM for SysMARA. Every database operation is scoped to
  * a declared capability, validated against entity contracts, and logged
  * as machine-readable structured JSON.
@@ -69,12 +79,14 @@ export class SysmaraORM {
    *
    * @param config - Database adapter configuration (provider, connection string, etc.)
    * @param specs - The complete system specifications defining entities, capabilities, and invariants
+   * @param options - Runtime options such as the operation log capacity
    */
   constructor(
     private config: DatabaseAdapterConfig,
     private specs: SystemSpecs,
+    options: SysmaraORMOptions = {},
   ) {
-    this.operationLog = new OperationLog();
+    this.operationLog = new OperationLog({ maxEntries: options.operationLogMaxEntries });
     this.queryBuilder = new CapabilityQueryBuilder(specs);
     this.migrationEngine = new MigrationEngine(config.provider);
     this.capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
@@ -282,6 +294,15 @@ export class SysmaraORM {
    */
   getOperationLog(): OperationLogEntry[] {
     return this.operationLog.getAll();
+  }
+
+  /**
+   * Returns the maximum number of operation log entries retained in memory.
+   *
+   * @returns The operation log capacity
+   */
+  getOperationLogCapacity(): number {
+    return this.operationLog.maxEntries;
   }
 
   /**

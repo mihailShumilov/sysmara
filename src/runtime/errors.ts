@@ -94,3 +94,16 @@ export class BadRequestError extends SysmaraError {
     super('BAD_REQUEST', message, 400);
   }
 }
+
+/**
+ * Error indicating that the request body exceeds the configured size limit.
+ * Maps to HTTP 413 with error code `PAYLOAD_TOO_LARGE`.
+ */
+export class PayloadTooLargeError extends SysmaraError {
+  /**
+   * @param limit - The maximum allowed body size in bytes.
+   */
+  constructor(limit: number) {
+    super('PAYLOAD_TOO_LARGE', `Request body exceeds the ${limit}-byte limit`, 413, { limit });
+  }
+}

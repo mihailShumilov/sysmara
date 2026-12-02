@@ -1,5 +1,34 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { SysmaraServer } from '../../src/runtime/server.js';
+import * as http from 'node:http';
+import { DEFAULT_MAX_BODY_SIZE, SysmaraServer } from '../../src/runtime/server.js';
+import { PayloadTooLargeError } from '../../src/runtime/errors.js';
+
+/** Sends a raw POST and resolves with the status and parsed JSON body (if any). */
+function rawPost(
+  port: number,
+  path: string,
+  body: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path, method: 'POST', headers: { 'content-type': 'application/json', ...headers } },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf-8');
+          resolve({ status: res.statusCode ?? 0, body: text ? (JSON.parse(text) as unknown) : null });
+        });
+      },
+    );
+    // The server may close the socket once it has answered 413
+    req.on('error', (err: NodeJS.ErrnoException) => {
+      if (err.code !== 'ECONNRESET' && err.code !== 'EPIPE') reject(err);
+    });
+    req.end(body);
+  });
+}
 
 describe('SysmaraServer', () => {
   let server: SysmaraServer | null = null;
@@ -58,4 +87,54 @@ describe('SysmaraServer', () => {
     // The handler should be registered but not called yet
     expect(called).toBe(false);
   });
+
+  describe('request body size limit', () => {
+    async function startEcho(options: { maxBodySize?: number } = {}): Promise<number> {
+      server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error', ...options });
+      server.post('/echo', 'echo', async (ctx) => ({ received: ctx.body }));
+      await server.start();
+      const addr = server.getAddress();
+      if (!addr) throw new Error('server not listening');
+      return addr.port;
+    }
+
+    it('defaults to 1 MiB', () => {
+      expect(DEFAULT_MAX_BODY_SIZE).toBe(1024 * 1024);
+    });
+
+    it('accepts bodies within the limit', async () => {
+      const port = await startEcho({ maxBodySize: 64 });
+      const res = await rawPost(port, '/echo', JSON.stringify({ a: 1 }));
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ received: { a: 1 } });
+    });
+
+    it('returns 413 when Content-Length exceeds the limit', async () => {
+      const port = await startEcho({ maxBodySize: 16 });
+      const res = await rawPost(port, '/echo', JSON.stringify({ data: 'x'.repeat(100) }));
+      expect(res.status).toBe(413);
+      expect(res.body).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE', capability: 'echo' } });
+    });
+
+    it('returns 413 for a chunked body that grows past the limit', async () => {
+      const port = await startEcho({ maxBodySize: 16 });
+      const res = await rawPost(port, '/echo', JSON.stringify({ data: 'x'.repeat(100) }), {
+        'transfer-encoding': 'chunked',
+      });
+      expect(res.status).toBe(413);
+    });
+
+    it('rejects an invalid maxBodySize', () => {
+      expect(() => new SysmaraServer({ maxBodySize: -1 })).toThrow(RangeError);
+      expect(() => new SysmaraServer({ maxBodySize: Number.NaN })).toThrow(RangeError);
+    });
+
+    it('PayloadTooLargeError maps to 413', () => {
+      const err = new PayloadTooLargeError(10);
+      expect(err.statusCode).toBe(413);
+      expect(err.code).toBe('PAYLOAD_TOO_LARGE');
+      expect(err.details).toEqual({ limit: 10 });
+    });
+  });
 });
+

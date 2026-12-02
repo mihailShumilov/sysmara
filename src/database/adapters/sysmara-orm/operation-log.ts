@@ -36,20 +36,60 @@ export interface OperationLogEntry {
   sql_template: string;
 }
 
+/** Default maximum number of entries retained by an {@link OperationLog}. */
+export const DEFAULT_OPERATION_LOG_MAX_ENTRIES = 1000;
+
+/**
+ * Options for constructing an {@link OperationLog}.
+ *
+ * @property maxEntries - Maximum entries retained; once full, the oldest entry is
+ *   dropped for each new one. Defaults to {@link DEFAULT_OPERATION_LOG_MAX_ENTRIES}.
+ *   Pass `Infinity` for an unbounded log.
+ */
+export interface OperationLogOptions {
+  maxEntries?: number;
+}
+
 /**
  * Machine-readable operation log that records all database operations
  * performed through the SysMARA ORM. Designed for AI agent consumption —
  * every entry is structured JSON with deterministic field ordering.
+ *
+ * Memory is bounded: the log is a ring buffer holding at most `maxEntries`
+ * entries, dropping the oldest first.
  */
 export class OperationLog {
-  /** Internal storage of log entries. */
+  /** Maximum number of entries retained. */
+  public readonly maxEntries: number;
+
+  /** Ring buffer storage; once full, `head` points at the oldest entry. */
   private entries: OperationLogEntry[] = [];
+
+  /** Index of the oldest entry once the buffer is full. */
+  private head = 0;
+
+  /** Number of entries evicted since creation or the last {@link clear}. */
+  private dropped = 0;
 
   /** Auto-incrementing counter for generating unique entry IDs. */
   private counter = 0;
 
   /**
-   * Records a new operation in the log.
+   * Creates a new OperationLog.
+   *
+   * @param options - Capacity options
+   * @throws RangeError if `maxEntries` is not a positive integer or `Infinity`
+   */
+  constructor(options: OperationLogOptions = {}) {
+    const maxEntries = options.maxEntries ?? DEFAULT_OPERATION_LOG_MAX_ENTRIES;
+    if (maxEntries !== Number.POSITIVE_INFINITY && !(Number.isSafeInteger(maxEntries) && maxEntries > 0)) {
+      throw new RangeError(`OperationLog maxEntries must be a positive integer or Infinity, got ${maxEntries}`);
+    }
+    this.maxEntries = maxEntries;
+  }
+
+  /**
+   * Records a new operation in the log, evicting the oldest entry if the log is full.
    *
    * @param entry - Partial entry; `id` and `timestamp` are auto-generated if omitted
    * @returns The complete log entry with all fields populated
@@ -60,17 +100,24 @@ export class OperationLog {
       timestamp: new Date().toISOString(),
       ...entry,
     };
-    this.entries.push(full);
+    if (this.entries.length < this.maxEntries) {
+      this.entries.push(full);
+    } else {
+      this.entries[this.head] = full;
+      this.head = (this.head + 1) % this.entries.length;
+      this.dropped++;
+    }
     return full;
   }
 
   /**
-   * Returns all recorded log entries in chronological order.
+   * Returns all retained log entries in chronological order.
    *
    * @returns A copy of the log entries array
    */
   getAll(): OperationLogEntry[] {
-    return [...this.entries];
+    if (this.head === 0) return [...this.entries];
+    return [...this.entries.slice(this.head), ...this.entries.slice(0, this.head)];
   }
 
   /**
@@ -80,7 +127,7 @@ export class OperationLog {
    * @returns Matching log entries
    */
   getByCapability(capability: string): OperationLogEntry[] {
-    return this.entries.filter((e) => e.capability === capability);
+    return this.getAll().filter((e) => e.capability === capability);
   }
 
   /**
@@ -90,7 +137,7 @@ export class OperationLog {
    * @returns Matching log entries
    */
   getByEntity(entity: string): OperationLogEntry[] {
-    return this.entries.filter((e) => e.entity === entity);
+    return this.getAll().filter((e) => e.entity === entity);
   }
 
   /**
@@ -100,11 +147,11 @@ export class OperationLog {
    * @returns Matching log entries
    */
   getByOperation(operation: OperationLogEntry['operation']): OperationLogEntry[] {
-    return this.entries.filter((e) => e.operation === operation);
+    return this.getAll().filter((e) => e.operation === operation);
   }
 
   /**
-   * Returns the total number of recorded operations.
+   * Returns the number of retained operations (at most {@link maxEntries}).
    *
    * @returns The entry count
    */
@@ -113,10 +160,21 @@ export class OperationLog {
   }
 
   /**
+   * Returns how many entries were evicted to respect {@link maxEntries}.
+   *
+   * @returns The evicted entry count
+   */
+  getDroppedCount(): number {
+    return this.dropped;
+  }
+
+  /**
    * Clears all recorded log entries.
    */
   clear(): void {
     this.entries = [];
+    this.head = 0;
+    this.dropped = 0;
     this.counter = 0;
   }
 }

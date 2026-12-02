@@ -20,6 +20,7 @@ export {
   CapabilityQueryBuilder,
   normalizeOrderDirection,
   OperationLog,
+  DEFAULT_OPERATION_LOG_MAX_ENTRIES,
   MigrationEngine,
   generateSchema as generateSysmaraSchema,
   createSysmaraOrmAdapter,
@@ -28,6 +29,8 @@ export {
 } from './sysmara-orm/index.js';
 export type {
   OperationLogEntry,
+  OperationLogOptions,
+  SysmaraORMOptions,
   BuiltQuery,
   QueryOperation,
   OrderDirection,

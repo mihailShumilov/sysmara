@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ActorContext, HandlerContext, RouteSpec } from '../types/index.js';
 import { Router } from './router.js';
 import type { Handler } from './router.js';
-import { SysmaraError } from './errors.js';
+import { PayloadTooLargeError, SysmaraError } from './errors.js';
 import { Logger } from './logger.js';
 import type { LogLevel } from './logger.js';
 
@@ -21,13 +21,18 @@ import type { LogLevel } from './logger.js';
  * @property host - Network interface to bind to. Defaults to `'0.0.0.0'`.
  * @property logLevel - Minimum log severity level. Defaults to `'info'`.
  * @property actorExtractor - Async function that extracts an {@link ActorContext} from each incoming request. Defaults to returning an anonymous actor.
+ * @property maxBodySize - Maximum accepted request body size in bytes. Larger bodies are rejected with HTTP 413. Defaults to {@link DEFAULT_MAX_BODY_SIZE} (1 MiB).
  */
 export interface ServerOptions {
   port?: number;
   host?: string;
   logLevel?: LogLevel;
   actorExtractor?: (req: IncomingMessage) => Promise<ActorContext>;
+  maxBodySize?: number;
 }
+
+/** Default maximum request body size: 1 MiB. */
+export const DEFAULT_MAX_BODY_SIZE = 1024 * 1024;
 
 /** Internal type that makes all {@link ServerOptions} properties required, used after defaults are applied. */
 type RequiredServerOptions = Required<ServerOptions>;
@@ -78,17 +83,37 @@ function parseQueryString(qs: string): Record<string, string> {
 /**
  * Reads the full request body from an incoming HTTP message and returns it
  * as a UTF-8 string. Collects data chunks and concatenates them once the
- * stream ends. Rejects the promise if a stream error occurs.
+ * stream ends. Rejects the promise if a stream error occurs or the body
+ * exceeds `maxBytes` (checked against `Content-Length` up front and against
+ * the bytes actually received); on overflow, reading stops immediately.
  *
  * @param req - The incoming HTTP request to read the body from.
+ * @param maxBytes - Maximum number of body bytes to accept.
  * @returns A promise that resolves to the complete request body as a string.
+ * @throws PayloadTooLargeError when the body exceeds `maxBytes`.
  */
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
   return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      reject(new PayloadTooLargeError(maxBytes));
+      return;
+    }
+
     const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => {
+    let received = 0;
+    const onData = (chunk: Buffer): void => {
+      received += chunk.length;
+      if (received > maxBytes) {
+        req.off('data', onData);
+        req.pause();
+        chunks.length = 0;
+        reject(new PayloadTooLargeError(maxBytes));
+        return;
+      }
       chunks.push(chunk);
-    });
+    };
+    req.on('data', onData);
     req.on('end', () => {
       resolve(Buffer.concat(chunks).toString('utf-8'));
     });
@@ -145,11 +170,16 @@ export class SysmaraServer {
    * @param options - Server configuration. All fields are optional and have sensible defaults.
    */
   constructor(options?: ServerOptions) {
+    const maxBodySize = options?.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+    if (Number.isNaN(maxBodySize) || maxBodySize < 0) {
+      throw new RangeError(`maxBodySize must be a non-negative number of bytes, got ${maxBodySize}`);
+    }
     this.options = {
       port: options?.port ?? 3000,
       host: options?.host ?? '0.0.0.0',
       logLevel: options?.logLevel ?? 'info',
       actorExtractor: options?.actorExtractor ?? defaultActorExtractor,
+      maxBodySize,
     };
     this.router = new Router();
     this.logger = new Logger(this.options.logLevel);
@@ -398,7 +428,7 @@ export class SysmaraServer {
       // Parse body for methods that have one
       let body: unknown = null;
       if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
-        const rawBody = await readBody(req);
+        const rawBody = await readBody(req, this.options.maxBodySize);
         if (rawBody.length > 0) {
           try {
             body = JSON.parse(rawBody);
@@ -432,6 +462,13 @@ export class SysmaraServer {
 
       sendJson(res, 200, responseData);
     } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        // Stop accepting the oversized upload: close the connection once the 413 is sent.
+        res.setHeader('Connection', 'close');
+        res.once('finish', () => {
+          req.destroy();
+        });
+      }
       if (err instanceof SysmaraError) {
         sendJson(res, err.statusCode, {
           error: {
