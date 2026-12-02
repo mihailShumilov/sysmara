@@ -328,16 +328,79 @@ describe('SqliteDriver', () => {
     await expect(fresh.exec('SELECT 1')).rejects.toThrow('SQLite driver not connected');
   });
 
-  it('emulates INSERT ... RETURNING * by re-selecting the row', async () => {
+  it('returns the inserted row for INSERT ... RETURNING *', async () => {
     const { rows, rowCount } = await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2) RETURNING *', ['t1', 'a']);
     expect(rowCount).toBe(1);
     expect(rows).toEqual([{ id: 't1', title: 'a', rank: null }]);
   });
 
-  it('emulates UPDATE ... RETURNING * by re-selecting with the id', async () => {
+  it('returns the updated row for UPDATE ... RETURNING *', async () => {
     await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2)', ['t1', 'a']);
     const { rows } = await driver.query('UPDATE "todo" SET "title" = $1 WHERE "id" = $2 RETURNING *', ['b', 't1']);
     expect(rows).toEqual([{ id: 't1', title: 'b', rank: null }]);
+  });
+
+  it('returns rows for UPDATE ... RETURNING * with several WHERE parameters', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3)', ['t1', 'a', 1]);
+    await driver.query('INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3)', ['t2', 'a', 2]);
+    const result = await driver.query(
+      'UPDATE "todo" SET "title" = $1 WHERE "title" = $2 AND "rank" = $3 RETURNING *',
+      ['b', 'a', 2],
+    );
+    expect(result).toEqual({ rows: [{ id: 't2', title: 'b', rank: 2 }], rowCount: 1 });
+  });
+
+  it('returns the row when UPDATE ... RETURNING * changes the column it filters on', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2)', ['t1', 'a']);
+    const { rows } = await driver.query('UPDATE "todo" SET "title" = $1 WHERE "title" = $2 RETURNING *', ['b', 'a']);
+    expect(rows).toEqual([{ id: 't1', title: 'b', rank: null }]);
+  });
+
+  it('returns no rows for UPDATE ... RETURNING * that matches nothing', async () => {
+    expect(await driver.query('UPDATE "todo" SET "title" = $1 WHERE "id" = $2 RETURNING *', ['b', 'nope']))
+      .toEqual({ rows: [], rowCount: 0 });
+  });
+
+  it('returns rows for a WITH ... SELECT query', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2)', ['t1', 'a']);
+    const { rows } = await driver.query('WITH x AS (SELECT "id" FROM "todo" WHERE "title" = $1) SELECT * FROM x', ['a']);
+    expect(rows).toEqual([{ id: 't1' }]);
+  });
+
+  it('reuses a prepared statement across calls with different parameters', async () => {
+    const insert = 'INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3)';
+    for (let i = 0; i < 20; i++) await driver.query(insert, [`t${i}`, `title${i}`, i]);
+    const select = 'SELECT "title" FROM "todo" WHERE "id" = $1';
+    for (let i = 0; i < 20; i++) {
+      expect((await driver.query(select, [`t${i}`])).rows).toEqual([{ title: `title${i}` }]);
+    }
+  });
+
+  it('keeps working when more distinct statements run than the cache holds', async () => {
+    for (let i = 0; i < 600; i++) {
+      expect((await driver.query(`SELECT ${i} AS "n" FROM "todo" WHERE "id" = $1`, ['x'])).rows).toEqual([]);
+    }
+    await driver.query('INSERT INTO "todo" ("id") VALUES ($1)', ['x']);
+    expect((await driver.query('SELECT 0 AS "n" FROM "todo" WHERE "id" = $1', ['x'])).rows).toEqual([{ n: 0 }]);
+    expect((await driver.query('SELECT 599 AS "n" FROM "todo" WHERE "id" = $1', ['x'])).rows).toEqual([{ n: 599 }]);
+  });
+
+  it('sees schema changes made through exec() after a statement was cached', async () => {
+    await driver.query('INSERT INTO "todo" ("id") VALUES ($1)', ['t1']);
+    const select = 'SELECT * FROM "todo" WHERE "id" = $1';
+    expect((await driver.query(select, ['t1'])).rows).toEqual([{ id: 't1', title: null, rank: null }]);
+    await driver.exec('ALTER TABLE "todo" ADD COLUMN "done" INTEGER DEFAULT 0;');
+    expect((await driver.query(select, ['t1'])).rows).toEqual([{ id: 't1', title: null, rank: null, done: 0 }]);
+  });
+
+  it('does not reuse statements from a previous connection', async () => {
+    const select = 'SELECT "id" FROM "todo" WHERE "id" = $1';
+    await driver.query(select, ['t1']);
+    await driver.disconnect();
+    await driver.connect();
+    await driver.exec('CREATE TABLE "todo" ("id" TEXT PRIMARY KEY);');
+    await driver.query('INSERT INTO "todo" ("id") VALUES ($1)', ['t1']);
+    expect((await driver.query(select, ['t1'])).rows).toEqual([{ id: 't1' }]);
   });
 
   it('maps $N placeholders to positional params even when out of order', async () => {

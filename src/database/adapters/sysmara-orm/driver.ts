@@ -367,6 +367,16 @@ export class MysqlDriver implements DatabaseDriver {
 
 // ─── SQLite Driver ───────────────────────────────────────────────────
 
+/** Maximum number of prepared statements the SQLite driver keeps per connection. */
+const SQLITE_STATEMENT_CACHE_SIZE = 256;
+
+/** The subset of a better-sqlite3 `Statement` the driver uses. */
+interface SqliteStatement {
+  readonly reader: boolean;
+  all(...params: unknown[]): Row[];
+  run(...params: unknown[]): { changes: number };
+}
+
 /**
  * SQLite driver using the `better-sqlite3` package.
  * Note: better-sqlite3 is synchronous, but we wrap in async for interface consistency.
@@ -375,6 +385,8 @@ export class SqliteDriver implements DatabaseDriver {
   readonly provider: DatabaseProvider = 'sqlite';
   private db: unknown = null;
   private connected = false;
+  /** LRU cache of prepared statements keyed by the converted (`?`) SQL text. */
+  private statements = new Map<string, SqliteStatement>();
 
   constructor(private filePath: string) {}
 
@@ -416,37 +428,47 @@ export class SqliteDriver implements DatabaseDriver {
       const db = this.db as { close(): void };
       db.close();
       this.db = null;
+      this.statements.clear();
       this.connected = false;
     }
   }
 
   async query(sql: string, params: unknown[] = []): Promise<QueryResult> {
     if (!this.db) throw new Error('SQLite driver not connected');
-    const db = this.db as {
-      prepare(sql: string): {
-        all(...params: unknown[]): Row[];
-        run(...params: unknown[]): { changes: number };
-      };
-    };
 
+    const stmt = this.prepare(convertPlaceholders(sql));
     const reorderedParams = reorderParams(sql, params);
-    const convertedSql = convertPlaceholders(sql);
 
-    const stmt = db.prepare(convertedSql);
-
-    // Detect if this is a SELECT/RETURNING query
-    const trimmed = convertedSql.trim().toUpperCase();
-    if (trimmed.startsWith('SELECT') || convertedSql.includes('RETURNING')) {
-      // SQLite doesn't support RETURNING — handle it
-      if (convertedSql.includes('RETURNING')) {
-        return this.handleReturning(convertedSql, reorderedParams);
-      }
+    // Statements that return data (SELECT, WITH, ... RETURNING) use all();
+    // SQLite >= 3.35 executes RETURNING natively.
+    if (stmt.reader) {
       const rows = stmt.all(...reorderedParams);
       return { rows, rowCount: rows.length };
-    } else {
-      const result = stmt.run(...reorderedParams);
-      return { rows: [], rowCount: result.changes };
     }
+    const result = stmt.run(...reorderedParams);
+    return { rows: [], rowCount: result.changes };
+  }
+
+  /**
+   * Returns a cached prepared statement for `sql`, preparing it on first use.
+   * The cache is LRU-bounded and is cleared by exec() and disconnect().
+   */
+  private prepare(sql: string): SqliteStatement {
+    const cached = this.statements.get(sql);
+    if (cached) {
+      // Refresh recency: Map iteration order is insertion order.
+      this.statements.delete(sql);
+      this.statements.set(sql, cached);
+      return cached;
+    }
+    const db = this.db as { prepare(sql: string): SqliteStatement };
+    const stmt = db.prepare(sql);
+    if (this.statements.size >= SQLITE_STATEMENT_CACHE_SIZE) {
+      const oldest = this.statements.keys().next().value;
+      if (oldest !== undefined) this.statements.delete(oldest);
+    }
+    this.statements.set(sql, stmt);
+    return stmt;
   }
 
   async exec(sql: string): Promise<void> {
@@ -461,69 +483,13 @@ export class SqliteDriver implements DatabaseDriver {
 
     // Remove RETURNING clauses for exec (schema creation)
     const noReturning = cleanedSql.replace(/\s+RETURNING\s+\*/gi, '');
+    // exec() runs DDL and migrations; drop cached statements so none outlive a schema change.
+    this.statements.clear();
     db.exec(noReturning);
   }
 
   isConnected(): boolean {
     return this.connected;
-  }
-
-  /**
-   * Handles INSERT/UPDATE ... RETURNING * for SQLite which doesn't support RETURNING.
-   * Strips RETURNING *, executes the statement, then does a SELECT by rowid/id.
-   */
-  private async handleReturning(sql: string, params: unknown[]): Promise<QueryResult> {
-    const db = this.db as {
-      prepare(sql: string): {
-        all(...params: unknown[]): Row[];
-        run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint };
-        get(...params: unknown[]): Row | undefined;
-      };
-    };
-
-    // Remove RETURNING *
-    const cleanSql = sql.replace(/\s+RETURNING\s+\*/gi, '');
-    const trimmed = cleanSql.trim().toUpperCase();
-
-    if (trimmed.startsWith('INSERT')) {
-      const stmt = db.prepare(cleanSql);
-      const result = stmt.run(...params);
-      // Try to get the inserted row by last_insert_rowid or id
-      const tableName = this.extractTableName(cleanSql);
-      if (tableName) {
-        const selectStmt = db.prepare(`SELECT * FROM ${tableName} WHERE rowid = ?`);
-        const row = selectStmt.get(Number(result.lastInsertRowid));
-        return { rows: row ? [row] : [], rowCount: result.changes };
-      }
-      return { rows: [], rowCount: result.changes };
-    } else if (trimmed.startsWith('UPDATE')) {
-      // For UPDATE, extract the WHERE clause to find updated rows
-      const stmt = db.prepare(cleanSql);
-      stmt.run(...params);
-      // Try to SELECT the updated row using the same WHERE condition
-      const tableName = this.extractTableName(cleanSql);
-      const whereMatch = cleanSql.match(/WHERE\s+(.+)/i);
-      if (tableName && whereMatch) {
-        const selectSql = `SELECT * FROM ${tableName} WHERE ${whereMatch[1]}`;
-        const selectStmt = db.prepare(selectSql);
-        // The last param is usually the id in WHERE clause
-        const whereParams = params.slice(-1);
-        const rows = selectStmt.all(...whereParams);
-        return { rows, rowCount: rows.length };
-      }
-      return { rows: [], rowCount: 0 };
-    }
-
-    // Fallback
-    const stmt = db.prepare(cleanSql);
-    const result = stmt.run(...params);
-    return { rows: [], rowCount: result.changes };
-  }
-
-  private extractTableName(sql: string): string | null {
-    // INSERT INTO "tableName" or UPDATE "tableName"
-    const match = sql.match(/(?:INSERT\s+INTO|UPDATE)\s+["`]?(\w+)["`]?/i);
-    return match ? `"${match[1]}"` : null;
   }
 }
 
