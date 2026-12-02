@@ -94,8 +94,16 @@ export function generateCapabilityStub(
 // Source: system/capabilities.yaml
 // ============================================================
 
-import type { HandlerContext } from '@sysmara/core';
+import type { HandlerContext, SysmaraORM } from '@sysmara/core';
 import type { ${pascal}Input, ${pascal}Output } from '../generated/routes/${capability.name}.js';
+
+// Shared ORM instance, injected once at startup by app/server.ts
+let orm: SysmaraORM | undefined;
+
+/** Set the shared ORM instance (call once at app startup). */
+export function setOrm(instance: SysmaraORM): void {
+  orm = instance;
+}
 
 /**
  * ${capability.description}
@@ -111,6 +119,7 @@ export async function handle${pascal}(ctx: HandlerContext): Promise<${pascal}Out
 ${policyChecks}${entityRefs}  // TODO: Implement business logic
 
 ${invariantChecks}  void input; // remove when implemented
+  void orm; // use orm.repository(...) when implemented
   throw new Error('Not implemented: ${capability.name}');
 }
 `;
