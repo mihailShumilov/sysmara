@@ -12,6 +12,7 @@ import {
   toMysqlStatements,
 } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
+import { CapabilityQueryBuilder } from '../../../../src/database/adapters/sysmara-orm/query-builder.js';
 import type { DatabaseProvider, SystemSpecs } from '../../../../src/types/index.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
@@ -46,6 +47,24 @@ function makeFakePool(result: unknown) {
       end: async () => {
         ended = true;
       },
+    },
+  };
+}
+
+/** A fake mysql2 pool that answers each query with the next queued result. */
+function makeSequencedPool(results: unknown[]) {
+  const calls: Array<{ sql: string; params: unknown[] | undefined }> = [];
+  let next = 0;
+  return {
+    calls,
+    pool: {
+      query: async (sql: string, params?: unknown[]) => {
+        calls.push({ sql, params });
+        const result = results[next++];
+        if (result === undefined) throw new Error(`unexpected query: ${sql}`);
+        return result;
+      },
+      end: async () => {},
     },
   };
 }
@@ -403,6 +422,90 @@ describe('MysqlDriver (fake pool)', () => {
     const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
     await driver.query(`SELECT * FROM "t" WHERE "note" = '"quoted"' AND "id" = $1`, [1]);
     expect(fake.calls).toEqual([{ sql: "SELECT * FROM `t` WHERE `note` = '\"quoted\"' AND `id` = ?", params: [1] }]);
+  });
+});
+
+describe('MysqlDriver RETURNING emulation (fake pool)', () => {
+  it('INSERT ... RETURNING * runs the insert without RETURNING, then selects the row by the provided id', async () => {
+    const row = { id: 'u1', email: 'a@b.c' };
+    const fake = makeSequencedPool([[{ affectedRows: 1, insertId: 0 }, []], [[row], []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('INSERT INTO "user" ("email", "id") VALUES ($1, $2) RETURNING *', ['a@b.c', 'u1']);
+    expect(result).toEqual({ rows: [row], rowCount: 1 });
+    expect(fake.calls).toEqual([
+      { sql: 'INSERT INTO `user` (`email`, `id`) VALUES (?, ?)', params: ['a@b.c', 'u1'] },
+      { sql: 'SELECT * FROM `user` WHERE `id` = ?', params: ['u1'] },
+    ]);
+    expect(fake.calls.some((c) => /RETURNING/i.test(c.sql))).toBe(false);
+  });
+
+  it('INSERT ... RETURNING * without an id column selects by insertId', async () => {
+    const row = { id: 42, email: 'a@b.c' };
+    const fake = makeSequencedPool([[{ affectedRows: 1, insertId: 42 }, []], [[row], []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('INSERT INTO "user" ("email") VALUES ($1) RETURNING *', ['a@b.c']);
+    expect(result).toEqual({ rows: [row], rowCount: 1 });
+    expect(fake.calls[1]).toEqual({ sql: 'SELECT * FROM `user` WHERE `id` = ?', params: [42] });
+  });
+
+  it('INSERT ... RETURNING * with neither id nor insertId returns no rows but reports affected rows', async () => {
+    const fake = makeSequencedPool([[{ affectedRows: 1, insertId: 0 }, []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('INSERT INTO "user" ("email") VALUES ($1) RETURNING *', ['a@b.c']);
+    expect(result).toEqual({ rows: [], rowCount: 1 });
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  it('UPDATE ... RETURNING * runs the update, then selects with the same WHERE and its params', async () => {
+    const row = { id: 'u1', email: 'new@b.c' };
+    const fake = makeSequencedPool([[{ affectedRows: 1 }, []], [[row], []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('UPDATE "user" SET "email" = $1 WHERE "id" = $2 RETURNING *', ['new@b.c', 'u1']);
+    expect(result).toEqual({ rows: [row], rowCount: 1 });
+    expect(fake.calls).toEqual([
+      { sql: 'UPDATE `user` SET `email` = ? WHERE `id` = ?', params: ['new@b.c', 'u1'] },
+      { sql: 'SELECT * FROM `user` WHERE `id` = ?', params: ['u1'] },
+    ]);
+  });
+
+  it('UPDATE ... RETURNING * returns the row even when MySQL reports 0 changed rows (values unchanged)', async () => {
+    const row = { id: 'u1', email: 'same@b.c' };
+    const fake = makeSequencedPool([[{ affectedRows: 0 }, []], [[row], []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('UPDATE "user" SET "email" = $1 WHERE "id" = $2 RETURNING *', ['same@b.c', 'u1']);
+    expect(result).toEqual({ rows: [row], rowCount: 1 });
+  });
+
+  it('UPDATE ... RETURNING * on a missing id returns no rows', async () => {
+    const fake = makeSequencedPool([[{ affectedRows: 0 }, []], [[], []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('UPDATE "user" SET "email" = $1 WHERE "id" = $2 RETURNING *', ['x', 'missing']);
+    expect(result).toEqual({ rows: [], rowCount: 0 });
+  });
+
+  it('follows an updated id when the SET clause changes the id', async () => {
+    const row = { id: 'u2' };
+    const fake = makeSequencedPool([[{ affectedRows: 1 }, []], [[row], []]]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.query('UPDATE "user" SET "id" = $1 WHERE "id" = $2 RETURNING *', ['u2', 'u1']);
+    expect(fake.calls[1]).toEqual({ sql: 'SELECT * FROM `user` WHERE `id` = ?', params: ['u2'] });
+  });
+
+  it('repository-built INSERT and UPDATE never reach MySQL with RETURNING', async () => {
+    const fake = makeSequencedPool([
+      [{ affectedRows: 1, insertId: 0 }, []],
+      [[{ id: 'u1', email: 'a' }], []],
+      [{ affectedRows: 1 }, []],
+      [[{ id: 'u1', email: 'b' }], []],
+    ]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const builder = new CapabilityQueryBuilder(makeSpecs());
+    const cap = { name: 'c', description: 'x', module: 'm', entities: ['user'], input: [], output: [], policies: [], invariants: [] };
+    const ins = builder.insert(cap, 'user', { id: 'u1', email: 'a' });
+    expect((await driver.query(ins.sql, ins.params)).rows).toEqual([{ id: 'u1', email: 'a' }]);
+    const upd = builder.update(cap, 'user', 'u1', { email: 'b' });
+    expect((await driver.query(upd.sql, upd.params)).rows).toEqual([{ id: 'u1', email: 'b' }]);
+    expect(fake.calls.some((c) => /RETURNING/i.test(c.sql))).toBe(false);
   });
 });
 

@@ -139,6 +139,35 @@ export function toMysqlStatements(sql: string): string[] {
   return statements.map(stmt => stmt.trim()).filter(stmt => stmt.length > 0);
 }
 
+/** Matches a trailing `RETURNING *` clause (PostgreSQL/SQLite only). */
+const TRAILING_RETURNING_ALL = /\s+RETURNING\s+\*\s*;?\s*$/i;
+
+/**
+ * Given a match of `(cols) VALUES (vals)`, returns the bound value for `column`
+ * when its value is a `$N` placeholder; otherwise `undefined`.
+ */
+function placeholderValueFor(match: RegExpExecArray | null, column: string, params: unknown[]): unknown {
+  const cols = match?.[1];
+  const vals = match?.[2];
+  if (cols === undefined || vals === undefined) return undefined;
+  const index = cols.split(',').map(c => c.trim().replace(/["`]/g, '')).indexOf(column);
+  if (index === -1) return undefined;
+  const placeholder = /^\$(\d+)$/.exec(vals.split(',')[index]?.trim() ?? '');
+  return placeholder?.[1] === undefined ? undefined : params[parseInt(placeholder[1], 10) - 1];
+}
+
+/**
+ * Returns the bound value assigned to `column` in a SET clause body
+ * (`"col" = $N, ...`), or `undefined` if the column is not assigned a placeholder.
+ */
+function assignedValue(setBody: string, column: string, params: unknown[]): unknown {
+  for (const clause of setBody.split(',')) {
+    const m = /^\s*["`]?(\w+)["`]?\s*=\s*\$(\d+)\s*$/.exec(clause);
+    if (m?.[1] === column && m[2] !== undefined) return params[parseInt(m[2], 10) - 1];
+  }
+  return undefined;
+}
+
 // ─── PostgreSQL Driver ───────────────────────────────────────────────
 
 /**
@@ -248,12 +277,24 @@ export class MysqlDriver implements DatabaseDriver {
 
   async query(sql: string, params: unknown[] = []): Promise<QueryResult> {
     if (!this.pool) throw new Error('MySQL driver not connected');
+    // MySQL has no RETURNING clause: emulate it with a follow-up SELECT.
+    if (TRAILING_RETURNING_ALL.test(sql)) {
+      return this.queryReturning(sql.replace(TRAILING_RETURNING_ALL, ''), params);
+    }
+    const { rows, rowCount } = await this.run(sql, params);
+    return { rows, rowCount };
+  }
+
+  /**
+   * Sends one PostgreSQL-style statement to MySQL: `$N` placeholders become `?`
+   * (with params reordered), identifiers are backtick-quoted (string literals
+   * untouched).
+   */
+  private async run(sql: string, params: unknown[]): Promise<QueryResult & { insertId?: unknown }> {
     const pool = this.pool as { query(sql: string, params: unknown[]): Promise<[unknown, unknown]> };
 
     const reorderedParams = reorderParams(sql, params);
     const convertedSql = convertPlaceholders(sql);
-
-    // MySQL uses backticks not double-quotes for identifiers (string literals untouched)
     const mysqlSql = toMysqlStatements(convertedSql).join('; ');
 
     const [rows] = await pool.query(mysqlSql, reorderedParams);
@@ -261,8 +302,50 @@ export class MysqlDriver implements DatabaseDriver {
       return { rows: rows as Row[], rowCount: rows.length };
     }
     // INSERT/UPDATE/DELETE resolve to a ResultSetHeader (OkPacket) with affectedRows
-    const affected = (rows as { affectedRows?: unknown } | null)?.affectedRows;
-    return { rows: [], rowCount: typeof affected === 'number' ? affected : 0 };
+    const header = rows as { affectedRows?: unknown; insertId?: unknown } | null;
+    const affected = header?.affectedRows;
+    return {
+      rows: [],
+      rowCount: typeof affected === 'number' ? affected : 0,
+      insertId: header?.insertId,
+    };
+  }
+
+  /**
+   * Emulates `INSERT/UPDATE ... RETURNING *`. INSERT re-reads the row by the
+   * provided `id` (or MySQL's `insertId`); UPDATE re-reads the rows matching the
+   * same WHERE clause (following a changed `id`). UPDATE always re-reads because
+   * MySQL's affectedRows is 0 when the new values equal the old ones.
+   *
+   * @param sql - The statement with its `RETURNING *` already removed
+   * @param params - The statement parameters
+   */
+  private async queryReturning(sql: string, params: unknown[]): Promise<QueryResult> {
+    const target = /^\s*(INSERT\s+INTO|UPDATE)\s+["`]?(\w+)["`]?/i.exec(sql);
+    const verb = target?.[1];
+    const table = target?.[2];
+    if (verb === undefined || table === undefined) {
+      throw new Error(`MySQL driver cannot emulate RETURNING for: ${sql.trim()}`);
+    }
+
+    const written = await this.run(sql, params);
+
+    if (/^INSERT/i.test(verb)) {
+      const provided = placeholderValueFor(/\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/i.exec(sql), 'id', params);
+      const insertId = written.insertId;
+      const id = provided ?? (typeof insertId === 'number' && insertId !== 0 ? insertId : undefined);
+      if (id === undefined) return { rows: [], rowCount: written.rowCount };
+      const selected = await this.run(`SELECT * FROM "${table}" WHERE "id" = $1`, [id]);
+      return { rows: selected.rows, rowCount: selected.rows.length };
+    }
+
+    const setMatch = /\bSET\s+(.+?)(?:\s+WHERE\s+|$)/is.exec(sql);
+    const newId = setMatch?.[1] === undefined ? undefined : assignedValue(setMatch[1], 'id', params);
+    const where = /\sWHERE\s+(.+)$/is.exec(sql)?.[1];
+    const selected = newId !== undefined
+      ? await this.run(`SELECT * FROM "${table}" WHERE "id" = $1`, [newId])
+      : await this.run(`SELECT * FROM "${table}"${where === undefined ? '' : ` WHERE ${where}`}`, params);
+    return { rows: selected.rows, rowCount: selected.rows.length };
   }
 
   async exec(sql: string): Promise<void> {
