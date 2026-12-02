@@ -236,6 +236,8 @@ The in-memory store understands the SQL the ORM generates: `SELECT * | "col", ..
 
 MySQL has no `RETURNING` clause, so the MySQL driver runs `INSERT`/`UPDATE` without it and reads the row back: after an insert by the provided `id` (or MySQL's `insertId`), after an update with the statement's own `WHERE` clause.
 
+The SQLite driver runs `RETURNING` natively (SQLite 3.35+, bundled with `better-sqlite3` 11 and later) and reuses prepared statements across calls (an LRU cache of 256 statements per connection, cleared by `exec()` and `disconnect()`).
+
 ### Provider-specific schemas
 
 `sysmara db generate`, `sysmara db migrate` and `sysmara build` generate schemas for `database.provider`. A `sqlite` project gets SQLite DDL (`TEXT`, no `UUID`/`TIMESTAMPTZ`), a `mysql` project gets MySQL DDL. The sysmara-orm, Prisma and Drizzle adapters all honour the provider; `DatabaseAdapter.generateSchema(specs, provider?)` and `generateMigration(prev, next, provider?)` default to `postgresql` when called without one.

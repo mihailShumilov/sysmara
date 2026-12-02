@@ -17,14 +17,23 @@ Shape: n capabilities, n/5 entities, n/50 modules (chained `allowedDependencies`
 npm run build
 node .claude/skills/perf-profile/bench.mjs $S/syn1000 7     # median and p95 per stage
 ```
-Initial baseline from when this skill was written (Apple Silicon, Node 20+, 5 runs):
+Current baseline (Apple Silicon, Node 24, 7 runs, median ms; after the Wave D performance pass):
 
-| n caps | nodes | parse | crossValidate | buildGraph | diagnostics | impact |
-|---|---|---|---|---|---|---|
-| 100 | 462 | 27 ms | 0.08 ms | 0.4 ms | 0.08 ms | 0.2 ms |
-| 1000 | 4620 | 292 ms | 0.85 ms | 9.2 ms | 0.9 ms | 0.7 ms |
+| n caps | nodes | edges | parse | crossValidate | buildGraph | buildMap | diagnostics | impact |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 462 | 641 | 13.8 | 0.07 | 0.43 | 0.07 | 0.08 | 0.22 |
+| 1000 | 4620 | 6419 | 126.6 | 0.55 | 3.9 | 0.54 | 0.66 | 0.80 |
+| 5000 | 23100 | 32099 | 617.0 | 2.26 | 24.1 | 2.94 | 3.54 | 3.54 |
 
-**Takeaway:** parsing the YAML dominates (about 30× the rest combined). Look at `spec/parser.ts` first: `loadSpecItems` and zod parsing per item. Measure whether the time goes to YAML parsing, to zod validation, or to repeated filesystem reads. `buildGraph` grows faster than linearly (×22 for ×10 input), so check it for array scans by node ID.
+Before that pass: parse 26.0 / 255.6 / 1250.8 ms and buildGraph 0.42 / 6.3 / 57.6 ms; the other stages were within noise of the numbers above.
+
+End-to-end `sysmara build` on a fresh copy of the workload (process wall time, median of 5): 103 / 430 / 2064 ms (before: 187 / 911 / 4422 ms). `sysmara --version`: ~24 ms (Node itself takes ~20 ms).
+
+**Takeaways:**
+- Parsing still dominates the in-memory stages. Each file is now read and parsed once, so what remains is the `yaml` library itself (about 80% of parse self-time at n=5000, plus about 13% garbage collection); zod is under 3%. A faster YAML parser, or caching parsed specs by file mtime, are the remaining levers.
+- In `sysmara build`, file writes and parsing are now about equal. `compileCapabilities` grows faster than linearly (29 ms at n=1000, 464 ms at n=5000) and is the next stage to profile.
+- Generated handlers call `orm.repository()` on every request. Its `entities.find` and the query builder's spec lookups are linear in the spec size (about 3 µs per request at n=5000).
+- Parameterized routes are still matched by a linear scan within each method (about 23 µs at 5000 routes). Indexing them by first path segment is the next step if route counts grow.
 
 ## Profile a stage
 ```bash

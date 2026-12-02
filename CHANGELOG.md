@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Prisma and Drizzle schemas emit enums for enum-constrained fields
 - **`FlowExecutor.validate` missed unknown compensations**: it only checked a step's `compensation` when that step's own `onFailure` was `compensate`, but a failing step compensates every completed step. Every declared compensation is now validated and listed in `capabilitiesRequired`, consistent with `AX210` / `UNRESOLVED_COMPENSATION_REF`
 
+- **SQLite `UPDATE ... RETURNING *` returned the wrong rows**: the SQLite driver emulated `RETURNING` by re-selecting with only the statement's last parameter, so updates with several `WHERE` parameters, or that changed the column they filter on, returned no rows or the wrong ones. It now uses SQLite's native `RETURNING` (SQLite 3.35+, bundled with every supported `better-sqlite3`). `WITH ... SELECT` and lowercase `returning` queries, which used to throw, now return rows
+
 ### Added
 
 - `ServerOptions.maxBodySize` and `DEFAULT_MAX_BODY_SIZE`; `PayloadTooLargeError` (HTTP 413)
@@ -71,6 +73,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `UNRESOLVED_COMPENSATION_REF` (cross-validation) is now an error rather than a warning, and includes a suggestion
 - Generated read handlers import `NotFoundError` from `@sysmara/core`
 - `DatabaseAdapter.generateSchema()` and `generateMigration()` accept an optional `provider` (default `postgresql`); sysmara-orm, Prisma and Drizzle generate provider-specific output. Backward compatible
+- **Performance**: measured on synthetic spec sets of 100 / 1000 / 5000 capabilities (`.claude/skills/perf-profile`). Outputs (`system-graph.json`, generated files, diagnostics, CLI output) are byte-identical
+  - Spec parsing reads and YAML-parses each spec file once instead of twice: `parseSpecDirectory` 256 → 127 ms at 1000 capabilities, 1251 → 617 ms at 5000 (−50%)
+  - `buildSystemGraph` builds `protects` edges from an invariant → capabilities index instead of an invariants × capabilities scan: 6.3 → 3.9 ms at 1000, 57.6 → 24.1 ms at 5000
+  - `sysmara build`, `compile` and `scaffold` create each output directory once and write files through a 64-wide concurrency pool. End-to-end `sysmara build` (fresh project): 911 → 430 ms at 1000 capabilities, 4422 → 2064 ms at 5000
+  - The SQLite driver caches prepared statements (LRU, 256 per connection, cleared by `exec()` and `disconnect()`): `findById` 3.3 → 1.1 µs, `INSERT ... RETURNING *` 8.9 → 2.8 µs, `UPDATE ... RETURNING *` 9.2 → 2.4 µs
+  - `Router` buckets routes per method, resolves static paths through an exact-path map, and sorts parameterized routes lazily instead of on every `add()`. At 5000 routes: static match 32 → 0.08 µs, 404 handling 354 → 94 µs, registration 113 → 4 ms. Matching precedence is unchanged
+  - ORM repositories resolve the invariants they log once (cached per capability/entity in `SysmaraORM.repository()`) instead of on every query: `repository()` + `findById` 11.6 → 8.6 µs at 5000 capabilities
+  - The CLI imports command modules on demand: `sysmara --version` / `--help` 64 → 24 ms
+  - `analyzeImpact` dequeues its BFS with a cursor instead of `Array.shift()`; `generateChangePlan` indexes the graph once per plan instead of once per change: a 1000-change plan takes 40 ms instead of 643 ms at 1000 capabilities, and 52 ms instead of 4.6 s at 5000
 
 ## [0.8.3] — 2026-05-05
 
