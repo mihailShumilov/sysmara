@@ -120,15 +120,14 @@ describe('createSysmaraOrmAdapter', () => {
       // DO NOT EDIT — this file will be regenerated
       // ============================================================
 
-      import type { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
-      import type { SysmaraRepository } from '../../src/database/adapters/sysmara-orm/repository.js';
+      import type { SysmaraORM, SysmaraRepository } from '@sysmara/core';
 
       /** Entity interface for "user". */
       export interface User {
         id: string;
         email: string;
-        loginCount?: number;
-        createdAt: Date;
+        login_count?: number;
+        created_at: Date;
       }
 
       /**
@@ -160,20 +159,30 @@ describe('createSysmaraOrmAdapter', () => {
     expect(content).not.toContain('interface Ghost');
   });
 
-  // BUG: adapter.ts generateRepositorySource (~line 120) imports SysmaraORM and
-  // SysmaraRepository from '../../src/database/adapters/sysmara-orm/*.js', a path
-  // inside @sysmara/core's own source tree that does not exist in user projects.
-  it.fails('imports ORM types from the published @sysmara/core package', () => {
+  it('imports ORM types from the published @sysmara/core package', () => {
     const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
     expect(content).toContain("from '@sysmara/core'");
   });
 
-  // BUG: adapter.ts generateRepositorySource (~line 94) camelCases interface fields
-  // (login_count -> loginCount), but SysmaraRepository validates data keys against the
-  // snake_case entity field names, so `repo.create({ loginCount: 1 })` throws
-  // "Fields [loginCount] are not defined on entity".
-  it.fails('declares interface fields with the entity column names', () => {
+  it('declares interface fields with the entity column names', () => {
     const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
     expect(content).toContain('login_count?: number;');
+  });
+
+  it('quotes column names that are not valid identifiers', () => {
+    const specs = makeSpecs();
+    const user = specs.entities[0];
+    if (!user) throw new Error('fixture has no entity');
+    const odd = { ...specs, entities: [{ ...user, fields: [...user.fields, { name: 'zip-code', type: 'string', required: false }] }] };
+    const content = createSysmaraOrmAdapter(odd).generateRepository(makeCapability())[0]?.content ?? '';
+    expect(content).toContain('"zip-code"?: string;');
+  });
+
+  it('exports every symbol the generated file imports from @sysmara/core', async () => {
+    const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
+    const names = /import type \{ ([^}]+) \} from '@sysmara\/core'/.exec(content)?.[1]?.split(',').map((n) => n.trim()) ?? [];
+    expect(names).toEqual(['SysmaraORM', 'SysmaraRepository']);
+    const root: Record<string, unknown> = await import('../../../../src/index.js');
+    for (const name of names) expect(root[name], name).toBeDefined();
   });
 });

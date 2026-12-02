@@ -92,7 +92,9 @@ function generateRepositorySource(capability: CapabilitySpec, allSpecs: SystemSp
     const fields = entity.fields.map((f) => {
       const tsType = mapTsType(f.type);
       const optional = !f.required ? '?' : '';
-      return `  ${toCamelCase(f.name)}${optional}: ${tsType};`;
+      // Keys match the column names: SysmaraRepository validates data keys against them
+      const key = /^[A-Za-z_$][\w$]*$/.test(f.name) ? f.name : JSON.stringify(f.name);
+      return `  ${key}${optional}: ${tsType};`;
     });
 
     interfaces.push(`/** Entity interface for "${entityName}". */\nexport interface ${ifaceName} {\n${fields.join('\n')}\n}`);
@@ -117,8 +119,7 @@ function generateRepositorySource(capability: CapabilitySpec, allSpecs: SystemSp
 // DO NOT EDIT — this file will be regenerated
 // ============================================================
 
-import type { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
-import type { SysmaraRepository } from '../../src/database/adapters/sysmara-orm/repository.js';
+import type { SysmaraORM, SysmaraRepository } from '@sysmara/core';
 
 ${interfaces.join('\n\n')}
 
