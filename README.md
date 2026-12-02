@@ -479,11 +479,12 @@ invariants:
 - **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server
 - **Real database drivers** — PostgreSQL (`pg`), MySQL (`mysql2`), SQLite (`better-sqlite3`), in-memory fallback
 - **Server entry point generation** — `sysmara build` generates `app/server.ts` with all routes wired (including status-transition and association routes)
-- **Proper error mapping** — policy violations return 403, not found returns 404, validation returns 400, oversized request bodies return 413 (in both `sysmara start` and generated handlers)
+- **Proper error mapping** — policy violations return 403, not found returns 404 (including scaffolded read and status-transition handlers), validation returns 400, oversized request bodies return 413 (in both `sysmara start` and generated handlers)
 - **Pagination** — list handlers support `?limit=N&offset=N&order_by=field&order_dir=asc|desc` (default limit 50); `order_dir` is case-insensitive, and an invalid direction or a non-integer/negative `limit`/`offset` returns 400
 - **Request limits** — request bodies are capped at 1 MiB by default (`maxBodySize` server option)
 - **Validated configuration** — `sysmara.config.yaml`, including the `database` section, is checked against a schema
 - **tsconfig.json generation** — `sysmara init` generates a TypeScript config out of the box
+- **Current core dependency** — `sysmara init` writes `"@sysmara/core": "^<installed version>"` into the generated `package.json`, so new projects install the same release that created them
 - Database adapter interface and registry
 - Prisma adapter (schema + repository generation)
 - Drizzle adapter (TypeScript-first schema)
@@ -588,6 +589,7 @@ import {
   compileCapabilities,
   runDiagnostics,
   formatDiagnosticsTerminal,
+  validateEditZones,
   analyzeImpact,
   resolveConfig,
   // Change Plan Protocol
@@ -634,6 +636,10 @@ console.log(formatDiagnosticsTerminal(report));
 // With a generated manifest, safe-edit-zone globs (`app/generated/**`) are
 // matched against manifest paths resolved under generatedDir (default 'app/generated')
 const withSafety = runDiagnostics(specs, output.manifest, { generatedDir: 'app/generated' });
+
+// The same glob matching applies to validateEditZones: protected globs flag
+// editable generated files, and every manifest file must be covered by a zone
+const zoneViolations = validateEditZones(specs.safeEditZones, output.manifest, { generatedDir: 'app/generated' });
 
 // Analyze impact
 const impact = analyzeImpact(graph, 'entity:user');

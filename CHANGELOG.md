@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **AX501 false positive on every project with a generated zone**: safe-edit-zone globs such as `app/generated/**` were compared literally with manifest paths that are relative to the generated directory. Zone paths are now matched as globs (`**`, `*`, `?`) against manifest paths resolved under `generatedDir`; AX502 compares only exact (non-glob) zone paths
 - **`SysmaraServer` leaked signal listeners**: every `start()` added SIGINT/SIGTERM listeners that `stop()` never removed. `stop()` now removes them and restarting does not add duplicates
 - **Flow conditions**: `!context.x` threw instead of negating; tokens after a complete expression were silently ignored; an unclosed `(` and an unterminated string literal were accepted. `!` is now prefix negation and malformed conditions throw
+- **New projects installed an outdated `@sysmara/core`**: `sysmara init` wrote `"@sysmara/core": "^0.6.0"` into the generated `package.json`; on 0.x a caret range pins the minor, so every new project got 0.6.x. The dependency is now `^<running version>` (read from the package's own `package.json`), falling back to `latest` if the version cannot be determined
+- **`validateEditZones` reported every generated file as undeclared**: like the AX501 bug, zone paths (project-root-relative globs such as `app/generated/**`) were looked up literally against manifest paths relative to the generated directory. Manifest paths are now resolved under `generatedDir` and matched as globs; exact zone paths are still compared per file, while glob zones enforce coverage and that files under a protected zone are not editable. Violation paths are now project-root-relative
+- **Unknown flow compensation actions were only a warning**: `sysmara validate` reported a step whose `compensation` is not a capability as a warning with no AX code, although `FlowExecutor.validate` rejects it and compensation could never run. It is now an error in cross-validation (`UNRESOLVED_COMPENSATION_REF`) and in diagnostics (new `AX210`), so `sysmara build` fails
+- **Generated read handlers returned 500 for missing records**: the scaffolded read handler threw a plain `Error('<Entity> not found')`; it now throws `NotFoundError` (HTTP 404)
 
 ### Added
 
@@ -37,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `OperationLog` options (`maxEntries`, `Infinity` for unbounded), `OperationLog.getDroppedCount()`, `DEFAULT_OPERATION_LOG_MAX_ENTRIES`; `SysmaraORM` accepts a third `options` argument (`{ operationLogMaxEntries }`) and exposes `getOperationLogCapacity()`
 - `sysmara help` documents `build [--no-implement]`
 - `runDiagnostics()` accepts an optional third argument `{ generatedDir }` (exported type `DiagnosticsOptions`) locating generated-manifest paths relative to the project root; `sysmara build` passes the configured directory
+- Diagnostic `AX210` (error): a flow step's `compensation` references an undefined capability
+- `validateEditZones()` accepts an optional third argument `{ generatedDir }` (exported type `EditZoneValidationOptions`, default `app/generated`); `ZoneViolation` is now exported from the package root
+- `generatePackageJson()` accepts an optional `coreVersion` argument; `coreDependencyRange()` builds the `@sysmara/core` range
+- `src/shared/path-glob.ts`: the edit-zone glob helpers (`normalizePath`, `joinNormalized`, `globToRegExp`, `matchesGlob`, `isGlob`) moved here so `safety` does not import `diagnostics`; `diagnostics/path-glob` re-exports them
 
 ### Changed
 
@@ -46,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `OperationLog.size()` and `getAll()` reflect only the retained entries (at most `maxEntries`)
 - `UNRESOLVED_STEP_ACTION` (cross-validation) is now an error rather than a warning, and is reported even when no capabilities are declared
 - Generated id-based capability handlers import `ValidationError` from `@sysmara/core`
+- `UNRESOLVED_COMPENSATION_REF` (cross-validation) is now an error rather than a warning, and includes a suggestion
+- Generated read handlers import `NotFoundError` from `@sysmara/core`
 
 ## [0.8.3] — 2026-05-05
 
