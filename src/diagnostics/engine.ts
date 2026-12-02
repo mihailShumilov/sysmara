@@ -16,7 +16,7 @@ import type {
   DiagnosticSeverity,
   ModuleSpec,
 } from '../types/index.js';
-import { isGlob, joinNormalized, matchesGlob, normalizePath } from './path-glob.js';
+import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
 
 /**
  * Options for {@link runDiagnostics}.

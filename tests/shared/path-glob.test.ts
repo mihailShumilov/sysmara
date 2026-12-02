@@ -5,7 +5,7 @@ import {
   joinNormalized,
   matchesGlob,
   normalizePath,
-} from '../../src/diagnostics/path-glob.js';
+} from '../../src/shared/path-glob.js';
 
 describe('normalizePath', () => {
   it.each([

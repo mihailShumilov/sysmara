@@ -64,6 +64,7 @@ export { Logger } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';
+export type { ZoneViolation, EditZoneValidationOptions } from './safety/index.js';
 
 // Invariants — spec validation and resolution for entities and capabilities
 export { validateInvariantSpecs, resolveInvariantsForEntity, resolveInvariantsForCapability } from './invariants/index.js';

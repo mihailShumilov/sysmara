@@ -11,4 +11,5 @@ export {
   validateEditZones,
   checkBoundaryViolations,
   type ZoneViolation,
+  type EditZoneValidationOptions,
 } from './zone-validator.js';

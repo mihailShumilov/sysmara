@@ -15,6 +15,7 @@ import type {
   SystemSpecs,
   Diagnostic,
 } from '../types/index.js';
+import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
 
 /**
  * Represents a single edit zone violation found during validation.
@@ -30,21 +31,47 @@ export interface ZoneViolation {
 }
 
 /**
+ * Options for {@link validateEditZones}.
+ *
+ * @property generatedDir - Directory that generated-manifest paths are
+ *   relative to, given relative to the project root (the config's
+ *   `generatedDir`). Safe-edit-zone paths are project-root-relative, so
+ *   manifest paths are resolved against this directory before matching.
+ *   Defaults to `app/generated`.
+ */
+export interface EditZoneValidationOptions {
+  generatedDir?: string;
+}
+
+/** Default generated directory, matching the runtime config default. */
+const DEFAULT_GENERATED_DIR = 'app/generated';
+
+/**
  * Validates that generated files conform to their declared safe edit zone permissions.
  *
- * Performs three checks:
- * 1. Zone declarations match manifest entries (zone type consistency).
- * 2. Protected files are not marked as editable in the manifest.
- * 3. All manifest entries have corresponding zone declarations.
+ * Zone paths are project-root-relative globs (`**`, `*`, `?`) or exact paths;
+ * manifest paths are relative to `generatedDir` and are resolved against it
+ * before matching. Violation paths are reported project-root-relative.
  *
- * @param safeEditZones - The declared safe edit zone specifications for known file paths.
+ * Performs three checks:
+ * 1. Exact (non-glob) zone declarations match the manifest zone of that file,
+ *    and protected files are not marked as editable. Glob zones are not
+ *    compared per file, because a directory glob legitimately covers files
+ *    with mixed zones (editable test scaffolds under `app/generated/tests`).
+ * 2. Every manifest entry is covered by at least one zone declaration.
+ * 3. No manifest file covered by a protected zone (exact or glob) is editable.
+ *
+ * @param safeEditZones - The declared safe edit zone specifications.
  * @param manifest - The generated file manifest to validate against zone declarations.
+ * @param options - Optional settings; `generatedDir` locates manifest paths relative to the project root.
  * @returns An array of {@link ZoneViolation} objects describing any mismatches found.
  *   Returns an empty array if all zones are consistent.
  *
  * @example
  * ```ts
- * const violations = validateEditZones(specs.safeEditZones, generatedManifest);
+ * const violations = validateEditZones(specs.safeEditZones, generatedManifest, {
+ *   generatedDir: config.generatedDir,
+ * });
  * if (violations.length > 0) {
  *   console.warn('Zone violations found:', violations);
  * }
@@ -53,42 +80,49 @@ export interface ZoneViolation {
 export function validateEditZones(
   safeEditZones: SafeEditZoneSpec[],
   manifest: GeneratedManifest,
+  options: EditZoneValidationOptions = {},
 ): ZoneViolation[] {
   const violations: ZoneViolation[] = [];
-  const zoneMap = new Map<string, SafeEditZoneSpec>();
+  const generatedDir = options.generatedDir ?? DEFAULT_GENERATED_DIR;
 
+  // Exact (non-glob) zone declarations keyed by normalized path.
+  const exactZones = new Map<string, SafeEditZoneSpec>();
   for (const zone of safeEditZones) {
-    zoneMap.set(zone.path, zone);
+    if (!isGlob(zone.path)) exactZones.set(normalizePath(zone.path), zone);
   }
 
-  // Check that generated files match their declared zones
-  for (const entry of manifest.files) {
-    const zoneDecl = zoneMap.get(entry.path);
+  // Manifest entries resolved to project-root-relative paths.
+  const resolved = manifest.files.map((entry) => ({
+    path: joinNormalized(generatedDir, entry.path),
+    zone: entry.zone,
+  }));
 
-    if (zoneDecl) {
-      // File has a zone declaration — check it matches
-      if (zoneDecl.zone !== entry.zone) {
-        violations.push({
-          path: entry.path,
-          expectedZone: zoneDecl.zone,
-          violation: `Manifest declares zone "${entry.zone}" but safe edit zone declares "${zoneDecl.zone}"`,
-        });
-      }
+  // 1. Exact zone declarations must match the manifest zone.
+  for (const entry of resolved) {
+    const zoneDecl = exactZones.get(entry.path);
+    if (!zoneDecl) continue;
 
-      // Protected files must not be marked as editable
-      if (zoneDecl.zone === 'protected' && entry.zone === 'editable') {
-        violations.push({
-          path: entry.path,
-          expectedZone: 'protected',
-          violation: `Protected file "${entry.path}" is marked as editable in manifest`,
-        });
-      }
+    if (zoneDecl.zone !== entry.zone) {
+      violations.push({
+        path: entry.path,
+        expectedZone: zoneDecl.zone,
+        violation: `Manifest declares zone "${entry.zone}" but safe edit zone declares "${zoneDecl.zone}"`,
+      });
+    }
+
+    // Protected files must not be marked as editable
+    if (zoneDecl.zone === 'protected' && entry.zone === 'editable') {
+      violations.push({
+        path: entry.path,
+        expectedZone: 'protected',
+        violation: `Protected file "${entry.path}" is marked as editable in manifest`,
+      });
     }
   }
 
-  // Check that manifest entries have corresponding zone declarations
-  for (const entry of manifest.files) {
-    if (!zoneMap.has(entry.path)) {
+  // 2. Every manifest entry must be covered by some zone declaration.
+  for (const entry of resolved) {
+    if (!safeEditZones.some((zone) => matchesGlob(zone.path, entry.path))) {
       violations.push({
         path: entry.path,
         expectedZone: entry.zone,
@@ -97,17 +131,19 @@ export function validateEditZones(
     }
   }
 
-  // Check no protected files appear as editable in zone declarations
+  // 3. No file covered by a protected zone may be editable in the manifest.
   for (const zone of safeEditZones) {
-    if (zone.zone === 'protected') {
-      const manifestEntry = manifest.files.find((f) => f.path === zone.path);
-      if (manifestEntry && manifestEntry.zone === 'editable') {
-        violations.push({
-          path: zone.path,
-          expectedZone: 'protected',
-          violation: `Protected path "${zone.path}" appears as editable in generated manifest`,
-        });
-      }
+    if (zone.zone !== 'protected') continue;
+    const glob = isGlob(zone.path);
+    for (const entry of resolved) {
+      if (entry.zone !== 'editable' || !matchesGlob(zone.path, entry.path)) continue;
+      violations.push({
+        path: entry.path,
+        expectedZone: 'protected',
+        violation: glob
+          ? `Protected path "${zone.path}" covers "${entry.path}", which is editable in generated manifest`
+          : `Protected path "${zone.path}" appears as editable in generated manifest`,
+      });
     }
   }
 
