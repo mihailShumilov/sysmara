@@ -119,8 +119,6 @@ describe.each(drivers)('SysmaraRepository on the %s driver', (_name, makeDriver)
     expect(await repo.findById('t1')).toMatchObject({ status: 'done' });
   });
 
-  // BUG: repository.ts update() (~line 156) falls back to `{ id, ...data }` when no row
-  // was updated, so callers (and `PUT /todos/:id`) report success for a missing record.
   it('update on a missing id signals not-found', async () => {
     await expect(repo.update('missing', { status: 'done' })).rejects.toBeInstanceOf(NotFoundError);
     await expect(repo.update('missing', { status: 'done' })).rejects.toThrow('todo "missing" not found');
@@ -133,8 +131,6 @@ describe.each(drivers)('SysmaraRepository on the %s driver', (_name, makeDriver)
     expect(await repo.findById('t1')).toBeNull();
   });
 
-  // BUG: repository.ts delete() (~line 171) ignores the driver's rowCount, so
-  // `DELETE /todos/:id` answers { success: true } for an id that never existed.
   it('delete on a missing id signals not-found', async () => {
     await expect(repo.delete('missing')).rejects.toBeInstanceOf(NotFoundError);
     expect(log.getAll().at(-1)?.affected_rows).toBe(0);
