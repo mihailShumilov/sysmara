@@ -25,11 +25,12 @@ import { commandFlowList, commandFlowValidate, commandFlowRun, commandFlowLog } 
 import { commandScaffold } from './commands/scaffold.js';
 import { commandStart } from './commands/start.js';
 import { loadHarness } from './harness.js';
+import { readCliVersion } from './version.js';
 import { commandStats } from './commands/stats.js';
 import { commandGenerate } from './commands/generate.js';
 
-/** Current CLI version string, displayed by `--version`. */
-const VERSION = '0.9.0';
+/** Current CLI version string, displayed by `--version`. Read from package.json. */
+const VERSION = readCliVersion();
 
 /**
  * Prints the CLI usage information, listing all available commands and options,

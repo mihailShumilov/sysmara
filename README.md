@@ -457,7 +457,7 @@ invariants:
     message: A user with this email already exists
 ```
 
-## v0.9.0 Status
+## Status
 
 ### Production-Ready
 
