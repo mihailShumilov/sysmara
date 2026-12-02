@@ -337,4 +337,57 @@ describe('buildSystemGraph', () => {
       expect(edge.target).toMatch(/^file:app\/generated\//);
     }
   });
+
+  describe('protects edges', () => {
+    const cap = (name: string, invariants: string[]) => ({
+      name,
+      description: '',
+      module: 'm',
+      entities: [],
+      input: [],
+      output: [],
+      policies: [],
+      invariants,
+    });
+    const inv = (name: string) => ({
+      name,
+      description: '',
+      entity: 'E',
+      rule: 'r',
+      severity: 'error' as const,
+      enforcement: 'runtime' as const,
+    });
+
+    it('links each invariant to every capability that references it, once per capability', () => {
+      const graph = buildSystemGraph(
+        makeSpecs({
+          invariants: [inv('a'), inv('b'), inv('unused')],
+          capabilities: [cap('c1', ['a', 'b']), cap('c2', ['a', 'a']), cap('c3', ['missing'])],
+        }),
+      );
+      const protects = graph.edges
+        .filter((e) => e.type === 'protects')
+        .map((e) => `${e.source}->${e.target}`);
+      expect(protects).toEqual([
+        'invariant:a->capability:c1',
+        'invariant:a->capability:c2',
+        'invariant:b->capability:c1',
+      ]);
+    });
+
+    it('stays linear in the number of invariants and capabilities', () => {
+      // Regression guard for the former invariants x capabilities scan (~4 s at
+      // this size); the indexed build takes ~0.1 s. Bound is deliberately generous.
+      const n = 30_000;
+      const specs = makeSpecs({
+        invariants: Array.from({ length: n }, (_, i) => inv(`inv${i}`)),
+        capabilities: Array.from({ length: n }, (_, i) => cap(`cap${i}`, [`inv${i}`])),
+      });
+      const start = performance.now();
+      const graph = buildSystemGraph(specs);
+      const elapsed = performance.now() - start;
+      expect(graph.edges.filter((e) => e.type === 'protects')).toHaveLength(n);
+      expect(elapsed).toBeLessThan(1500);
+    });
+  });
 });

@@ -185,16 +185,24 @@ export function buildSystemGraph(specs: SystemSpecs, routes?: RouteSpec[]): Syst
     });
   }
 
-  // invariant protects capabilities that reference the invariant
+  // invariant protects capabilities that reference the invariant.
+  // Index invariant name -> referencing capabilities (in spec order, once per
+  // capability) so this is linear rather than invariants x capabilities.
+  const capabilitiesByInvariant = new Map<string, string[]>();
+  for (const capability of specs.capabilities) {
+    for (const invName of new Set(capability.invariants)) {
+      const caps = capabilitiesByInvariant.get(invName);
+      if (caps) caps.push(capability.name);
+      else capabilitiesByInvariant.set(invName, [capability.name]);
+    }
+  }
   for (const invariant of specs.invariants) {
-    for (const capability of specs.capabilities) {
-      if (capability.invariants.includes(invariant.name)) {
-        edges.push({
-          source: `invariant:${invariant.name}`,
-          target: `capability:${capability.name}`,
-          type: 'protects',
-        });
-      }
+    for (const capName of capabilitiesByInvariant.get(invariant.name) ?? []) {
+      edges.push({
+        source: `invariant:${invariant.name}`,
+        target: `capability:${capName}`,
+        type: 'protects',
+      });
     }
   }
 
