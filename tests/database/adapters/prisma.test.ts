@@ -92,6 +92,7 @@ describe('prismaAdapter.generateSchema', () => {
         email  String  @unique
         role  String
         createdAt  DateTime  @default(now())
+        posts  Post[]
       }
 
       model Post {
@@ -209,13 +210,46 @@ describe('prismaAdapter.generateRepository', () => {
   });
 });
 
-describe('prismaAdapter.generateSchema (known bugs)', () => {
-  // BUG: prisma.ts generatePrismaModel (~line 94) adds `user User @relation(...)` on Post
-  // but never adds the opposite `posts Post[]` field on User. `prisma validate` rejects
-  // a one-sided relation ("missing an opposite relation field").
-  it.fails('declares the opposite relation field on the referenced model', () => {
+describe('prismaAdapter.generateSchema relations', () => {
+  it('declares the opposite relation field on the referenced model', () => {
     const content = prismaAdapter.generateSchema(makeSpecs())[0]?.content ?? '';
     const userModel = /model User \{[^}]*\}/.exec(content)?.[0] ?? '';
     expect(userModel).toMatch(/\bPost\[\]/);
+  });
+
+  it('makes the relation field optional when the foreign key is optional', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'user', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }] },
+        { name: 'post', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'user_id', type: 'string', required: false }] },
+      ],
+    });
+    const content = prismaAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain('userId  String?');
+    expect(content).toContain('user  User?  @relation(fields: [userId], references: [id])');
+  });
+
+  it('names both sides of a self-relation', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'category', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'category_id', type: 'string', required: false }] },
+      ],
+    });
+    const content = prismaAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain('category  Category?  @relation("CategoryCategoryId", fields: [categoryId], references: [id])');
+    expect(content).toContain('categories  Category[]  @relation("CategoryCategoryId")');
+  });
+
+  it('pluralizes back-relation names and avoids clashing with existing fields', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'user', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'replies', type: 'integer', required: false }] },
+        { name: 'reply', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'user_id', type: 'string', required: true }] },
+        { name: 'box', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'user_id', type: 'string', required: true }] },
+      ],
+    });
+    const userModel = /model User \{[^}]*\}/.exec(prismaAdapter.generateSchema(specs)[0]?.content ?? '')?.[0] ?? '';
+    expect(userModel).toContain('repliesByUserId  Reply[]');
+    expect(userModel).toContain('boxes  Box[]');
   });
 });

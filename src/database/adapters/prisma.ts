@@ -74,6 +74,64 @@ function isUnique(field: EntityField): boolean {
 }
 
 /**
+ * Pluralizes an English noun well enough for relation field names.
+ *
+ * @param word - The singular word (camelCase)
+ * @returns The plural form
+ */
+function pluralize(word: string): string {
+  if (/[^aeiou]y$/i.test(word)) return `${word.slice(0, -1)}ies`;
+  if (/(s|x|z|ch|sh)$/i.test(word)) return `${word}es`;
+  return `${word}s`;
+}
+
+/**
+ * A foreign-key relation derived from an `<entity>_id` field.
+ *
+ * @property from - The entity declaring the `<entity>_id` field
+ * @property field - The foreign-key field
+ * @property to - The referenced entity name
+ */
+interface PrismaRelation {
+  from: EntitySpec;
+  field: EntityField;
+  to: string;
+}
+
+/**
+ * Collects every `<entity>_id` relation between declared entities.
+ *
+ * @param allEntities - All entities in the schema
+ * @returns The relations in declaration order
+ */
+function collectRelations(allEntities: EntitySpec[]): PrismaRelation[] {
+  const entityNames = new Set(allEntities.map((e) => e.name));
+  const relations: PrismaRelation[] = [];
+  for (const entity of allEntities) {
+    for (const field of entity.fields) {
+      const to = field.name.replace(/_id$/, '');
+      if (field.name.endsWith('_id') && entityNames.has(to)) {
+        relations.push({ from: entity, field, to });
+      }
+    }
+  }
+  return relations;
+}
+
+/**
+ * Returns the relation name used to disambiguate a relation, or undefined
+ * when Prisma can pair both sides on its own. Self-relations always need one.
+ *
+ * @param relation - The relation
+ * @returns The relation name, if any
+ */
+function relationName(relation: PrismaRelation): string | undefined {
+  return relation.from.name === relation.to
+    ? `${toPascalCase(relation.from.name)}${toPascalCase(relation.field.name)}`
+    : undefined;
+}
+
+/**
  * Generates a Prisma model block for a single entity.
  *
  * @param entity - The entity specification
@@ -82,8 +140,9 @@ function isUnique(field: EntityField): boolean {
  */
 function generatePrismaModel(entity: EntitySpec, allEntities: EntitySpec[]): string {
   const modelName = toPascalCase(entity.name);
-  const entityNames = new Set(allEntities.map((e) => e.name));
+  const relations = collectRelations(allEntities);
   const lines: string[] = [];
+  const usedNames = new Set(entity.fields.map((f) => toCamelCase(f.name)));
 
   lines.push(`model ${modelName} {`);
 
@@ -91,9 +150,8 @@ function generatePrismaModel(entity: EntitySpec, allEntities: EntitySpec[]): str
     const parts: string[] = [];
     const fieldName = toCamelCase(field.name);
 
-    // Check if this field references another entity (e.g., owner_id → user)
-    const refEntityName = field.name.replace(/_id$/, '');
-    const isReference = field.name.endsWith('_id') && entityNames.has(refEntityName);
+    // Check if this field references another entity (e.g., owner_id → owner)
+    const relation = relations.find((r) => r.from === entity && r.field === field);
 
     if (field.name === 'id') {
       parts.push(`  ${fieldName}`);
@@ -116,22 +174,32 @@ function generatePrismaModel(entity: EntitySpec, allEntities: EntitySpec[]): str
       if (isUnique(field)) {
         parts.push('@unique');
       }
-
-      // Map default values from constraints
-      const defaultConstraint = field.constraints?.find((c) => c.type === 'min' || c.type === 'max');
-      if (defaultConstraint === undefined) {
-        // no default from constraints
-      }
     }
 
     lines.push(parts.join('  '));
 
-    // Add relation field after the foreign key field
-    if (isReference) {
-      const relModelName = toPascalCase(refEntityName);
-      const relFieldName = toCamelCase(refEntityName);
-      lines.push(`  ${relFieldName}  ${relModelName}  @relation(fields: [${fieldName}], references: [id])`);
+    // Add relation field after the foreign key field; its optionality must match the scalar
+    if (relation) {
+      const relModelName = toPascalCase(relation.to);
+      const relFieldName = toCamelCase(relation.to);
+      const optional = field.required ? '' : '?';
+      const name = relationName(relation);
+      const nameArg = name ? `"${name}", ` : '';
+      usedNames.add(relFieldName);
+      lines.push(`  ${relFieldName}  ${relModelName}${optional}  @relation(${nameArg}fields: [${fieldName}], references: [id])`);
     }
+  }
+
+  // Back-relation fields: Prisma requires both sides of every relation
+  for (const relation of relations.filter((r) => r.to === entity.name)) {
+    const fromModel = toPascalCase(relation.from.name);
+    let backName = pluralize(toCamelCase(relation.from.name));
+    if (usedNames.has(backName)) {
+      backName = `${backName}By${toPascalCase(relation.field.name)}`;
+    }
+    usedNames.add(backName);
+    const name = relationName(relation);
+    lines.push(`  ${backName}  ${fromModel}[]${name ? `  @relation("${name}")` : ''}`);
   }
 
   lines.push('}');

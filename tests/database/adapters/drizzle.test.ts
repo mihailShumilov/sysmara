@@ -92,7 +92,7 @@ describe('drizzleAdapter.generateSchema', () => {
       export const post = pgTable('post', {
         id: uuid('id').defaultRandom().primaryKey(),
         title: varchar('title', { length: 255 }).notNull(),
-        userId: varchar('user_id', { length: 255 }).notNull(),
+        userId: uuid('user_id').notNull().references(() => user.id),
         views: integer('views'),
         published: boolean('published'),
         updatedAt: timestamp('updated_at').notNull(),
@@ -206,11 +206,31 @@ describe('drizzleAdapter.generateRepository', () => {
   });
 });
 
-describe('drizzleAdapter.generateSchema (known gaps)', () => {
-  // BUG: drizzle.ts emits `user_id` as a plain varchar with no `.references(() => user.id)`,
-  // while prisma, typeorm and sysmara-orm all derive a foreign key from `<entity>_id`.
-  it.fails('emits a foreign-key reference for <entity>_id fields', () => {
+describe('drizzleAdapter.generateSchema relations', () => {
+  it('emits a foreign-key reference for <entity>_id fields', () => {
     const content = drizzleAdapter.generateSchema(makeSpecs())[0]?.content ?? '';
     expect(content).toMatch(/userId: .*\.references\(\(\) => user\.id\)/);
+  });
+
+  it('annotates self-references and imports the column type', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'category', description: 'A category', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'category_id', type: 'string', required: false }] },
+      ],
+    });
+    const content = drizzleAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain("categoryId: uuid('category_id').references((): AnyPgColumn => category.id),");
+    expect(content).toContain("import { pgTable, varchar, integer, real, boolean, timestamp, json, uuid, type AnyPgColumn } from 'drizzle-orm/pg-core';");
+  });
+
+  it('does not treat <name>_id fields without a matching entity as references', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'post', description: 'A post', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'external_id', type: 'string', required: true }] },
+      ],
+    });
+    const content = drizzleAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain("externalId: varchar('external_id', { length: 255 }).notNull(),");
+    expect(content).not.toContain('AnyPgColumn');
   });
 });
