@@ -99,3 +99,46 @@ describe('SysmaraORM operation log cap', () => {
     expect(orm.getOperationLogCapacity()).toBe(DEFAULT_OPERATION_LOG_MAX_ENTRIES);
   });
 });
+
+describe('OperationLog construction and queries', () => {
+  it.each([0, -1, 1.5, Number.NaN])('rejects maxEntries %s with a RangeError', (maxEntries) => {
+    expect(() => new OperationLog({ maxEntries })).toThrow(RangeError);
+  });
+
+  it('record() fills in a sequential id and an ISO timestamp', () => {
+    const log = new OperationLog();
+    const first = log.record(makeEntry(1));
+    const second = log.record(makeEntry(2));
+    expect(first.id).toMatch(/^op_1_\d+$/);
+    expect(second.id).toMatch(/^op_2_\d+$/);
+    expect(new Date(first.timestamp).toISOString()).toBe(first.timestamp);
+    expect(first.capability).toBe('cap_1');
+  });
+
+  it('getAll() returns a copy that callers cannot use to mutate the log', () => {
+    const log = new OperationLog();
+    log.record(makeEntry(1));
+    log.getAll().pop();
+    expect(log.size()).toBe(1);
+  });
+
+  it('filters by operation in chronological order across a wrap-around', () => {
+    const log = new OperationLog({ maxEntries: 3 });
+    log.record(makeEntry(1, { operation: 'insert' }));
+    log.record(makeEntry(2, { operation: 'update' }));
+    log.record(makeEntry(3, { operation: 'insert' }));
+    log.record(makeEntry(4, { operation: 'insert' }));
+    expect(log.getByOperation('insert').map((e) => e.capability)).toEqual(['cap_3', 'cap_4']);
+    expect(log.getByOperation('update').map((e) => e.capability)).toEqual(['cap_2']);
+    expect(log.getByOperation('delete')).toEqual([]);
+  });
+
+  it('a capacity of 1 keeps only the latest entry', () => {
+    const log = new OperationLog({ maxEntries: 1 });
+    log.record(makeEntry(1));
+    log.record(makeEntry(2));
+    log.record(makeEntry(3));
+    expect(log.getAll().map((e) => e.capability)).toEqual(['cap_3']);
+    expect(log.getDroppedCount()).toBe(2);
+  });
+});

@@ -104,3 +104,149 @@ describe('CapabilityQueryBuilder.select', () => {
     expect(() => builder.select(makeCapability(), 'todo', { offset })).toThrow(ValidationError);
   });
 });
+
+describe('CapabilityQueryBuilder.select composition', () => {
+  const specs = makeSpecs({
+    entities: [
+      {
+        name: 'todo',
+        description: 'A todo',
+        module: 'tasks',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'title', type: 'string', required: true },
+          { name: 'status', type: 'string', required: true },
+          { name: 'owner_id', type: 'string', required: true },
+        ],
+      },
+    ],
+  });
+  const builder = new CapabilityQueryBuilder(specs);
+
+  it('selects every entity column when no fields are given', () => {
+    const q = builder.select(makeCapability(), 'todo');
+    expect(q.sql).toBe('SELECT "id", "title", "status", "owner_id" FROM "todo"');
+    expect(q.params).toEqual([]);
+    expect(q.operation).toBe('select');
+    expect(q.entity).toBe('todo');
+    expect(q.capability).toBe('list_todos');
+    expect(q.affected_fields).toEqual(['id', 'title', 'status', 'owner_id']);
+  });
+
+  it('selects only the requested fields', () => {
+    const q = builder.select(makeCapability(), 'todo', { fields: ['id', 'title'] });
+    expect(q.sql).toBe('SELECT "id", "title" FROM "todo"');
+    expect(q.affected_fields).toEqual(['id', 'title']);
+  });
+
+  it('joins multiple WHERE conditions with AND in insertion order', () => {
+    const q = builder.select(makeCapability(), 'todo', { where: { status: 'open', owner_id: 'u1' } });
+    expect(q.sql).toBe('SELECT "id", "title", "status", "owner_id" FROM "todo" WHERE "status" = $1 AND "owner_id" = $2');
+    expect(q.params).toEqual(['open', 'u1']);
+  });
+
+  it('ignores an empty WHERE object', () => {
+    expect(builder.select(makeCapability(), 'todo', { where: {} }).sql).not.toContain('WHERE');
+  });
+
+  it('numbers LIMIT/OFFSET params after WHERE params, with ORDER BY in between', () => {
+    const q = builder.select(makeCapability(), 'todo', {
+      where: { status: 'open', owner_id: 'u1' },
+      orderBy: 'title',
+      orderDir: 'DESC',
+      limit: 20,
+      offset: 40,
+    });
+    expect(q.sql).toBe(
+      'SELECT "id", "title", "status", "owner_id" FROM "todo" WHERE "status" = $1 AND "owner_id" = $2 ORDER BY "title" DESC LIMIT $3 OFFSET $4',
+    );
+    expect(q.params).toEqual(['open', 'u1', 20, 40]);
+  });
+
+  it('numbers OFFSET as $1 when it is the only parameter', () => {
+    const q = builder.select(makeCapability(), 'todo', { offset: 10 });
+    expect(q.sql.endsWith('OFFSET $1')).toBe(true);
+    expect(q.params).toEqual([10]);
+  });
+
+  it('accepts limit 0 and offset 0', () => {
+    expect(builder.select(makeCapability(), 'todo', { limit: 0, offset: 0 }).params).toEqual([0, 0]);
+  });
+
+  it('rejects an entity the capability does not declare', () => {
+    expect(() => builder.select(makeCapability({ entities: ['other'] }), 'todo'))
+      .toThrow('Capability "list_todos" does not declare access to entity "todo". Declared entities: [other]');
+  });
+
+  it('rejects an entity missing from the specs', () => {
+    expect(() => builder.select(makeCapability({ entities: ['ghost'] }), 'ghost'))
+      .toThrow('Entity "ghost" not found in system specs.');
+  });
+
+  it('rejects unknown selected fields', () => {
+    expect(() => builder.select(makeCapability(), 'todo', { fields: ['id', 'secret'] }))
+      .toThrow('Fields [secret] are not defined on entity "todo"');
+  });
+
+  it('rejects unknown WHERE fields', () => {
+    expect(() => builder.select(makeCapability(), 'todo', { where: { 'title" OR 1=1 --': 'x' } }))
+      .toThrow(/are not defined on entity "todo"/);
+  });
+
+  it('rejects an unknown ORDER BY column', () => {
+    expect(() => builder.select(makeCapability(), 'todo', { orderBy: 'title; DROP TABLE todo' }))
+      .toThrow(/are not defined on entity "todo"/);
+  });
+});
+
+describe('CapabilityQueryBuilder write queries', () => {
+  const builder = new CapabilityQueryBuilder(makeSpecs());
+  const cap = makeCapability({ name: 'create_todo' });
+
+  it('selectById selects all columns with a single $1 param and LIMIT 1', () => {
+    const q = builder.selectById(cap, 'todo', 't1');
+    expect(q.sql).toBe('SELECT "id", "title" FROM "todo" WHERE "id" = $1 LIMIT 1');
+    expect(q.params).toEqual(['t1']);
+    expect(q.operation).toBe('select');
+  });
+
+  it('insert lists columns and numbered placeholders and returns the row', () => {
+    const q = builder.insert(cap, 'todo', { id: 't1', title: 'Write tests' });
+    expect(q.sql).toBe('INSERT INTO "todo" ("id", "title") VALUES ($1, $2) RETURNING *');
+    expect(q.params).toEqual(['t1', 'Write tests']);
+    expect(q.operation).toBe('insert');
+    expect(q.affected_fields).toEqual(['id', 'title']);
+  });
+
+  it('insert rejects fields not on the entity', () => {
+    expect(() => builder.insert(cap, 'todo', { title: 'x', owner: 'u1' })).toThrow('Fields [owner]');
+  });
+
+  it('update numbers SET params first and the id last', () => {
+    const q = builder.update(cap, 'todo', 't1', { title: 'Renamed' });
+    expect(q.sql).toBe('UPDATE "todo" SET "title" = $1 WHERE "id" = $2 RETURNING *');
+    expect(q.params).toEqual(['Renamed', 't1']);
+    expect(q.affected_fields).toEqual(['title', 'id']);
+  });
+
+  it('update with no data emits an empty SET clause', () => {
+    expect(builder.update(cap, 'todo', 't1', {}).sql).toBe('UPDATE "todo" SET  WHERE "id" = $1 RETURNING *');
+  });
+
+  // BUG: query-builder.ts update() (~line 289) builds `SET  WHERE` for empty data, which
+  // is a SQL syntax error at the driver (e.g. PUT /todos/:id with an empty body -> 500).
+  it.fails('update with no data is rejected before reaching the database', () => {
+    expect(() => builder.update(cap, 'todo', 't1', {})).toThrow();
+  });
+
+  it('delete targets the id with $1', () => {
+    const q = builder.delete(cap, 'todo', 't1');
+    expect(q.sql).toBe('DELETE FROM "todo" WHERE "id" = $1');
+    expect(q.params).toEqual(['t1']);
+    expect(q.affected_fields).toEqual(['id']);
+  });
+
+  it('delete enforces capability entity access', () => {
+    expect(() => builder.delete(makeCapability({ entities: [] }), 'todo', 't1')).toThrow(/does not declare access/);
+  });
+});

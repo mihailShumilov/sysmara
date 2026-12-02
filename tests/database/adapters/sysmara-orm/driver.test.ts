@@ -1,0 +1,348 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  InMemoryDriver,
+  SqliteDriver,
+  PostgresDriver,
+  MysqlDriver,
+  createDriver,
+  createInMemoryDriver,
+} from '../../../../src/database/adapters/sysmara-orm/driver.js';
+import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
+import type { DatabaseProvider, SystemSpecs } from '../../../../src/types/index.js';
+
+function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
+  return {
+    entities: [
+      { name: 'user', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'email', type: 'string', required: true }] },
+      { name: 'post', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'user_id', type: 'string', required: true }] },
+    ],
+    capabilities: [],
+    policies: [],
+    invariants: [],
+    modules: [],
+    flows: [],
+    safeEditZones: [],
+    glossary: [],
+    ...overrides,
+  };
+}
+
+/** A fake pg/mysql pool that records every query. */
+function makeFakePool(result: unknown) {
+  const calls: Array<{ sql: string; params: unknown[] | undefined }> = [];
+  let ended = false;
+  return {
+    calls,
+    isEnded: () => ended,
+    pool: {
+      query: async (sql: string, params?: unknown[]) => {
+        calls.push({ sql, params });
+        return result;
+      },
+      end: async () => {
+        ended = true;
+      },
+    },
+  };
+}
+
+/** Injects a fake connection pool into a driver's private `pool` field. */
+function withPool<T extends object>(driver: T, pool: unknown): T {
+  Object.assign(driver, { pool });
+  return driver;
+}
+
+describe('createDriver', () => {
+  it.each<[DatabaseProvider, unknown]>([
+    ['postgresql', PostgresDriver],
+    ['mysql', MysqlDriver],
+    ['sqlite', SqliteDriver],
+  ])('creates the %s driver', (provider, ctor) => {
+    const driver = createDriver(provider, 'conn');
+    expect(driver).toBeInstanceOf(ctor);
+    expect(driver.provider).toBe(provider);
+    expect(driver.isConnected()).toBe(false);
+  });
+
+  it('throws for an unsupported provider', () => {
+    expect(() => createDriver('oracle' as DatabaseProvider, 'conn')).toThrow('Unsupported database provider: oracle');
+  });
+
+  it('createInMemoryDriver emulates the requested provider (sqlite by default)', () => {
+    expect(createInMemoryDriver().provider).toBe('sqlite');
+    expect(createInMemoryDriver('mysql')).toBeInstanceOf(InMemoryDriver);
+    expect(createInMemoryDriver('mysql').provider).toBe('mysql');
+  });
+});
+
+describe('InMemoryDriver', () => {
+  let driver: InMemoryDriver;
+
+  beforeEach(async () => {
+    driver = new InMemoryDriver();
+    await driver.connect();
+    await driver.exec('CREATE TABLE IF NOT EXISTS "todo" ("id" TEXT);');
+  });
+
+  async function seed(...titles: string[]): Promise<void> {
+    for (const [i, title] of titles.entries()) {
+      await driver.query('INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3) RETURNING *', [`t${i + 1}`, title, i + 1]);
+    }
+  }
+
+  it('tracks the connection state', async () => {
+    expect(driver.isConnected()).toBe(true);
+    await driver.disconnect();
+    expect(driver.isConnected()).toBe(false);
+  });
+
+  it('clears all data on disconnect', async () => {
+    await seed('a');
+    await driver.disconnect();
+    await driver.connect();
+    expect((await driver.query('SELECT * FROM "todo"')).rows).toEqual([]);
+  });
+
+  it('returns an empty result for SQL without a table name', async () => {
+    expect(await driver.query('SELECT 1')).toEqual({ rows: [], rowCount: 0 });
+  });
+
+  it('inserts a row and fills in timestamps', async () => {
+    const { rows, rowCount } = await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2) RETURNING *', ['t1', 'Write tests']);
+    expect(rowCount).toBe(1);
+    expect(rows[0]).toMatchObject({ id: 't1', title: 'Write tests' });
+    expect(typeof rows[0]?.created_at).toBe('string');
+    expect(typeof rows[0]?.updated_at).toBe('string');
+  });
+
+  it('generates an id when none is given', async () => {
+    const { rows } = await driver.query('INSERT INTO "todo" ("title") VALUES ($1)', ['x']);
+    expect(String(rows[0]?.id)).toMatch(/^mem_1_\d+$/);
+  });
+
+  it('filters SELECT by every AND-ed equality condition', async () => {
+    await seed('a', 'b', 'a');
+    const { rows } = await driver.query('SELECT * FROM "todo" WHERE "title" = $1 AND "rank" = $2', ['a', 3]);
+    expect(rows.map((r) => r.id)).toEqual(['t3']);
+  });
+
+  it('applies a parameterized LIMIT', async () => {
+    await seed('a', 'b', 'c');
+    const { rows } = await driver.query('SELECT * FROM "todo" LIMIT $1', [2]);
+    expect(rows.map((r) => r.id)).toEqual(['t1', 't2']);
+  });
+
+  it('applies a literal LIMIT', async () => {
+    await seed('a', 'b', 'c');
+    expect((await driver.query('SELECT * FROM "todo" LIMIT 1')).rows).toHaveLength(1);
+  });
+
+  it('ignores ORDER BY and returns insertion order', async () => {
+    await seed('b', 'c', 'a');
+    const { rows } = await driver.query('SELECT * FROM "todo" ORDER BY "title" ASC');
+    expect(rows.map((r) => r.title)).toEqual(['b', 'c', 'a']);
+  });
+
+  // BUG: driver.ts InMemoryDriver.handleSelect (~line 470) parses WHERE and LIMIT only;
+  // ORDER BY is silently ignored.
+  it.fails('sorts rows by the ORDER BY column', async () => {
+    await seed('b', 'c', 'a');
+    const { rows } = await driver.query('SELECT * FROM "todo" ORDER BY "title" DESC');
+    expect(rows.map((r) => r.title)).toEqual(['c', 'b', 'a']);
+  });
+
+  // BUG: driver.ts InMemoryDriver.handleSelect (~line 470) ignores OFFSET, so
+  // `?limit=2&offset=2` returns page 1 again.
+  it.fails('returns the second page when OFFSET is given', async () => {
+    await seed('a', 'b', 'c', 'd');
+    const { rows } = await driver.query('SELECT * FROM "todo" LIMIT $1 OFFSET $2', [2, 2]);
+    expect(rows.map((r) => r.id)).toEqual(['t3', 't4']);
+  });
+
+  it('updates the matching row and bumps updated_at', async () => {
+    await seed('a', 'b');
+    const { rows, rowCount } = await driver.query('UPDATE "todo" SET "title" = $1 WHERE "id" = $2 RETURNING *', ['z', 't2']);
+    expect(rowCount).toBe(1);
+    expect(rows[0]).toMatchObject({ id: 't2', title: 'z' });
+    expect((await driver.query('SELECT * FROM "todo" WHERE "id" = $1', ['t1'])).rows[0]?.title).toBe('a');
+  });
+
+  it('reports zero rows when updating a missing id', async () => {
+    expect(await driver.query('UPDATE "todo" SET "title" = $1 WHERE "id" = $2', ['z', 'nope'])).toEqual({ rows: [], rowCount: 0 });
+  });
+
+  it('deletes the matching row and reports the count', async () => {
+    await seed('a', 'b');
+    expect((await driver.query('DELETE FROM "todo" WHERE "id" = $1', ['t1'])).rowCount).toBe(1);
+    expect((await driver.query('DELETE FROM "todo" WHERE "id" = $1', ['t1'])).rowCount).toBe(0);
+    expect((await driver.query('SELECT * FROM "todo"')).rows.map((r) => r.id)).toEqual(['t2']);
+  });
+
+  it('ignores DELETE without a WHERE clause', async () => {
+    await seed('a');
+    expect((await driver.query('DELETE FROM "todo"')).rowCount).toBe(0);
+    expect((await driver.query('SELECT * FROM "todo"')).rows).toHaveLength(1);
+  });
+});
+
+describe('SqliteDriver', () => {
+  let driver: SqliteDriver;
+
+  beforeEach(async () => {
+    driver = new SqliteDriver('');
+    await driver.connect();
+    await driver.exec('CREATE TABLE "todo" ("id" TEXT PRIMARY KEY, "title" TEXT, "rank" INTEGER);');
+  });
+
+  afterEach(async () => {
+    await driver.disconnect();
+  });
+
+  it('throws when used before connect()', async () => {
+    const fresh = new SqliteDriver(':memory:');
+    await expect(fresh.query('SELECT 1')).rejects.toThrow('SQLite driver not connected');
+    await expect(fresh.exec('SELECT 1')).rejects.toThrow('SQLite driver not connected');
+  });
+
+  it('emulates INSERT ... RETURNING * by re-selecting the row', async () => {
+    const { rows, rowCount } = await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2) RETURNING *', ['t1', 'a']);
+    expect(rowCount).toBe(1);
+    expect(rows).toEqual([{ id: 't1', title: 'a', rank: null }]);
+  });
+
+  it('emulates UPDATE ... RETURNING * by re-selecting with the id', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2)', ['t1', 'a']);
+    const { rows } = await driver.query('UPDATE "todo" SET "title" = $1 WHERE "id" = $2 RETURNING *', ['b', 't1']);
+    expect(rows).toEqual([{ id: 't1', title: 'b', rank: null }]);
+  });
+
+  it('maps $N placeholders to positional params even when out of order', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3)', ['t1', 'a', 7]);
+    const { rows } = await driver.query('SELECT "id" FROM "todo" WHERE "rank" = $2 AND "title" = $1', ['a', 7]);
+    expect(rows).toEqual([{ id: 't1' }]);
+  });
+
+  it('supports ORDER BY and OFFSET', async () => {
+    for (const [i, title] of ['b', 'd', 'a', 'c'].entries()) {
+      await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2)', [`t${i}`, title]);
+    }
+    const { rows } = await driver.query('SELECT "title" FROM "todo" ORDER BY "title" ASC LIMIT $1 OFFSET $2', [2, 2]);
+    expect(rows.map((r) => r.title)).toEqual(['c', 'd']);
+  });
+
+  it('reports affected rows for DELETE', async () => {
+    await driver.query('INSERT INTO "todo" ("id") VALUES ($1)', ['t1']);
+    expect(await driver.query('DELETE FROM "todo" WHERE "id" = $1', ['t1'])).toEqual({ rows: [], rowCount: 1 });
+  });
+
+  it('drops CREATE EXTENSION lines so a postgres schema header does not break exec', async () => {
+    await driver.exec('CREATE EXTENSION IF NOT EXISTS "pgcrypto";\nCREATE TABLE "x" ("id" TEXT);');
+    expect((await driver.query(`SELECT name FROM sqlite_master WHERE name = 'x'`)).rows).toHaveLength(1);
+  });
+
+  it('applies the generated sqlite schema', async () => {
+    await driver.exec(generateSchema(makeSpecs(), 'sqlite'));
+    const { rows } = await driver.query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`);
+    expect(rows.map((r) => r.name)).toEqual(['post', 'todo', 'user']);
+  });
+
+  describe('connection strings', () => {
+    let dir: string;
+    beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'sysmara-sqlite-')); });
+    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+    it.each(['sqlite://', 'file:', ''])('opens a file database for prefix %j', async (prefix) => {
+      const file = join(dir, 'data.db');
+      const fileDriver = new SqliteDriver(`${prefix}${file}`);
+      await fileDriver.connect();
+      expect(fileDriver.isConnected()).toBe(true);
+      await fileDriver.disconnect();
+      expect(fileDriver.isConnected()).toBe(false);
+      expect((await stat(file)).isFile()).toBe(true);
+    });
+
+    it('wraps open failures with a descriptive message', async () => {
+      await expect(new SqliteDriver(join(dir, 'missing', 'dir', 'data.db')).connect())
+        .rejects.toThrow(/^Failed to open SQLite database: /);
+    });
+  });
+});
+
+describe('PostgresDriver (fake pool)', () => {
+  it('throws when used before connect()', async () => {
+    const driver = new PostgresDriver('postgres://x');
+    await expect(driver.query('SELECT 1')).rejects.toThrow('PostgreSQL driver not connected');
+    await expect(driver.exec('SELECT 1')).rejects.toThrow('PostgreSQL driver not connected');
+  });
+
+  it('passes SQL and params through unchanged', async () => {
+    const fake = makeFakePool({ rows: [{ id: 1 }], rowCount: 1 });
+    const driver = withPool(new PostgresDriver('postgres://x'), fake.pool);
+    expect(await driver.query('SELECT * FROM "t" WHERE "id" = $1', [1])).toEqual({ rows: [{ id: 1 }], rowCount: 1 });
+    expect(fake.calls).toEqual([{ sql: 'SELECT * FROM "t" WHERE "id" = $1', params: [1] }]);
+  });
+
+  it('falls back to rows.length when rowCount is null', async () => {
+    const fake = makeFakePool({ rows: [{}, {}], rowCount: null });
+    const driver = withPool(new PostgresDriver('postgres://x'), fake.pool);
+    expect((await driver.query('SELECT 1')).rowCount).toBe(2);
+  });
+
+  it('exec sends the whole script in one query', async () => {
+    const fake = makeFakePool({ rows: [] });
+    const driver = withPool(new PostgresDriver('postgres://x'), fake.pool);
+    await driver.exec('CREATE TABLE a (); CREATE TABLE b ();');
+    expect(fake.calls.map((c) => c.sql)).toEqual(['CREATE TABLE a (); CREATE TABLE b ();']);
+  });
+
+  it('disconnect ends the pool', async () => {
+    const fake = makeFakePool({ rows: [] });
+    const driver = withPool(new PostgresDriver('postgres://x'), fake.pool);
+    await driver.disconnect();
+    expect(fake.isEnded()).toBe(true);
+    await expect(driver.query('SELECT 1')).rejects.toThrow('not connected');
+  });
+});
+
+describe('MysqlDriver (fake pool)', () => {
+  it('throws when used before connect()', async () => {
+    const driver = new MysqlDriver('mysql://x');
+    await expect(driver.query('SELECT 1')).rejects.toThrow('MySQL driver not connected');
+    await expect(driver.exec('SELECT 1')).rejects.toThrow('MySQL driver not connected');
+  });
+
+  it('converts $N placeholders to ?, reorders params and backtick-quotes identifiers', async () => {
+    const fake = makeFakePool([[{ id: 1 }], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const result = await driver.query('SELECT * FROM "t" WHERE "b" = $2 AND "a" = $1', ['A', 'B']);
+    expect(result).toEqual({ rows: [{ id: 1 }], rowCount: 1 });
+    expect(fake.calls).toEqual([{ sql: 'SELECT * FROM `t` WHERE `b` = ? AND `a` = ?', params: ['B', 'A'] }]);
+  });
+
+  it('returns no rows for non-array results (e.g. OkPacket)', async () => {
+    const fake = makeFakePool([{ affectedRows: 1 }, []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    expect(await driver.query('DELETE FROM "t" WHERE "id" = $1', [1])).toEqual({ rows: [], rowCount: 0 });
+  });
+
+  it('exec runs statements one at a time and skips CREATE EXTENSION', async () => {
+    const fake = makeFakePool([[], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.exec('CREATE EXTENSION x; CREATE TABLE "a" (id INT);\nCREATE TABLE "b" (id INT);');
+    expect(fake.calls.map((c) => c.sql)).toEqual(['CREATE TABLE `a` (id INT)', 'CREATE TABLE `b` (id INT)']);
+  });
+
+  // BUG: driver.ts MysqlDriver.exec (~line 214) drops every ';'-separated chunk that
+  // *starts* with '--'. The generated schema begins with a comment header, so the
+  // chunk holding the first CREATE TABLE is discarded and that table is never created.
+  it.fails('creates every table from the generated mysql schema', async () => {
+    const fake = makeFakePool([[], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.exec(generateSchema(makeSpecs(), 'mysql'));
+    const created = fake.calls.map((c) => /CREATE TABLE IF NOT EXISTS `(\w+)`/.exec(c.sql)?.[1]).filter(Boolean);
+    expect(created).toEqual(['user', 'post']);
+  });
+});
