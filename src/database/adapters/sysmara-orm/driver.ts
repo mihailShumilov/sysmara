@@ -186,7 +186,7 @@ export class MysqlDriver implements DatabaseDriver {
 
   async query(sql: string, params: unknown[] = []): Promise<QueryResult> {
     if (!this.pool) throw new Error('MySQL driver not connected');
-    const pool = this.pool as { query(sql: string, params: unknown[]): Promise<[Row[], unknown]> };
+    const pool = this.pool as { query(sql: string, params: unknown[]): Promise<[unknown, unknown]> };
 
     const reorderedParams = reorderParams(sql, params);
     const convertedSql = convertPlaceholders(sql);
@@ -195,11 +195,12 @@ export class MysqlDriver implements DatabaseDriver {
     const mysqlSql = convertedSql.replace(/"/g, '`');
 
     const [rows] = await pool.query(mysqlSql, reorderedParams);
-    const resultRows = Array.isArray(rows) ? rows : [];
-    return {
-      rows: resultRows as Row[],
-      rowCount: resultRows.length,
-    };
+    if (Array.isArray(rows)) {
+      return { rows: rows as Row[], rowCount: rows.length };
+    }
+    // INSERT/UPDATE/DELETE resolve to a ResultSetHeader (OkPacket) with affectedRows
+    const affected = (rows as { affectedRows?: unknown } | null)?.affectedRows;
+    return { rows: [], rowCount: typeof affected === 'number' ? affected : 0 };
   }
 
   async exec(sql: string): Promise<void> {

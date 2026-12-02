@@ -356,8 +356,14 @@ describe('MysqlDriver (fake pool)', () => {
     expect(fake.calls).toEqual([{ sql: 'SELECT * FROM `t` WHERE `b` = ? AND `a` = ?', params: ['B', 'A'] }]);
   });
 
-  it('returns no rows for non-array results (e.g. OkPacket)', async () => {
+  it('reports affectedRows as rowCount for non-array results (e.g. OkPacket)', async () => {
     const fake = makeFakePool([{ affectedRows: 1 }, []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    expect(await driver.query('DELETE FROM "t" WHERE "id" = $1', [1])).toEqual({ rows: [], rowCount: 1 });
+  });
+
+  it('reports zero rows when the result has no affectedRows', async () => {
+    const fake = makeFakePool([{}, []]);
     const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
     expect(await driver.query('DELETE FROM "t" WHERE "id" = $1', [1])).toEqual({ rows: [], rowCount: 0 });
   });

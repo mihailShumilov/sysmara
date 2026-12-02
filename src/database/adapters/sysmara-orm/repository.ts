@@ -13,6 +13,7 @@ import type { OrderDirection } from './query-builder.js';
 import { OperationLog } from './operation-log.js';
 import type { OperationLogEntry } from './operation-log.js';
 import type { DatabaseDriver } from './driver.js';
+import { NotFoundError } from '../../../runtime/errors.js';
 
 /**
  * A typed repository scoped to a single entity within a capability's boundaries.
@@ -142,6 +143,7 @@ export class SysmaraRepository<T> {
    * @param id - The record ID to update
    * @param data - The fields to update
    * @returns The updated record
+   * @throws NotFoundError (HTTP 404) if no record with the given ID exists
    */
   async update(id: string, data: Partial<T>): Promise<T> {
     const query = this.queryBuilder.update(
@@ -153,9 +155,12 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? { id, ...data } as T;
+    const result = qr.rows[0] as T | undefined;
 
-    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
+    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
+    if (result === undefined) {
+      throw new NotFoundError(`${this.entityName} "${id}" not found`);
+    }
     return result;
   }
 
@@ -163,14 +168,18 @@ export class SysmaraRepository<T> {
    * Deletes an entity record by ID.
    *
    * @param id - The record ID to delete
+   * @throws NotFoundError (HTTP 404) if no record with the given ID exists
    */
   async delete(id: string): Promise<void> {
     const query = this.queryBuilder.delete(this.capability, this.entityName, id);
     const start = Date.now();
 
-    await this.driver.query(query.sql, query.params);
+    const qr = await this.driver.query(query.sql, query.params);
 
-    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
+    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, qr.rowCount);
+    if (qr.rowCount === 0) {
+      throw new NotFoundError(`${this.entityName} "${id}" not found`);
+    }
   }
 
   /**

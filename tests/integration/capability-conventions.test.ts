@@ -273,7 +273,10 @@ describe('capability conventions (characterization of current behaviour)', () =>
   it.each(CONVENTIONS.filter((row) => row[5] !== 'throws'))(
     'SysmaraORM.capability(%s) logs the expected operation',
     async (name, _se, _st, _calls, _impl, ormOp) => {
-      await orm.capability(name, { id: 'x' });
+      // update/delete on a missing row throw NotFoundError, so make sure row `x` exists
+      const posts = orm.repository<Record<string, unknown>>('post', 'create_post');
+      if ((await posts.findById('x')) === null) await posts.create({ id: 'x' });
+      await orm.capability(name, ormOp === 'update' ? { id: 'x', status: 'edited' } : { id: 'x' });
       const log = orm.getOperationLog();
       const last = log[log.length - 1];
       expect(last?.capability).toBe(name);
