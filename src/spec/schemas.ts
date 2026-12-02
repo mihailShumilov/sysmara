@@ -47,6 +47,31 @@ export const capabilityFieldSchema = z.object({
   description: z.string().optional(),
 });
 
+/** Zod schema for {@link CapabilityOperation} values. */
+export const capabilityOperationSchema = z.enum([
+  'create',
+  'read',
+  'list',
+  'update',
+  'delete',
+  'transition',
+  'associate',
+  'dissociate',
+  'custom',
+]);
+
+/** Zod schema for an explicit capability {@link CapabilityRoute}. */
+export const capabilityRouteSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  path: z.string().regex(/^\//, 'Route path must start with "/"'),
+});
+
+/** Zod schema for an explicit capability {@link CapabilityTransition}. */
+export const capabilityTransitionSchema = z.object({
+  field: z.string().min(1),
+  to: z.string().min(1),
+});
+
 /** Zod schema for validating {@link CapabilitySpec} objects. */
 export const capabilitySpecSchema = z.object({
   name: z.string(),
@@ -59,6 +84,9 @@ export const capabilitySpecSchema = z.object({
   invariants: z.array(z.string()),
   sideEffects: z.array(z.string()).optional(),
   idempotent: z.boolean().optional(),
+  operation: capabilityOperationSchema.optional(),
+  route: capabilityRouteSchema.optional(),
+  transition: capabilityTransitionSchema.optional(),
 });
 
 // ── Policy ──

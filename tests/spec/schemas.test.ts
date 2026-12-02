@@ -299,6 +299,37 @@ describe('capabilityFieldSchema', () => {
 // ── capabilitySpecSchema ──
 
 describe('capabilitySpecSchema', () => {
+  it('accepts optional explicit operation, route and transition', () => {
+    const cap = {
+      ...validCapability(),
+      operation: 'transition',
+      route: { method: 'POST', path: '/users/:id/promote' },
+      transition: { field: 'role', to: 'admin' },
+    };
+    const result = capabilitySpecSchema.safeParse(cap);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.operation).toBe('transition');
+      expect(result.data.route).toEqual({ method: 'POST', path: '/users/:id/promote' });
+      expect(result.data.transition).toEqual({ field: 'role', to: 'admin' });
+    }
+  });
+
+  it('rejects an unknown operation', () => {
+    const result = capabilitySpecSchema.safeParse({ ...validCapability(), operation: 'upsert' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a route with an unsupported method or a relative path', () => {
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), route: { method: 'HEAD', path: '/x' } }).success).toBe(false);
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), route: { method: 'GET', path: 'users' } }).success).toBe(false);
+  });
+
+  it('rejects a transition with an empty field or target', () => {
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), transition: { field: '', to: 'x' } }).success).toBe(false);
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), transition: { field: 'status' } }).success).toBe(false);
+  });
+
   it('accepts a valid capability', () => {
     const result = capabilitySpecSchema.safeParse(validCapability());
     expect(result.success).toBe(true);

@@ -110,6 +110,13 @@ describe('SaaS Billing example', () => {
     expect(moduleNames).toContain('billing');
   });
 
+  it('parses explicit routes declared on capabilities', async () => {
+    const { specs } = await loadExampleSpecs('saas-billing');
+    const cap = specs?.capabilities.find((c) => c.name === 'add_workspace_member');
+    expect(cap?.operation).toBe('custom');
+    expect(cap?.route).toEqual({ method: 'POST', path: '/workspaces/:id/members' });
+  });
+
   it('builds system graph', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();

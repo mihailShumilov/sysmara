@@ -121,6 +121,11 @@ capabilities:
   - name: list_workspace_members
     description: List all members belonging to a workspace
     module: workspaces
+    # Without an explicit route this would infer GET /workspaces (listing workspaces).
+    operation: custom
+    route:
+      method: GET
+      path: /workspaces/:id/members
     entities:
       - workspace
       - user
@@ -143,6 +148,11 @@ capabilities:
   - name: add_workspace_member
     description: Add a user as a member to a workspace
     module: workspaces
+    # add_ would infer POST /workspaces, colliding with create_workspace (AX701).
+    operation: custom
+    route:
+      method: POST
+      path: /workspaces/:id/members
     entities:
       - workspace
       - user

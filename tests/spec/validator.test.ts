@@ -681,3 +681,45 @@ describe('crossValidate flow compensation actions', () => {
     ).toEqual([]);
   });
 });
+
+describe('crossValidate explicit capability semantics', () => {
+  function withCap(overrides: Partial<SystemSpecs['capabilities'][number]>): SystemSpecs {
+    const specs = minimalValidSpecs();
+    const base = specs.capabilities[0];
+    if (!base) throw new Error('fixture has no capability');
+    specs.entities[0]?.fields.push({ name: 'status', type: 'string', required: false });
+    const next = { ...base, ...overrides };
+    specs.capabilities = [next];
+    for (const policy of specs.policies) policy.capabilities = [next.name];
+    for (const mod of specs.modules) mod.capabilities = [next.name];
+    return specs;
+  }
+
+  it('accepts a transition on an existing entity field', () => {
+    const diags = crossValidate(withCap({ name: 'promote_user', transition: { field: 'status', to: 'vip' } }));
+    expect(diags).toEqual([]);
+  });
+
+  it('reports a transition field missing from the primary entity', () => {
+    const diags = crossValidate(withCap({ name: 'promote_user', transition: { field: 'tier', to: 'vip' } }));
+    const d = diags.find((x) => x.code === 'UNRESOLVED_TRANSITION_FIELD');
+    expect(d?.severity).toBe('error');
+    expect(d?.message).toContain('"tier"');
+    expect(d?.message).toContain('"User"');
+  });
+
+  it('reports a transition declared on a non-transition operation', () => {
+    const diags = crossValidate(withCap({ operation: 'update', transition: { field: 'status', to: 'vip' } }));
+    expect(diags.map((x) => x.code)).toContain('INCONSISTENT_CAPABILITY_OPERATION');
+  });
+
+  it('reports an explicit transition operation without an inferable target', () => {
+    const diags = crossValidate(withCap({ name: 'promote_user', operation: 'transition' }));
+    expect(diags.map((x) => x.code)).toContain('MISSING_TRANSITION_TARGET');
+  });
+
+  it('accepts an explicit transition operation whose name implies the target', () => {
+    const diags = crossValidate(withCap({ name: 'publish_user', operation: 'transition' }));
+    expect(diags).toEqual([]);
+  });
+});

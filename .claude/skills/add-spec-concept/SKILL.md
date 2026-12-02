@@ -21,6 +21,8 @@ Spec changes ripple through every layer. Skipping one creates silent drift betwe
 7. **Diagnostics**: new failure modes get AX codes (see the `add-diagnostic` skill).
 8. **Impact**: `core/src/impact/analyzer.ts` and `formatter.ts`, so the new edges propagate impact correctly.
 9. **Compile, scaffold and generators**: does generated code need the new information (routes, metadata JSON, implementations, server entry)?
+   - Anything about what a capability *does* (operation kind, HTTP route, state transition) is resolved in exactly one place: `core/src/model/capability-semantics.ts` (`resolveCapability`, `VERB_RULES`). Explicit spec fields (`operation`, `route`, `transition`) win over name inference there. `sysmara start`, `server-entry`, implement-mode scaffolding and `SysmaraORM.capability()` must import it — never re-infer verbs locally.
+   - Routes are not graph nodes yet; route collisions are caught by AX701 in `diagnostics/engine.ts`.
 10. **CLI**: `sysmara add <type>` (`cli/commands/add.ts`) templates, and `explain` (`cli/commands/explain.ts`).
 11. **Examples**: update at least one of `core/examples/{saas-billing,admin-approvals,content-publishing}/system/*.yaml` to use the concept. `tests/integration/examples-validation.test.ts` must pass.
 12. **Tests**: add tests for the schema (`tests/spec/schemas.test.ts`), the parser, the validator and the graph builder, plus an impact test if new edges were added.

@@ -13,6 +13,8 @@ export {
   pluralizeResource,
   resourceBasePath,
   sqlOperationOf,
+  hasTransitionTarget,
+  routeKey,
 } from './capability-semantics.js';
 export type {
   CapabilityOperation,

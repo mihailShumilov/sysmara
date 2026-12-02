@@ -343,3 +343,57 @@ describe('runDiagnostics safety checks (AX5xx)', () => {
     expect(report.diagnostics).toEqual([]);
   });
 });
+
+describe('runDiagnostics route checks (AX7xx)', () => {
+  function cap(name: string, extra: Partial<SystemSpecs['capabilities'][number]> = {}): SystemSpecs['capabilities'][number] {
+    return {
+      name,
+      description: name,
+      module: 'content',
+      entities: ['post'],
+      input: [],
+      output: [],
+      policies: [],
+      invariants: [],
+      ...extra,
+    };
+  }
+
+  it('AX701 reports two capabilities resolving to the same method and path', () => {
+    const report = runDiagnostics(makeSpecs({ capabilities: [cap('get_post'), cap('find_post')] }));
+    const ax701 = report.diagnostics.filter((d) => d.code === 'AX701');
+    expect(ax701).toHaveLength(1);
+    expect(ax701[0]?.severity).toBe('error');
+    expect(ax701[0]?.message).toContain('GET /posts/:id');
+    expect(ax701[0]?.message).toContain("'get_post'");
+    expect(ax701[0]?.message).toContain("'find_post'");
+    expect(ax701[0]?.source).toBe('capability:find_post');
+  });
+
+  it('AX701 treats differently named path parameters as the same route', () => {
+    const report = runDiagnostics(makeSpecs({
+      capabilities: [cap('get_post'), cap('show_post', { route: { method: 'GET', path: '/posts/:postId' } })],
+    }));
+    expect(report.diagnostics.map((d) => d.code)).toContain('AX701');
+  });
+
+  it('AX701 reports a capability that shadows a built-in server route', () => {
+    const report = runDiagnostics(makeSpecs({
+      capabilities: [cap('health_check', { route: { method: 'GET', path: '/health' } })],
+    }));
+    const ax701 = report.diagnostics.find((d) => d.code === 'AX701');
+    expect(ax701?.message).toContain('built-in');
+  });
+
+  it('does not report AX701 when an explicit route resolves the collision', () => {
+    const report = runDiagnostics(makeSpecs({
+      capabilities: [cap('get_post'), cap('find_post', { route: { method: 'GET', path: '/posts/by-slug/:slug' } })],
+    }));
+    expect(report.diagnostics.map((d) => d.code)).not.toContain('AX701');
+  });
+
+  it('does not report AX701 for the same path with different methods', () => {
+    const report = runDiagnostics(makeSpecs({ capabilities: [cap('get_post'), cap('update_post'), cap('delete_post')] }));
+    expect(report.diagnostics.map((d) => d.code)).not.toContain('AX701');
+  });
+});

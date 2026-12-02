@@ -68,6 +68,9 @@ export interface FieldConstraint {
  * @property invariants - Names of invariants enforced during execution
  * @property sideEffects - Optional list of side-effect descriptions (e.g., sending email)
  * @property idempotent - Whether repeated invocations produce the same result
+ * @property operation - Optional explicit operation kind; overrides name-based inference
+ * @property route - Optional explicit HTTP route; overrides name-based inference
+ * @property transition - Optional explicit state change (field and target value)
  */
 export interface CapabilitySpec {
   name: string;
@@ -80,6 +83,46 @@ export interface CapabilitySpec {
   invariants: string[];
   sideEffects?: string[];
   idempotent?: boolean;
+  operation?: CapabilityOperation;
+  route?: CapabilityRoute;
+  transition?: CapabilityTransition;
+}
+
+/** The kind of work a capability performs (see `model/capability-semantics`). */
+export type CapabilityOperation =
+  | 'create'
+  | 'read'
+  | 'list'
+  | 'update'
+  | 'delete'
+  | 'transition'
+  | 'associate'
+  | 'dissociate'
+  | 'custom';
+
+/** HTTP methods a capability route may use. */
+export type CapabilityHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/**
+ * The HTTP route that exposes a capability.
+ *
+ * @property method - HTTP method
+ * @property path - Absolute URL path pattern, e.g. `/posts/:id/publish`
+ */
+export interface CapabilityRoute {
+  method: CapabilityHttpMethod;
+  path: string;
+}
+
+/**
+ * A state change performed by a `transition` capability.
+ *
+ * @property field - Entity field that is written (usually `status`)
+ * @property to - Value the field is set to
+ */
+export interface CapabilityTransition {
+  field: string;
+  to: string;
 }
 
 /**

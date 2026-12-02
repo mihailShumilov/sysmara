@@ -14,6 +14,9 @@ export { parseSpecDirectory, crossValidate } from './spec/index.js';
 export {
   entitySpecSchema,
   capabilitySpecSchema,
+  capabilityOperationSchema,
+  capabilityRouteSchema,
+  capabilityTransitionSchema,
   policySpecSchema,
   invariantSpecSchema,
   moduleSpecSchema,
@@ -82,16 +85,10 @@ export {
   pluralizeResource,
   resourceBasePath,
   sqlOperationOf,
+  hasTransitionTarget,
+  routeKey,
 } from './model/index.js';
-export type {
-  CapabilityOperation,
-  CapabilityHttpMethod,
-  CapabilityRoute,
-  CapabilityTransition,
-  ResolvedCapability,
-  RouteShape,
-  VerbRule,
-} from './model/index.js';
+export type { ResolvedCapability, RouteShape, VerbRule } from './model/index.js';
 
 // Database — adapter interface, registry, and shared types
 export { registerAdapter, getAdapter, listAdapters } from './database/index.js';

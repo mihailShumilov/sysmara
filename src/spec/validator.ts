@@ -7,6 +7,7 @@
  */
 
 import type { Diagnostic, SystemSpecs } from '../types/index.js';
+import { hasTransitionTarget } from '../model/capability-semantics.js';
 
 /**
  * Cross-validates a fully parsed {@link SystemSpecs} object, checking for:
@@ -239,6 +240,46 @@ export function crossValidate(specs: SystemSpecs): Diagnostic[] {
           });
         }
       }
+    }
+  }
+
+  // ── Explicit capability semantics (operation / transition) ──
+
+  const entityByName = new Map(specs.entities.map((e) => [e.name, e]));
+  for (const cap of specs.capabilities) {
+    if (cap.transition && cap.operation !== undefined && cap.operation !== 'transition') {
+      diagnostics.push({
+        code: 'INCONSISTENT_CAPABILITY_OPERATION',
+        severity: 'error',
+        message: `Capability "${cap.name}" declares a transition but its operation is "${cap.operation}"`,
+        source: `capability:${cap.name}`,
+        path: 'transition',
+        suggestion: `Set operation to "transition" or remove the transition`,
+      });
+    }
+
+    if (cap.operation === 'transition' && !hasTransitionTarget(cap)) {
+      diagnostics.push({
+        code: 'MISSING_TRANSITION_TARGET',
+        severity: 'error',
+        message: `Capability "${cap.name}" has operation "transition" but no transition target can be determined`,
+        source: `capability:${cap.name}`,
+        path: 'transition',
+        suggestion: `Add transition: { field: <entity field>, to: <value> } to "${cap.name}"`,
+      });
+    }
+
+    const primary = cap.entities[0];
+    const primaryEntity = primary === undefined ? undefined : entityByName.get(primary);
+    if (cap.transition && primaryEntity && !primaryEntity.fields.some((f) => f.name === cap.transition?.field)) {
+      diagnostics.push({
+        code: 'UNRESOLVED_TRANSITION_FIELD',
+        severity: 'error',
+        message: `Capability "${cap.name}" transitions field "${cap.transition.field}" which is not a field of entity "${primaryEntity.name}"`,
+        source: `capability:${cap.name}`,
+        path: 'transition.field',
+        suggestion: `Add field "${cap.transition.field}" to entity "${primaryEntity.name}" or fix the transition field`,
+      });
     }
   }
 

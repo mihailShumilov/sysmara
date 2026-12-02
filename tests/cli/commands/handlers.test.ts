@@ -282,7 +282,16 @@ describe('commandExplain --json', () => {
       policies: [{ name: 'user_creation_policy', effect: 'allow' }],
       invariants: [{ name: 'email_must_be_unique', severity: 'error' }],
       ownerModule: { name: 'users', owner: 'core-team' },
+      operation: 'create',
+      route: { method: 'POST', path: '/users' },
+      semanticsOrigin: 'inferred',
     });
+  });
+
+  it('shows the resolved operation and route in terminal output', async () => {
+    await commandExplain(project.dir, 'capability', 'create_user', project.config, false);
+    expect(project.stdout()).toContain('Operation:    create (inferred)');
+    expect(project.stdout()).toContain('Route:        POST /users');
   });
 
   it('explains an invariant', async () => {

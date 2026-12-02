@@ -1,10 +1,11 @@
 /**
  * @module diagnostics/engine
  *
- * Core diagnostics engine for Sysmara system specifications. Performs six
- * categories of validation checks (AX1xx through AX6xx) covering duplicate
+ * Core diagnostics engine for Sysmara system specifications. Performs seven
+ * categories of validation checks (AX1xx through AX7xx) covering duplicate
  * names, reference resolution, boundary violations, orphan detection,
- * safety/manifest consistency, and general consistency rules. All checks
+ * safety/manifest consistency, general consistency rules, and capability
+ * route collisions. All checks
  * are aggregated into a single {@link DiagnosticsReport}.
  */
 
@@ -17,6 +18,7 @@ import type {
   ModuleSpec,
 } from '../types/index.js';
 import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
+import { resolveCapability, routeKey } from '../model/capability-semantics.js';
 
 /**
  * Options for {@link runDiagnostics}.
@@ -775,6 +777,57 @@ function checkConsistency(specs: SystemSpecs): Diagnostic[] {
   return results;
 }
 
+// ── AX7xx: Capability Routes ────────────────────────────────────────
+
+/** Routes every SysmaraServer registers itself (see runtime/server.ts). */
+const BUILT_IN_ROUTES: readonly { method: 'GET'; path: string; name: string }[] = [
+  { method: 'GET', path: '/health', name: 'system:health' },
+  { method: 'GET', path: '/_sysmara/routes', name: 'system:routes' },
+];
+
+/**
+ * Checks the HTTP routes capabilities resolve to (AX7xx).
+ *
+ * - AX701: Two capabilities resolve to the same method and path (path
+ *   parameter names are ignored), or a capability shadows a built-in route.
+ *   Only one of them would be reachable.
+ *
+ * @param specs - The system specifications to validate.
+ * @returns An array of error diagnostics, one per colliding capability.
+ */
+function checkRoutes(specs: SystemSpecs): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  const owners = new Map<string, string>();
+  for (const route of BUILT_IN_ROUTES) {
+    owners.set(routeKey(route), route.name);
+  }
+
+  for (const cap of specs.capabilities) {
+    const { route } = resolveCapability(cap, specs);
+    const key = routeKey(route);
+    const owner = owners.get(key);
+    if (owner === undefined) {
+      owners.set(key, cap.name);
+      continue;
+    }
+    const builtIn = owner.startsWith('system:');
+    results.push(
+      diag(
+        'AX701',
+        'error',
+        builtIn
+          ? `Capability '${cap.name}' resolves to ${route.method} ${route.path}, which is the built-in route '${owner}'`
+          : `Capabilities '${owner}' and '${cap.name}' both resolve to ${route.method} ${route.path}`,
+        `capability:${cap.name}`,
+        'route',
+        `Declare an explicit 'route' (or 'operation') on '${cap.name}' so it no longer collides`,
+      ),
+    );
+  }
+
+  return results;
+}
+
 // ── Main Engine ─────────────────────────────────────────────────────
 
 /**
@@ -788,6 +841,7 @@ function checkConsistency(specs: SystemSpecs): Diagnostic[] {
  * - **AX4xx** - Orphan detection for entities and capabilities not assigned to modules, and policies without valid capability targets.
  * - **AX5xx** - Safety checks validating consistency between safe-edit-zone declarations and the generated manifest.
  * - **AX6xx** - Consistency checks for conflicting or self-referencing module dependency declarations.
+ * - **AX7xx** - Route checks: capabilities resolving to the same HTTP method and path.
  *
  * @param specs - The full system specification to validate.
  * @param manifest - An optional generated manifest used for safety checks (AX5xx). If omitted, safety checks are skipped.
@@ -814,6 +868,7 @@ export function runDiagnostics(
     ...checkOrphans(specs),
     ...checkSafety(specs, manifest, options.generatedDir ?? DEFAULT_GENERATED_DIR),
     ...checkConsistency(specs),
+    ...checkRoutes(specs),
   ];
 
   const totalErrors = diagnostics.filter((d) => d.severity === 'error').length;

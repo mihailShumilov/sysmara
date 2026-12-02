@@ -14,19 +14,16 @@
  * capability name wins. Capabilities that match no rule are `custom`.
  */
 
-import type { CapabilitySpec, SystemSpecs } from '../types/index.js';
+import type {
+  CapabilitySpec,
+  CapabilityHttpMethod,
+  CapabilityOperation,
+  CapabilityRoute,
+  CapabilityTransition,
+  SystemSpecs,
+} from '../types/index.js';
 
-/** The kind of work a capability performs. */
-export type CapabilityOperation =
-  | 'create'
-  | 'read'
-  | 'list'
-  | 'update'
-  | 'delete'
-  | 'transition'
-  | 'associate'
-  | 'dissociate'
-  | 'custom';
+export type { CapabilityOperation, CapabilityHttpMethod, CapabilityRoute, CapabilityTransition };
 
 /** All operation kinds, in a stable order. */
 export const CAPABILITY_OPERATIONS: readonly CapabilityOperation[] = [
@@ -41,32 +38,18 @@ export const CAPABILITY_OPERATIONS: readonly CapabilityOperation[] = [
   'custom',
 ];
 
-/** HTTP methods a capability route may use. */
-export type CapabilityHttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-
-/** The HTTP route that exposes a capability. */
-export interface CapabilityRoute {
-  method: CapabilityHttpMethod;
-  path: string;
-}
-
-/** A state change performed by a `transition` capability. */
-export interface CapabilityTransition {
-  /** Entity field that is written (usually `status`). */
-  field: string;
-  /** Value the field is set to. */
-  to: string;
-}
-
 /**
- * The fully resolved semantics of a capability. `origin: 'inferred'` means
- * everything was derived from the capability name.
+ * The fully resolved semantics of a capability.
+ *
+ * `origin` is `'spec'` when the capability declares `operation`, `route` or
+ * `transition` explicitly (explicit fields always win), and `'inferred'`
+ * when everything was derived from the capability name.
  */
 export interface ResolvedCapability {
   operation: CapabilityOperation;
   route: CapabilityRoute;
   transition?: CapabilityTransition;
-  origin: 'inferred';
+  origin: 'inferred' | 'spec';
 }
 
 /**
@@ -212,8 +195,12 @@ function inferTransitionTarget(name: string, rule: VerbRule | undefined): string
 }
 
 /**
- * Resolves the operation, route and transition of a capability from its name
- * using {@link VERB_RULES}.
+ * Resolves the operation, route and transition of a capability.
+ *
+ * Explicit `operation`, `route` and `transition` fields on the capability spec
+ * win over inference. Missing pieces are inferred from {@link VERB_RULES};
+ * when the declared operation disagrees with the verb rule, the route comes
+ * from that operation's default shape instead.
  *
  * @param cap - The capability to resolve.
  * @param _specs - The surrounding system specs (reserved for entity-aware resolution).
@@ -223,19 +210,45 @@ export function resolveCapability(
   cap: CapabilitySpec,
   _specs?: Pick<SystemSpecs, 'entities'>,
 ): ResolvedCapability {
-  const rule = matchVerbRule(cap.name);
-  const operation: CapabilityOperation = rule?.operation ?? 'custom';
-  const shape = rule?.shape ?? OPERATION_DEFAULTS[operation].shape;
-  const route: CapabilityRoute = {
-    method: rule?.method ?? OPERATION_DEFAULTS[operation].method,
-    path: buildPath(shape, cap, verbOf(cap.name)),
-  };
+  const matched = matchVerbRule(cap.name);
+  const operation: CapabilityOperation =
+    cap.operation ?? (cap.transition ? 'transition' : matched?.operation ?? 'custom');
+  // Only use the verb rule when it agrees with the (possibly declared) operation.
+  const rule = matched !== undefined && matched.operation === operation ? matched : undefined;
 
-  const resolved: ResolvedCapability = { operation, route, origin: 'inferred' };
+  const route: CapabilityRoute = cap.route
+    ? { method: cap.route.method, path: cap.route.path }
+    : {
+        method: rule?.method ?? OPERATION_DEFAULTS[operation].method,
+        path: buildPath(rule?.shape ?? OPERATION_DEFAULTS[operation].shape, cap, verbOf(cap.name)),
+      };
+
+  const explicit = cap.operation !== undefined || cap.route !== undefined || cap.transition !== undefined;
+  const resolved: ResolvedCapability = { operation, route, origin: explicit ? 'spec' : 'inferred' };
   if (operation === 'transition') {
-    resolved.transition = { field: DEFAULT_TRANSITION_FIELD, to: inferTransitionTarget(cap.name, rule) };
+    resolved.transition = cap.transition
+      ? { field: cap.transition.field, to: cap.transition.to }
+      : { field: DEFAULT_TRANSITION_FIELD, to: inferTransitionTarget(cap.name, rule) };
   }
   return resolved;
+}
+
+/**
+ * Whether a transition target can be determined for a capability: either it
+ * declares `transition`, or its name matches a transition verb rule.
+ */
+export function hasTransitionTarget(cap: CapabilitySpec): boolean {
+  return cap.transition !== undefined || matchVerbRule(cap.name)?.operation === 'transition';
+}
+
+/**
+ * Normalises a route path for collision detection: path parameters are
+ * equivalent regardless of their name (`/posts/:id` ≡ `/posts/:postId`), and
+ * a trailing slash is ignored.
+ */
+export function routeKey(route: CapabilityRoute): string {
+  const path = route.path.replace(/:[^/]+/g, ':').replace(/\/+$/, '') || '/';
+  return `${route.method} ${path}`;
 }
 
 /** Maps a capability operation to the SQL operation it performs. */

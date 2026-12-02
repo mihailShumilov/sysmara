@@ -100,6 +100,45 @@ describe('resolveCapability', () => {
   });
 });
 
+describe('resolveCapability with explicit spec fields', () => {
+  it('uses an explicit route verbatim and marks origin spec', () => {
+    const resolved = resolveCapability(makeCap({ name: 'get_post', route: { method: 'GET', path: '/p/:slug' } }));
+    expect(resolved).toEqual({ operation: 'read', route: { method: 'GET', path: '/p/:slug' }, origin: 'spec' });
+  });
+
+  it('derives the route from an explicit operation when no route is given', () => {
+    expect(resolveCapability(makeCap({ name: 'frobnicate_post', operation: 'update' })).route).toEqual({ method: 'PUT', path: '/posts/:id' });
+    expect(resolveCapability(makeCap({ name: 'frobnicate_post', operation: 'list' })).route).toEqual({ method: 'GET', path: '/posts' });
+    expect(resolveCapability(makeCap({ name: 'get_post', operation: 'custom' })).route).toEqual({ method: 'POST', path: '/get-post' });
+  });
+
+  it('lets an explicit operation override the verb rule', () => {
+    const resolved = resolveCapability(makeCap({ name: 'publish_post', operation: 'create' }));
+    expect(resolved.operation).toBe('create');
+    expect(resolved.route).toEqual({ method: 'POST', path: '/posts' });
+    expect(resolved.transition).toBeUndefined();
+    expect(resolved.origin).toBe('spec');
+  });
+
+  it('treats a declared transition as a transition operation', () => {
+    const resolved = resolveCapability(makeCap({ name: 'promote_post', transition: { field: 'tier', to: 'gold' } }));
+    expect(resolved.operation).toBe('transition');
+    expect(resolved.route).toEqual({ method: 'PATCH', path: '/posts/:id/promote' });
+    expect(resolved.transition).toEqual({ field: 'tier', to: 'gold' });
+  });
+
+  it('overrides only the transition target of an inferred transition verb', () => {
+    const resolved = resolveCapability(makeCap({ name: 'publish_post', transition: { field: 'state', to: 'live' } }));
+    expect(resolved.route).toEqual({ method: 'PATCH', path: '/posts/:id/publish' });
+    expect(resolved.transition).toEqual({ field: 'state', to: 'live' });
+  });
+
+  it('keeps the inferred target when operation transition is declared on a transition verb', () => {
+    const resolved = resolveCapability(makeCap({ name: 'archive_post', operation: 'transition' }));
+    expect(resolved.transition).toEqual({ field: 'status', to: 'archived' });
+  });
+});
+
 describe('helpers', () => {
   it('pluralizes naively', () => {
     expect(pluralizeResource('post')).toBe('posts');
