@@ -25,16 +25,14 @@ afterEach(async () => {
 });
 
 describe('commandBuild on a freshly initialised project', () => {
-  it('reports only the AX501 warning and succeeds', async () => {
+  it('reports no diagnostics and succeeds', async () => {
     await commandBuild(project.dir, project.config, true);
     const out = project.json<BuildJson>();
     expect(out.success).toBe(true);
     expect(out.specs).toEqual({ entities: 1, capabilities: 2, policies: 1, invariants: 1, modules: 1, flows: 1 });
     expect(out.graph).toEqual({ nodes: 13, edges: 15 });
     expect(out.compiled).toEqual({ files: 6 });
-    expect(out.diagnostics.diagnostics.map((d) => [d.code, d.severity, d.path])).toEqual([
-      ['AX501', 'warning', 'safeEditZones.app/generated/**'],
-    ]);
+    expect(out.diagnostics.diagnostics).toEqual([]);
     expect(out.validationIssues).toEqual([]);
   });
 
@@ -110,13 +108,25 @@ describe('commandBuild on a freshly initialised project', () => {
     expect(project.stdout()).toContain('Build completed with errors.');
   });
 
-  // BUG: diagnostics/engine.ts checkSafety AX501 (~line 629) looks up the zone path
-  // literally in the manifest. Zone paths are globs relative to the project root
-  // ('app/generated/**') while manifest paths are relative to generatedDir
-  // ('routes/create_user.ts'), so AX501 fires on every project with a generated zone.
-  it.fails('does not report AX501 for a generated zone covered by the manifest', async () => {
-    await expect(commandBuild(project.dir, project.config, true)).rejects.toThrow(ExitCalled);
+  it('does not report AX501 for a generated zone covered by the manifest', async () => {
+    await commandBuild(project.dir, project.config, true);
     const codes = project.json<BuildJson>().diagnostics.diagnostics.map((d) => d.code);
     expect(codes).not.toContain('AX501');
+  });
+
+  it('resolves zones against a custom generatedDir', async () => {
+    await project.writeSpec('safe-edit-zones.yaml', `safeEditZones:
+  - path: src/gen/**
+    zone: generated
+    description: Generated code
+  - path: app/generated/**
+    zone: generated
+    description: Stale zone with nothing generated in it
+`);
+    await commandBuild(project.dir, { ...project.config, generatedDir: './src/gen' }, true);
+    const out = project.json<BuildJson>();
+    expect(out.diagnostics.diagnostics.map((d) => [d.code, d.path])).toEqual([
+      ['AX501', 'safeEditZones.app/generated/**'],
+    ]);
   });
 });

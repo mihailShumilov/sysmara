@@ -16,6 +16,23 @@ import type {
   DiagnosticSeverity,
   ModuleSpec,
 } from '../types/index.js';
+import { isGlob, joinNormalized, matchesGlob, normalizePath } from './path-glob.js';
+
+/**
+ * Options for {@link runDiagnostics}.
+ *
+ * @property generatedDir - Directory that generated-manifest paths are
+ *   relative to, given relative to the project root (the config's
+ *   `generatedDir`). Safe-edit-zone paths are project-root-relative, so
+ *   manifest paths are resolved against this directory before matching.
+ *   Defaults to `app/generated`.
+ */
+export interface DiagnosticsOptions {
+  generatedDir?: string;
+}
+
+/** Default generated directory, matching the runtime config default. */
+const DEFAULT_GENERATED_DIR = 'app/generated';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -601,33 +618,40 @@ function checkOrphans(specs: SystemSpecs): Diagnostic[] {
  * Validates consistency between safe-edit-zone declarations and the generated
  * manifest (AX5xx). If no manifest is provided, safety checks are skipped.
  *
+ * Zone paths are project-root-relative globs (`**`, `*`, `?`); manifest paths
+ * are relative to `generatedDir` and are resolved against it before matching.
+ *
  * Checks for:
- * - AX501: A file declared as `generated` in safe-edit-zones is missing from
- *   the manifest.
- * - AX502: The zone type declared in safe-edit-zones does not match the zone
- *   type recorded in the manifest for the same path.
+ * - AX501: A zone declared as `generated` in safe-edit-zones matches no file
+ *   in the manifest.
+ * - AX502: The zone type declared in safe-edit-zones for an exact (non-glob)
+ *   file path does not match the zone type recorded in the manifest.
  *
  * @param specs - The system specifications containing `safeEditZones`.
  * @param manifest - The optional generated manifest to validate against.
+ * @param generatedDir - Project-relative directory manifest paths are relative to.
  * @returns An array of warning diagnostics for any safety mismatches found,
  *   or an empty array if the manifest is not provided.
  */
 function checkSafety(
   specs: SystemSpecs,
-  manifest?: GeneratedManifest,
+  manifest: GeneratedManifest | undefined,
+  generatedDir: string,
 ): Diagnostic[] {
   const results: Diagnostic[] = [];
 
   if (!manifest) return results;
 
+  // Project-root-relative manifest paths -> zone
   const manifestPathMap = new Map<string, string>();
   for (const entry of manifest.files) {
-    manifestPathMap.set(entry.path, entry.zone);
+    manifestPathMap.set(joinNormalized(generatedDir, entry.path), entry.zone);
   }
+  const manifestPaths = [...manifestPathMap.keys()];
 
-  // AX501: Generated file missing from manifest
+  // AX501: Generated zone matches no file in the manifest
   for (const zone of specs.safeEditZones) {
-    if (zone.zone === 'generated' && !manifestPathMap.has(zone.path)) {
+    if (zone.zone === 'generated' && !manifestPaths.some((p) => matchesGlob(zone.path, p))) {
       results.push(
         diag(
           'AX501',
@@ -641,9 +665,12 @@ function checkSafety(
     }
   }
 
-  // AX502: Inconsistent zone declaration
+  // AX502: Inconsistent zone declaration for an exact file path. Globs cover
+  // whole directories whose files legitimately mix zones (e.g. editable test
+  // scaffolds under a generated directory), so only exact paths are compared.
   for (const zone of specs.safeEditZones) {
-    const manifestZone = manifestPathMap.get(zone.path);
+    if (isGlob(zone.path)) continue;
+    const manifestZone = manifestPathMap.get(normalizePath(zone.path));
     if (manifestZone !== undefined && manifestZone !== zone.zone) {
       results.push(
         diag(
@@ -743,6 +770,7 @@ function checkConsistency(specs: SystemSpecs): Diagnostic[] {
  *
  * @param specs - The full system specification to validate.
  * @param manifest - An optional generated manifest used for safety checks (AX5xx). If omitted, safety checks are skipped.
+ * @param options - Optional settings; `generatedDir` locates manifest paths relative to the project root.
  * @returns A {@link DiagnosticsReport} containing all diagnostics, counts by severity, and a timestamp.
  *
  * @example
@@ -756,13 +784,14 @@ function checkConsistency(specs: SystemSpecs): Diagnostic[] {
 export function runDiagnostics(
   specs: SystemSpecs,
   manifest?: GeneratedManifest,
+  options: DiagnosticsOptions = {},
 ): DiagnosticsReport {
   const diagnostics: Diagnostic[] = [
     ...checkDuplicates(specs),
     ...checkReferences(specs),
     ...checkBoundaries(specs),
     ...checkOrphans(specs),
-    ...checkSafety(specs, manifest),
+    ...checkSafety(specs, manifest, options.generatedDir ?? DEFAULT_GENERATED_DIR),
     ...checkConsistency(specs),
   ];
 

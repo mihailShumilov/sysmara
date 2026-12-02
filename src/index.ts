@@ -35,6 +35,7 @@ export type { ScaffoldOutput, ScaffoldFile } from './scaffold/index.js';
 
 // Diagnostics — system-wide health reporting
 export { runDiagnostics, formatDiagnosticsTerminal, formatDiagnosticsJSON } from './diagnostics/index.js';
+export type { DiagnosticsOptions } from './diagnostics/index.js';
 
 // Impact — dependency-aware change impact analysis
 export { analyzeImpact } from './impact/index.js';

@@ -248,3 +248,53 @@ describe('formatDiagnosticsJSON', () => {
     expect(parsed.diagnostics.length).toBe(report.diagnostics.length);
   });
 });
+
+describe('runDiagnostics safety checks (AX5xx)', () => {
+  const manifest = {
+    generatedAt: '2026-01-01T00:00:00.000Z',
+    files: [
+      { path: 'routes/create_user.ts', source: 'capability:create_user', zone: 'generated' as const, checksum: 'a', regenerable: true },
+      { path: 'tests/create_user.test.ts', source: 'capability:create_user', zone: 'editable' as const, checksum: 'b', regenerable: false },
+    ],
+  };
+
+  function codes(specs: SystemSpecs, generatedDir?: string): Array<[string, string | undefined]> {
+    const report = runDiagnostics(specs, manifest, generatedDir === undefined ? {} : { generatedDir });
+    return report.diagnostics.filter((d) => d.code.startsWith('AX5')).map((d) => [d.code, d.path]);
+  }
+
+  it('does not report AX501 when a generated glob covers manifest files under the default generatedDir', () => {
+    expect(codes(makeSpecs({ safeEditZones: [{ path: 'app/generated/**', zone: 'generated' }] }))).toEqual([]);
+  });
+
+  it('accepts a ./-prefixed generatedDir and zone path', () => {
+    expect(codes(makeSpecs({ safeEditZones: [{ path: './app/generated/routes/*.ts', zone: 'generated' }] }), './app/generated/')).toEqual([]);
+  });
+
+  it('reports AX501 when a generated zone matches no manifest file', () => {
+    expect(codes(makeSpecs({ safeEditZones: [{ path: 'app/legacy/**', zone: 'generated' }] }))).toEqual([
+      ['AX501', 'safeEditZones.app/legacy/**'],
+    ]);
+  });
+
+  it('resolves manifest paths against a custom generatedDir', () => {
+    const specs = makeSpecs({ safeEditZones: [{ path: 'src/gen/**', zone: 'generated' }] });
+    expect(codes(specs, 'src/gen')).toEqual([]);
+    expect(codes(specs)).toEqual([['AX501', 'safeEditZones.src/gen/**']]);
+  });
+
+  it('reports AX502 for an exact path whose zone disagrees with the manifest', () => {
+    expect(codes(makeSpecs({ safeEditZones: [{ path: 'app/generated/tests/create_user.test.ts', zone: 'protected' }] }))).toEqual([
+      ['AX502', 'safeEditZones.app/generated/tests/create_user.test.ts'],
+    ]);
+  });
+
+  it('does not report AX502 for a glob covering files with mixed zones', () => {
+    expect(codes(makeSpecs({ safeEditZones: [{ path: 'app/generated/**', zone: 'generated' }] }))).toEqual([]);
+  });
+
+  it('skips safety checks without a manifest', () => {
+    const report = runDiagnostics(makeSpecs({ safeEditZones: [{ path: 'nowhere/**', zone: 'generated' }] }));
+    expect(report.diagnostics).toEqual([]);
+  });
+});

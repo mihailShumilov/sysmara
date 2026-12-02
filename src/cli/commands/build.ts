@@ -208,7 +208,9 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
 
   // 7. Run diagnostics
   if (!jsonMode) console.log('\n  Running diagnostics...');
-  const report = runDiagnostics(specs, compiled.manifest);
+  const report = runDiagnostics(specs, compiled.manifest, {
+    generatedDir: path.relative(cwd, generatedDir),
+  });
 
   await writeFile(
     path.join(frameworkDir, 'diagnostics.json'),
