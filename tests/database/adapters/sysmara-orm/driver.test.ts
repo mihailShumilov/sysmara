@@ -140,26 +140,60 @@ describe('InMemoryDriver', () => {
     expect((await driver.query('SELECT * FROM "todo" LIMIT 1')).rows).toHaveLength(1);
   });
 
-  it('ignores ORDER BY and returns insertion order', async () => {
+  it('sorts rows ascending by the ORDER BY column', async () => {
     await seed('b', 'c', 'a');
     const { rows } = await driver.query('SELECT * FROM "todo" ORDER BY "title" ASC');
-    expect(rows.map((r) => r.title)).toEqual(['b', 'c', 'a']);
+    expect(rows.map((r) => r.title)).toEqual(['a', 'b', 'c']);
   });
 
-  // BUG: driver.ts InMemoryDriver.handleSelect (~line 470) parses WHERE and LIMIT only;
-  // ORDER BY is silently ignored.
-  it.fails('sorts rows by the ORDER BY column', async () => {
+  it('sorts rows by the ORDER BY column', async () => {
     await seed('b', 'c', 'a');
     const { rows } = await driver.query('SELECT * FROM "todo" ORDER BY "title" DESC');
     expect(rows.map((r) => r.title)).toEqual(['c', 'b', 'a']);
   });
 
-  // BUG: driver.ts InMemoryDriver.handleSelect (~line 470) ignores OFFSET, so
-  // `?limit=2&offset=2` returns page 1 again.
-  it.fails('returns the second page when OFFSET is given', async () => {
+  it('sorts numbers numerically and puts NULLs first like SQLite', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "rank") VALUES ($1, $2)', ['a', 10]);
+    await driver.query('INSERT INTO "todo" ("id", "rank") VALUES ($1, $2)', ['b', 9]);
+    await driver.query('INSERT INTO "todo" ("id", "rank") VALUES ($1, $2)', ['c', null]);
+    const { rows } = await driver.query('SELECT * FROM "todo" ORDER BY "rank"');
+    expect(rows.map((r) => r.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('returns the second page when OFFSET is given', async () => {
     await seed('a', 'b', 'c', 'd');
     const { rows } = await driver.query('SELECT * FROM "todo" LIMIT $1 OFFSET $2', [2, 2]);
     expect(rows.map((r) => r.id)).toEqual(['t3', 't4']);
+  });
+
+  it('combines WHERE, ORDER BY, LIMIT and OFFSET', async () => {
+    await seed('x', 'y', 'x', 'x');
+    const { rows } = await driver.query(
+      'SELECT "id" FROM "todo" WHERE "title" = $1 ORDER BY "rank" DESC LIMIT $2 OFFSET $3',
+      ['x', 1, 1],
+    );
+    expect(rows.map((r) => r.id)).toEqual(['t3']);
+  });
+
+  it('throws for a WHERE condition it cannot interpret', async () => {
+    await seed('a');
+    await expect(driver.query('SELECT * FROM "todo" WHERE "rank" > $1', [0]))
+      .rejects.toThrow('InMemoryDriver cannot interpret WHERE condition: "rank" > $1');
+  });
+
+  it('throws for SELECT clauses it cannot interpret', async () => {
+    await expect(driver.query('SELECT "title", COUNT(*) FROM "todo" GROUP BY "title"'))
+      .rejects.toThrow(/^InMemoryDriver cannot interpret SQL: /);
+  });
+
+  it('throws for a negative LIMIT', async () => {
+    await expect(driver.query('SELECT * FROM "todo" LIMIT $1', [-1]))
+      .rejects.toThrow('InMemoryDriver: LIMIT must be a non-negative integer, got -1');
+  });
+
+  it('throws for statements other than SELECT/INSERT/UPDATE/DELETE', async () => {
+    await expect(driver.query('REPLACE INTO "todo" ("id") VALUES ($1)', ['t1']))
+      .rejects.toThrow(/^InMemoryDriver cannot interpret SQL: /);
   });
 
   it('updates the matching row and bumps updated_at', async () => {

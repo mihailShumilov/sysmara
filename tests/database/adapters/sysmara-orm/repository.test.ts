@@ -191,17 +191,7 @@ describe('SysmaraRepository pagination and ordering', () => {
     });
   });
 
-  it('in-memory returns page 1 again for page 2 and ignores ORDER BY', async () => {
-    expect(await pages(new InMemoryDriver())).toEqual({
-      page1: ['t1', 't2'],
-      page2: ['t1', 't2'],
-      ordered: ['c', 'a', 'd', 'b'],
-    });
-  });
-
-  // BUG: see InMemoryDriver.handleSelect (driver.ts ~line 470): OFFSET and ORDER BY are
-  // ignored, so `sysmara start` without a database paginates incorrectly.
-  it.fails('in-memory matches sqlite for pagination and ordering', async () => {
+  it('in-memory matches sqlite for pagination and ordering', async () => {
     expect(await pages(new InMemoryDriver())).toEqual(await pages(new SqliteDriver(':memory:')));
   });
 });
