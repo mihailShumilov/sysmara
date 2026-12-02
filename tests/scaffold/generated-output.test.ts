@@ -381,7 +381,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, NotFoundError, ValidationError } from '@sysmara/core';",
         "import type { GetPostInput, GetPostOutput } from '../generated/routes/get_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -400,7 +400,7 @@ describe('scaffold implement mode: capability handlers', () => {
         }
         const result = await repo.findById(id);
         if (!result) {
-          throw new Error('Post not found');
+          throw new NotFoundError('Post not found');
         }
 
         return result as unknown as GetPostOutput;

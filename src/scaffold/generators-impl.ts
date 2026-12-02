@@ -236,7 +236,7 @@ ${invariantCode}
   const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
 ${resolveIdCode}  const result = await repo.findById(id);
   if (!result) {
-    throw new Error('${entityPascal} not found');
+    throw new NotFoundError('${entityPascal} not found');
   }
 
   return result as unknown as ${pascal}Output;`;
@@ -316,7 +316,8 @@ ${resolveIdCode}  await repo.delete(id);
   if (needsForbiddenImport) {
     coreImports.push('ForbiddenError');
   }
-  if (op === 'status_transition') {
+  // Missing records throw NotFoundError (HTTP 404)
+  if (op === 'read' || op === 'status_transition') {
     coreImports.push('NotFoundError');
   }
   if (op === 'list' || op === 'read' || op === 'update' || op === 'delete'
