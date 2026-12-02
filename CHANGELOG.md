@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unbounded operation log**: the ORM operation log is now a ring buffer that keeps the most recent 1000 entries by default
 - **Generated `app/server.ts` failed to typecheck** against `config.database` because `DatabaseConfig.adapter`/`provider` were typed as `string`
 - `examples/ai-prompts/blog-platform/sysmara.config.yaml` used nested `paths:`/`server:` keys that were never read; it now uses the supported flat format
+- **Generated apps did not compile**: implement-mode handlers for read, update, delete, status-transition and dissociate capabilities cast the typed input with `input as Record<string, unknown>` (TS2352), and association handlers used the second entity's type without importing it (TS2304). A fresh `sysmara init && sysmara build` app now type-checks under the generated tsconfig
+- **Generated handlers crashed on requests without a body**: id-based handlers (read, update, delete, status transition, dissociate) read `input.id` from an absent body and threw a `TypeError` (e.g. `PATCH /posts/:id/publish` with no body). They now take the id from the body or the `:id` route parameter and reject a missing id with `ValidationError` (HTTP 400)
+- **A freshly initialised project failed `sysmara build` and `sysmara doctor`**: the `init` template's `user_registration` flow had a step whose action, `send_welcome_email`, was not a capability (AX207). The step now runs the template's `get_user` capability
+- **Flow step severity disagreed between validation and diagnostics**: `sysmara validate` reported a flow step whose action is not a capability as a warning ("may be a side-effect") while diagnostics reported AX207 as an error. The flow executor runs every step action as a capability, so both now report an error
+- **AX501 false positive on every project with a generated zone**: safe-edit-zone globs such as `app/generated/**` were compared literally with manifest paths that are relative to the generated directory. Zone paths are now matched as globs (`**`, `*`, `?`) against manifest paths resolved under `generatedDir`; AX502 compares only exact (non-glob) zone paths
+- **`SysmaraServer` leaked signal listeners**: every `start()` added SIGINT/SIGTERM listeners that `stop()` never removed. `stop()` now removes them and restarting does not add duplicates
+- **Flow conditions**: `!context.x` threw instead of negating; tokens after a complete expression were silently ignored; an unclosed `(` and an unterminated string literal were accepted. `!` is now prefix negation and malformed conditions throw
 
 ### Added
 
@@ -29,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `normalizeOrderDirection()` and the `OrderDirection` type
 - `OperationLog` options (`maxEntries`, `Infinity` for unbounded), `OperationLog.getDroppedCount()`, `DEFAULT_OPERATION_LOG_MAX_ENTRIES`; `SysmaraORM` accepts a third `options` argument (`{ operationLogMaxEntries }`) and exposes `getOperationLogCapacity()`
 - `sysmara help` documents `build [--no-implement]`
+- `runDiagnostics()` accepts an optional third argument `{ generatedDir }` (exported type `DiagnosticsOptions`) locating generated-manifest paths relative to the project root; `sysmara build` passes the configured directory
 
 ### Changed
 
@@ -36,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DatabaseConfig.adapter` and `DatabaseConfig.provider` are typed as `AdapterName` and `DatabaseProvider` (both types now live in the core types module and are still re-exported from the database module)
 - `CapabilityQueryBuilder.select()` and `SysmaraRepository.findMany()` accept lowercase `orderDir` values and throw `ValidationError` for invalid `orderDir`, `limit` or `offset`
 - `OperationLog.size()` and `getAll()` reflect only the retained entries (at most `maxEntries`)
+- `UNRESOLVED_STEP_ACTION` (cross-validation) is now an error rather than a warning, and is reported even when no capabilities are declared
+- Generated id-based capability handlers import `ValidationError` from `@sysmara/core`
 
 ## [0.8.3] — 2026-05-05
 

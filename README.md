@@ -148,11 +148,11 @@ SysMARA v0.4.0 includes a production-ready Flow Execution Engine that makes flow
 
 ### Core Features
 
-- **Steps are capabilities** — each step maps to a declared CapabilitySpec
+- **Steps are capabilities** — each step maps to a declared CapabilitySpec; a step whose `action` is not a declared capability cannot run and is reported as an error by both `sysmara validate` (`UNRESOLVED_STEP_ACTION`) and the diagnostics engine (`AX207`)
 - **Context threading** — output of step N is available as input to step N+1
 - **Saga compensation** — on failure, compensation runs in reverse order for completed steps
 - **Retry with exponential backoff** — configurable max retries and base delay
-- **Condition evaluation** — safe expression evaluation (no eval) for step conditions
+- **Condition evaluation** — safe expression evaluation (no eval) for step conditions: `context.*` property paths, string/number/boolean/`null`/`undefined` literals, `===` `!==` `==` `!=` `<` `>` `<=` `>=`, `&&`/`and`, `||`/`or`, parentheses, prefix `!` (binds tighter than comparisons, as in JavaScript) and `not` (negates the whole comparison that follows). Malformed conditions (trailing tokens, unbalanced parentheses, unterminated strings) throw instead of being partially evaluated
 - **AI-readable execution log** — every state transition recorded as structured JSON
 
 ### Usage
@@ -631,6 +631,10 @@ const scaffold = scaffoldSpecs(specs);
 const report = runDiagnostics(specs);
 console.log(formatDiagnosticsTerminal(report));
 
+// With a generated manifest, safe-edit-zone globs (`app/generated/**`) are
+// matched against manifest paths resolved under generatedDir (default 'app/generated')
+const withSafety = runDiagnostics(specs, output.manifest, { generatedDir: 'app/generated' });
+
 // Analyze impact
 const impact = analyzeImpact(graph, 'entity:user');
 
@@ -663,6 +667,8 @@ await server.start();
 ```
 
 Throw `NotFoundError` (404), `ValidationError` / `BadRequestError` (400), `ForbiddenError` (403) or `PayloadTooLargeError` (413) from handlers; any other `SysmaraError` uses its own status code, and unknown errors become 500.
+
+`start()` installs SIGINT/SIGTERM handlers for graceful shutdown; `stop()` removes them, so servers can be started and stopped repeatedly (e.g. in tests) without leaking process listeners.
 
 ## License
 
