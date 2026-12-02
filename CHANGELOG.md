@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Benchmark harness is not shipped in the npm package** — `benchmarks/` (suites, results), `dist/benchmarks/`, the `benchmark`/`scalability` CLI command modules, `.claude/` and `.astro/` are excluded via `.npmignore` (493 → 368 files in the tarball). The CLI loads the harness lazily; in an installed package `sysmara benchmark ...` exits with a message pointing to a source checkout instead of crashing, and every other command is unaffected. `sysmara stats` and `sysmara generate` still ship.
 - CLI argument parser now treats bare `--flag` (no value, not followed by another argument) as a boolean flag set to `true`. Fixes silent dropping of trailing boolean flags such as `--dry-run`.
 
 ## [0.8.3] — 2026-05-05

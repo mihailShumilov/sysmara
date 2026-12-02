@@ -19,3 +19,13 @@ SECURITY.md
 
 # OS
 .DS_Store
+
+# Benchmark harness, suites and results: research tooling, source checkout only
+benchmarks/
+dist/benchmarks/
+dist/cli/commands/benchmark.*
+dist/cli/commands/scalability.*
+
+# Local tool state
+.claude/
+.astro/

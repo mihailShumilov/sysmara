@@ -461,7 +461,7 @@ invariants:
 
 ### Production-Ready
 
-- **Benchmark harness** — `sysmara benchmark run <suite>` runs the three-condition (PROMPT_ONLY / GRAPH_ONLY / GRAPH_AND_SCAFFOLD) experiment across Anthropic, OpenAI, and Gemini adapters; captures raw artefacts under `benchmarks/results/<runId>/` for independent re-audit
+- **Benchmark harness** — `sysmara benchmark run <suite>` runs the three-condition (PROMPT_ONLY / GRAPH_ONLY / GRAPH_AND_SCAFFOLD) experiment across Anthropic, OpenAI, and Gemini adapters; captures raw artefacts under `benchmarks/results/<runId>/` for independent re-audit (research tooling: runs from a source checkout and is not included in the published npm package)
 - **Three benchmark suites** — `ecommerce`, `saas-billing`, `logistics` with 30 tasks total and deterministic audit rubrics
 - **`sysmara stats`** — measured developer-tax metrics (YAML LOC vs generated/scaffold TS LOC, per-capability BFS latency)
 - **`sysmara benchmark scalability`** — deterministic synthetic generator + measurement sweep from 10 to 5,000 capabilities
@@ -575,7 +575,8 @@ sysmara flow validate <name>             # validate a flow
 sysmara flow run <name> --input <json>   # execute a flow
 sysmara flow log                         # show execution log summary
 
-# Benchmark harness (run from a source checkout; see benchmarks/README.md)
+# Benchmark harness — source checkout only, not shipped in the npm package
+# (see benchmarks/README.md)
 sysmara benchmark list
 sysmara benchmark run <suite> --models anthropic/<id>,openai/<id> [--dry-run] \
   [--max-tokens 16000] [--temperature 0|omit]

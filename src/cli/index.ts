@@ -24,13 +24,7 @@ import { commandDbGenerate, commandDbMigrate, commandDbStatus } from './commands
 import { commandFlowList, commandFlowValidate, commandFlowRun, commandFlowLog } from './commands/flow.js';
 import { commandScaffold } from './commands/scaffold.js';
 import { commandStart } from './commands/start.js';
-import {
-  commandBenchmarkList,
-  commandBenchmarkRun,
-  commandBenchmarkAudit,
-  commandBenchmarkSummarize,
-} from './commands/benchmark.js';
-import { commandBenchmarkScalability } from './commands/scalability.js';
+import { loadHarness } from './harness.js';
 import { commandStats } from './commands/stats.js';
 import { commandGenerate } from './commands/generate.js';
 
@@ -77,7 +71,8 @@ Commands:
                                Emit FastAPI/Pydantic scaffold parallel to TypeScript scaffold
   generate tla [--out-dir <p>] [--overwrite]
                                Emit TLA+ specification stub per flow for formal verification
-  benchmark list               List available benchmark suites
+  benchmark list               List available benchmark suites (source checkout only;
+                               the harness is not shipped in the npm package)
   benchmark run <suite> --models <prov/id,...> [--conditions ...] [--tasks ...] [--dry-run]
                                [--max-tokens N (default 16000)] [--temperature N|omit (default 0)]
                                Run a benchmark suite; writes core/benchmarks/results/<runId>/
@@ -368,6 +363,21 @@ async function main(): Promise<void> {
 
       case 'benchmark': {
         const subcommand = positional[1];
+        // Loaded lazily: the harness is not shipped in the npm package.
+        if (subcommand === 'scalability') {
+          const scal = await loadHarness(() => import('./commands/scalability.js'));
+          if (!scal) process.exit(1);
+          await scal.commandBenchmarkScalability(cwd, flags);
+          break;
+        }
+        const bench = await loadHarness(() => import('./commands/benchmark.js'));
+        if (!bench) process.exit(1);
+        const {
+          commandBenchmarkList,
+          commandBenchmarkRun,
+          commandBenchmarkAudit,
+          commandBenchmarkSummarize,
+        } = bench;
         if (!subcommand || subcommand === 'list') {
           await commandBenchmarkList(cwd);
         } else if (subcommand === 'run') {
@@ -391,8 +401,6 @@ async function main(): Promise<void> {
             process.exit(1);
           }
           await commandBenchmarkSummarize(cwd, dir);
-        } else if (subcommand === 'scalability') {
-          await commandBenchmarkScalability(cwd, flags);
         } else {
           console.error('Usage: sysmara benchmark <list|run|audit|summarize|scalability> [args]');
           process.exit(1);
