@@ -6,7 +6,7 @@
 export { generateDockerCompose, generateDockerfile, generateDockerignore } from './docker.js';
 export { generateEnvExample, generateEnvLocal, connectionString } from './env.js';
 export { generateGitignore } from './gitignore.js';
-export { generatePackageJson } from './package-json.js';
+export { generatePackageJson, coreDependencyRange } from './package-json.js';
 export { generateReadme } from './readme.js';
 export { generateServerEntry } from './server-entry.js';
 export { generateTsconfig } from './tsconfig.js';

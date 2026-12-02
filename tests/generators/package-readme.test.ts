@@ -1,4 +1,22 @@
-import { generatePackageJson } from '../../src/generators/package-json.js';
+import { readFileSync } from 'node:fs';
+import { generatePackageJson, coreDependencyRange } from '../../src/generators/package-json.js';
+
+const CURRENT_VERSION = (
+  JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version: string }
+).version;
+
+/** Minimal caret-range check (npm semantics for ^X.Y.Z, release versions only). */
+function caretSatisfies(range: string, version: string): boolean {
+  const m = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  const v = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!m || !v) return false;
+  const [rMaj, rMin, rPat] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const [vMaj, vMin, vPat] = [Number(v[1]), Number(v[2]), Number(v[3])];
+  if (vMaj !== rMaj) return false;
+  if (rMaj === 0 && vMin !== rMin) return false;
+  if (vMin !== rMin) return vMin > rMin;
+  return vPat >= rPat;
+}
 import { generateReadme } from '../../src/generators/readme.js';
 
 describe('generatePackageJson', () => {
@@ -38,6 +56,36 @@ describe('generatePackageJson', () => {
     const result = generatePackageJson('my-app', 'postgresql');
     const pkg = JSON.parse(result.content);
     expect(pkg.dependencies['@sysmara/core']).toBeDefined();
+  });
+
+  it('depends on a range that the running @sysmara/core version satisfies', () => {
+    const result = generatePackageJson('my-app', 'postgresql');
+    const pkg = JSON.parse(result.content);
+    const range: string = pkg.dependencies['@sysmara/core'];
+    expect(range).toBe(`^${CURRENT_VERSION}`);
+    expect(caretSatisfies(range, CURRENT_VERSION)).toBe(true);
+    expect(caretSatisfies('^0.6.0', CURRENT_VERSION)).toBe(false);
+  });
+
+  it('accepts an explicit core version', () => {
+    const pkg = JSON.parse(generatePackageJson('my-app', 'sqlite', '1.2.3').content);
+    expect(pkg.dependencies['@sysmara/core']).toBe('^1.2.3');
+  });
+});
+
+describe('coreDependencyRange', () => {
+  it('builds a caret range from a release version', () => {
+    expect(coreDependencyRange('0.8.3')).toBe('^0.8.3');
+  });
+
+  it('keeps prerelease tags so the prerelease itself satisfies the range', () => {
+    expect(coreDependencyRange('1.0.0-beta.2')).toBe('^1.0.0-beta.2');
+  });
+
+  it('falls back to "latest" when the version is unknown or malformed', () => {
+    expect(coreDependencyRange('unknown')).toBe('latest');
+    expect(coreDependencyRange('')).toBe('latest');
+    expect(coreDependencyRange('not.a.version')).toBe('latest');
   });
 });
 

@@ -37,6 +37,17 @@ describe('CLI commands', () => {
       expect(files).toContain('flows.yaml');
     });
 
+    it('writes a package.json depending on the running @sysmara/core version', async () => {
+      await commandInit(tmpDir);
+      const ownPkg = JSON.parse(
+        await readFile(new URL('../../package.json', import.meta.url), 'utf-8'),
+      ) as { version: string };
+      const pkg = JSON.parse(await readFile(join(tmpDir, 'package.json'), 'utf-8')) as {
+        dependencies: Record<string, string>;
+      };
+      expect(pkg.dependencies['@sysmara/core']).toBe(`^${ownPkg.version}`);
+    });
+
     it('creates sysmara.config.yaml', async () => {
       await commandInit(tmpDir);
       const config = await readFile(join(tmpDir, 'sysmara.config.yaml'), 'utf-8');
