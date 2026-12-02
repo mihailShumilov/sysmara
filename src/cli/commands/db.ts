@@ -10,7 +10,6 @@ import * as path from 'node:path';
 import type { SysmaraConfig } from '../../types/index.js';
 import { parseSpecDirectory } from '../../spec/index.js';
 import { getAdapter, listAdapters } from '../../database/index.js';
-import type { AdapterName } from '../../database/index.js';
 import { header, success, error, info, bullet, section } from '../format.js';
 
 /**
@@ -67,7 +66,7 @@ export async function commandDbGenerate(
     process.exit(1);
   }
 
-  const adapter = getAdapter(dbConfig.adapter as AdapterName);
+  const adapter = getAdapter(dbConfig.adapter);
   if (!adapter) {
     const available = listAdapters();
     console.error(error(`Database adapter "${dbConfig.adapter}" is not registered.`));
@@ -145,7 +144,7 @@ export async function commandDbMigrate(
     process.exit(1);
   }
 
-  const adapter = getAdapter(dbConfig.adapter as AdapterName);
+  const adapter = getAdapter(dbConfig.adapter);
   if (!adapter) {
     console.error(error(`Database adapter "${dbConfig.adapter}" is not registered.`));
     process.exit(1);
@@ -247,7 +246,7 @@ export async function commandDbStatus(
       console.log(info(`Output Dir: ${dbConfig.outputDir}`));
     }
 
-    const adapter = getAdapter(dbConfig.adapter as AdapterName);
+    const adapter = getAdapter(dbConfig.adapter);
     if (adapter) {
       console.log(success(`Adapter "${dbConfig.adapter}" is registered and ready.`));
     } else {

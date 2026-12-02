@@ -549,6 +549,12 @@ export interface SysmaraConfig {
   database?: DatabaseConfig;
 }
 
+/** Supported database providers. */
+export type DatabaseProvider = 'postgresql' | 'mysql' | 'sqlite';
+
+/** Supported ORM / query-builder adapter names. */
+export type AdapterName = 'prisma' | 'drizzle' | 'typeorm' | 'sysmara-orm';
+
 /**
  * Database configuration section within `sysmara.config.yaml`.
  *
@@ -558,8 +564,8 @@ export interface SysmaraConfig {
  * @property connectionString - Optional database connection string
  */
 export interface DatabaseConfig {
-  adapter: string;
-  provider: string;
+  adapter: AdapterName;
+  provider: DatabaseProvider;
   outputDir?: string;
   connectionString?: string;
 }

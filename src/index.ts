@@ -49,7 +49,8 @@ export type { PlanRequest } from './plan/index.js';
 // Runtime — HTTP server, router, config, errors, and logger
 export { SysmaraServer } from './runtime/index.js';
 export { Router } from './runtime/index.js';
-export { loadConfig, resolveConfig } from './runtime/index.js';
+export { loadConfig, resolveConfig, ConfigError } from './runtime/index.js';
+export type { ConfigIssue } from './runtime/index.js';
 export { SysmaraError, NotFoundError, ValidationError, ForbiddenError, BadRequestError } from './runtime/index.js';
 export { Logger } from './runtime/index.js';
 

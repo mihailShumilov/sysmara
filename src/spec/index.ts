@@ -37,6 +37,7 @@ export {
   actorContextSchema,
   handlerContextSchema,
   sysmaraConfigSchema,
+  databaseConfigSchema,
   generatedFileEntrySchema,
   generatedManifestSchema,
   entitiesFileSchema,

@@ -10,7 +10,8 @@ export type { Route, Handler } from './router.js';
 export { SysmaraServer } from './server.js';
 export type { ServerOptions } from './server.js';
 
-export { loadConfig, resolveConfig } from './config.js';
+export { loadConfig, resolveConfig, ConfigError } from './config.js';
+export type { ConfigIssue } from './config.js';
 
 export {
   SysmaraError,

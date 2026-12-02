@@ -14,10 +14,8 @@ import { runDiagnostics, formatDiagnosticsTerminal } from '../../diagnostics/ind
 import type { SysmaraConfig } from '../../types/index.js';
 import { scaffoldSpecs } from '../../scaffold/index.js';
 import { getAdapter } from '../../database/index.js';
-import type { AdapterName } from '../../database/index.js';
 import { header, success, error, info } from '../format.js';
 import { generateServerEntry } from '../../generators/server-entry.js';
-import type { DatabaseProvider } from '../../database/adapter.js';
 
 /**
  * Creates a directory (and any missing parent directories) if it does not already exist.
@@ -180,10 +178,9 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   }
 
   if (!serverEntryExists) {
-    const dbProvider = (config.database?.provider ?? 'sqlite') as DatabaseProvider;
     const serverEntry = generateServerEntry(specs, {
-      db: dbProvider,
-      orm: config.database?.adapter as 'sysmara-orm' | 'prisma' | 'drizzle' | 'typeorm' | undefined,
+      db: config.database?.provider ?? 'sqlite',
+      orm: config.database?.adapter,
       connectionString: config.database?.connectionString,
       port: config.port,
     });
@@ -196,7 +193,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   // Database schema generation (if database is configured)
   if (config.database) {
     if (!jsonMode) console.log('\n  Generating database schema...');
-    const adapter = getAdapter(config.database.adapter as AdapterName);
+    const adapter = getAdapter(config.database.adapter);
     if (adapter) {
       const dbOutputDir = path.resolve(cwd, config.database.outputDir ?? './app/database');
       const schemaFiles = adapter.generateSchema(specs);

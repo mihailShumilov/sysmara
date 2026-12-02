@@ -12,8 +12,7 @@ import { parseSpecDirectory } from '../../spec/index.js';
 import { SysmaraServer } from '../../runtime/server.js';
 import { ValidationError } from '../../runtime/errors.js';
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
-import type { DatabaseAdapterConfig, DatabaseProvider } from '../../database/adapter.js';
-import type { AdapterName } from '../../database/adapter.js';
+import type { DatabaseAdapterConfig } from '../../database/adapter.js';
 import { header, success, error, info } from '../format.js';
 import { parsePortFlag } from '../args.js';
 
@@ -346,8 +345,8 @@ export async function commandStart(
   // 2. Connect to database
   console.log('\n  Connecting to database...');
   const dbConfig: DatabaseAdapterConfig = {
-    adapter: (config.database?.adapter ?? 'sysmara-orm') as AdapterName,
-    provider: (config.database?.provider ?? 'sqlite') as DatabaseProvider,
+    adapter: config.database?.adapter ?? 'sysmara-orm',
+    provider: config.database?.provider ?? 'sqlite',
     connectionString: config.database?.connectionString ?? 'sqlite://./data.db',
   };
 

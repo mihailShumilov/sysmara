@@ -5,14 +5,10 @@
  * migrations, and repository code for a given ORM/query builder.
  */
 
-import type { SystemSpecs, CapabilitySpec } from '../types/index.js';
+import type { SystemSpecs, CapabilitySpec, AdapterName, DatabaseProvider } from '../types/index.js';
 import type { GeneratedFile } from '../compiler/index.js';
 
-/** Supported database providers. */
-export type DatabaseProvider = 'postgresql' | 'mysql' | 'sqlite';
-
-/** Supported ORM / query-builder adapter names. */
-export type AdapterName = 'prisma' | 'drizzle' | 'typeorm' | 'sysmara-orm';
+export type { AdapterName, DatabaseProvider } from '../types/index.js';
 
 /**
  * Configuration for the database adapter layer, typically defined

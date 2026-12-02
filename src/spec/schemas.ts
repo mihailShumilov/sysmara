@@ -301,6 +301,14 @@ export const handlerContextSchema = z.object({
   capability: z.string(),
 });
 
+/** Zod schema for validating {@link DatabaseConfig} objects (the `database` config section). */
+export const databaseConfigSchema = z.object({
+  adapter: z.enum(['prisma', 'drizzle', 'typeorm', 'sysmara-orm']),
+  provider: z.enum(['postgresql', 'mysql', 'sqlite']),
+  outputDir: z.string().optional(),
+  connectionString: z.string().optional(),
+});
+
 /** Zod schema for validating {@link SysmaraConfig} objects. */
 export const sysmaraConfigSchema = z.object({
   name: z.string(),
@@ -312,6 +320,7 @@ export const sysmaraConfigSchema = z.object({
   port: z.number(),
   host: z.string(),
   logLevel: z.enum(['debug', 'info', 'warn', 'error']),
+  database: databaseConfigSchema.optional(),
 });
 
 // ── Generated Manifest ──
