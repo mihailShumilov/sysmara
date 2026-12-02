@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { SysmaraRepository } from '../../../../src/database/adapters/sysmara-orm/repository.js';
+import { SysmaraRepository, resolveInvariantsChecked } from '../../../../src/database/adapters/sysmara-orm/repository.js';
+import { SysmaraORM } from '../../../../src/database/adapters/sysmara-orm/orm.js';
 import { OperationLog } from '../../../../src/database/adapters/sysmara-orm/operation-log.js';
 import { InMemoryDriver, SqliteDriver } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import type { DatabaseDriver } from '../../../../src/database/adapters/sysmara-orm/driver.js';
@@ -197,5 +198,55 @@ describe('SysmaraRepository construction', () => {
   it('rejects access to an entity the capability does not declare', async () => {
     const repo = new SysmaraRepository<Todo>('todo', makeCapability({ entities: [] }), makeSpecs(), new OperationLog(), new InMemoryDriver());
     await expect(repo.findById('t1')).rejects.toThrow(/does not declare access to entity "todo"/);
+  });
+});
+
+describe('operation-log invariants', () => {
+  const inv = (name: string, entity: string) => ({
+    name,
+    description: 'x',
+    entity,
+    rule: 'x',
+    severity: 'error' as const,
+    enforcement: 'runtime' as const,
+  });
+
+  it('keeps capability order, drops unknown and other-entity names, and lets the first spec decide', () => {
+    const specs = makeSpecs({
+      invariants: [inv('b', 'todo'), inv('a', 'todo'), inv('dup', 'project'), inv('dup', 'todo'), inv('p', 'project')],
+    });
+    const cap = makeCapability({ invariants: ['a', 'missing', 'p', 'b', 'dup', 'a'] });
+    expect(resolveInvariantsChecked(specs, cap, 'todo')).toEqual(['a', 'b', 'a']);
+  });
+
+  it('gives every log entry its own invariants array', async () => {
+    const driver = new InMemoryDriver('sqlite');
+    await driver.connect();
+    const specs = makeSpecs();
+    await driver.exec(generateSchema(specs, 'sqlite'));
+    const log = new OperationLog();
+    const repo = new SysmaraRepository<Todo>('todo', makeCapability(), specs, log, driver);
+    await repo.findById('x');
+    await repo.findById('y');
+    const [first, second] = log.getAll();
+    first?.invariants_checked.push('mutated');
+    expect(second?.invariants_checked).toEqual(['todo_title_not_empty']);
+    await repo.findById('z');
+    expect(log.getAll().at(-1)?.invariants_checked).toEqual(['todo_title_not_empty']);
+    await driver.disconnect();
+  });
+
+  it('logs the same invariants through SysmaraORM.repository() as a directly built repository', async () => {
+    const specs = makeSpecs();
+    const orm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite' }, specs);
+    await orm.connect();
+    await orm.applySchema();
+    await orm.repository<Todo>('todo', 'manage_todos').findById('x');
+    await orm.repository<Todo>('todo', 'manage_todos').findById('y');
+    expect(orm.getOperationLog().map((e) => e.invariants_checked)).toEqual([
+      ['todo_title_not_empty'],
+      ['todo_title_not_empty'],
+    ]);
+    await orm.disconnect();
   });
 });

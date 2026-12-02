@@ -12,7 +12,7 @@
 
 import type { SystemSpecs, CapabilitySpec } from '../../../types/index.js';
 import type { DatabaseAdapterConfig } from '../../adapter.js';
-import { SysmaraRepository } from './repository.js';
+import { SysmaraRepository, resolveInvariantsChecked } from './repository.js';
 import { CapabilityQueryBuilder } from './query-builder.js';
 import { OperationLog } from './operation-log.js';
 import type { OperationLogEntry } from './operation-log.js';
@@ -70,6 +70,9 @@ export class SysmaraORM {
 
   /** Cache of resolved capability specs by name. */
   private capabilityMap: Map<string, CapabilitySpec>;
+
+  /** Invariants checked per capability/entity pair, cached across repository() calls. */
+  private invariantsCheckedCache = new Map<string, readonly string[]>();
 
   /** The database driver for executing queries. */
   private driver: DatabaseDriver | null = null;
@@ -266,12 +269,20 @@ export class SysmaraORM {
       cap = found;
     }
 
+    const cacheKey = `${cap.name}\u0000${entityName}`;
+    let invariantsChecked = this.invariantsCheckedCache.get(cacheKey);
+    if (!invariantsChecked) {
+      invariantsChecked = resolveInvariantsChecked(this.specs, cap, entityName);
+      this.invariantsCheckedCache.set(cacheKey, invariantsChecked);
+    }
+
     return new SysmaraRepository<T>(
       entityName,
       cap,
       this.specs,
       this.operationLog,
       this.driver,
+      invariantsChecked,
     );
   }
 

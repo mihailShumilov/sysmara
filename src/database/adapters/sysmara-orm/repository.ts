@@ -29,6 +29,9 @@ export class SysmaraRepository<T> {
   /** The query builder for generating parameterized SQL. */
   private queryBuilder: CapabilityQueryBuilder;
 
+  /** Capability invariants that apply to this entity, resolved once per repository. */
+  private invariantsChecked: readonly string[];
+
   /**
    * Creates a new SysmaraRepository.
    *
@@ -37,13 +40,16 @@ export class SysmaraRepository<T> {
    * @param specs - The complete system specifications
    * @param operationLog - The shared operation log for recording operations
    * @param driver - The database driver for executing queries
+   * @param invariantsChecked - Optional precomputed result of
+   *   {@link resolveInvariantsChecked} for this entity and capability
    */
   constructor(
     private entityName: string,
     private capability: CapabilitySpec,
-    private specs: SystemSpecs,
+    specs: SystemSpecs,
     private operationLog: OperationLog,
     private driver: DatabaseDriver,
+    invariantsChecked?: readonly string[],
   ) {
     const found = specs.entities.find((e) => e.name === entityName);
     if (!found) {
@@ -51,6 +57,7 @@ export class SysmaraRepository<T> {
     }
     this.entity = found;
     this.queryBuilder = new CapabilityQueryBuilder(specs);
+    this.invariantsChecked = invariantsChecked ?? resolveInvariantsChecked(specs, capability, entityName);
   }
 
   /**
@@ -207,21 +214,36 @@ export class SysmaraRepository<T> {
     durationMs: number,
     affectedRows: number,
   ): void {
-    // Resolve invariant names from the capability
-    const invariantsChecked = this.capability.invariants.filter((invName) => {
-      const inv = this.specs.invariants.find((i) => i.name === invName);
-      return inv && inv.entity === this.entityName;
-    });
-
     this.operationLog.record({
       capability: this.capability.name,
       entity: this.entityName,
       operation,
-      invariants_checked: invariantsChecked,
+      invariants_checked: [...this.invariantsChecked],
       affected_fields: affectedFields,
       duration_ms: durationMs,
       affected_rows: affectedRows,
       sql_template: sqlTemplate,
     });
   }
+}
+
+/**
+ * Returns the capability's invariant names, in declaration order, whose
+ * invariant spec targets `entityName`. Names without a matching invariant spec
+ * are dropped; when several specs share a name, the first one decides.
+ *
+ * @param specs - The complete system specifications
+ * @param capability - The capability whose invariants are listed
+ * @param entityName - The entity the repository operates on
+ * @returns The invariant names recorded as checked in the operation log
+ */
+export function resolveInvariantsChecked(
+  specs: SystemSpecs,
+  capability: CapabilitySpec,
+  entityName: string,
+): string[] {
+  return capability.invariants.filter((invName) => {
+    const inv = specs.invariants.find((i) => i.name === invName);
+    return inv?.entity === entityName;
+  });
 }
