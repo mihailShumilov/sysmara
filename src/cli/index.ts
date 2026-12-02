@@ -24,6 +24,7 @@ import { commandDbGenerate, commandDbMigrate, commandDbStatus } from './commands
 import { commandFlowList, commandFlowValidate, commandFlowRun, commandFlowLog } from './commands/flow.js';
 import { commandScaffold } from './commands/scaffold.js';
 import { commandStart } from './commands/start.js';
+import { formatHelp, normalizeDbProvider, normalizeOrmAdapter, parseFlags } from './args.js';
 
 /** Current CLI version string, displayed by `--version`. */
 const VERSION = '0.8.0';
@@ -33,73 +34,7 @@ const VERSION = '0.8.0';
  * to standard output.
  */
 function printHelp(): void {
-  const help = `
-sysmara v${VERSION} — SysMARA: Model / Architecture / Runtime Abstraction for AI-native backends
-
-Usage: sysmara <command> [options]
-
-Commands:
-  init [--db <pg|mysql|sqlite>] [--orm <sysmara-orm|prisma|drizzle|typeorm>] [--no-implement]
-                               Create a new project with DB, Docker, env, package.json, README
-  add <type> <name>            Add entity, capability, policy, invariant, module, or flow
-  validate                     Validate all specs
-  build                        Full build: validate, graph, compile, diagnose
-  graph                        Generate system-graph.json and system-map.json
-  compile                      Run capability compiler
-  doctor                       Comprehensive system health check
-  check boundaries             Check module boundary violations
-  explain <type> <name>        Explain a capability, invariant, or module
-  impact <type> <name>         Analyze impact of a capability or entity
-  plan create <title>          Create a change plan skeleton
-  plan show <file>             Display a change plan
-  db generate                  Generate database schema from specs
-  db migrate                   Create database migration
-  db status                    Show database adapter status
-  flow list                    List all flows with step counts
-  flow validate <name>         Validate a flow (check capabilities exist)
-  flow run <name> --input <j>  Execute a flow with JSON input
-  flow log                     Show execution log summary
-  scaffold                     Generate starter app/ files from specs (skip existing)
-  start [--port N] [--host H] [--no-schema]
-                               Start the server with auto-wired routes from specs
-  help                         Show this help
-
-Options:
-  --json                       Output in JSON format (where supported)
-  --version, -v                Show version`;
-  console.log(help.trim());
-}
-
-/**
- * Separates positional arguments from flag options in a raw argument list.
- *
- * @param args - Raw CLI arguments (after stripping the node/script prefix).
- * @returns An object containing the ordered `positional` arguments and a `json` flag
- *          indicating whether `--json` was present.
- */
-function parseFlags(args: string[]): { positional: string[]; json: boolean; flags: Record<string, string> } {
-  const positional: string[] = [];
-  const flags: Record<string, string> = {};
-  let json = false;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--json') {
-      json = true;
-    } else if (arg.startsWith('--') && arg.includes('=')) {
-      const [key, ...rest] = arg.slice(2).split('=');
-      flags[key!] = rest.join('=');
-    } else if (arg.startsWith('--no-')) {
-      flags[arg.slice(2)] = 'true';
-    } else if (arg.startsWith('--') && i + 1 < args.length && !args[i + 1]!.startsWith('--')) {
-      flags[arg.slice(2)] = args[i + 1]!;
-      i++;
-    } else if (!arg.startsWith('--')) {
-      positional.push(arg);
-    }
-  }
-
-  return { positional, json, flags };
+  console.log(formatHelp(VERSION));
 }
 
 /**
@@ -127,8 +62,8 @@ async function main(): Promise<void> {
   try {
     switch (positional[0]) {
       case 'init': {
-        const db = (flags.db ?? 'postgresql') as 'postgresql' | 'mysql' | 'sqlite';
-        const orm = (flags.orm ?? 'sysmara-orm') as 'sysmara-orm' | 'prisma' | 'drizzle' | 'typeorm';
+        const db = normalizeDbProvider(flags.db);
+        const orm = normalizeOrmAdapter(flags.orm);
         const noImplement = flags['no-implement'] !== undefined;
         await commandInit(cwd, { db, orm, noImplement });
         break;

@@ -15,6 +15,7 @@ import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
 import type { DatabaseAdapterConfig, DatabaseProvider } from '../../database/adapter.js';
 import type { AdapterName } from '../../database/adapter.js';
 import { header, success, error, info } from '../format.js';
+import { parsePortFlag } from '../args.js';
 
 /**
  * Extract actor identity from HTTP headers.
@@ -363,7 +364,7 @@ export async function commandStart(
   }
 
   // 4. Create server
-  const port = flags.port ? parseInt(flags.port, 10) : config.port;
+  const port = parsePortFlag(flags.port, config.port);
   const host = flags.host ?? config.host;
   const server = new SysmaraServer({ port, host, actorExtractor: headerActorExtractor });
 
