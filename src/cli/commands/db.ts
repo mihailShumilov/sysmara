@@ -84,7 +84,7 @@ export async function commandDbGenerate(
     console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
     process.exit(1);
   }
-  const files = adapter.generateSchema(result.specs);
+  const files = adapter.generateSchema(result.specs, dbConfig.provider);
 
   // Materialise generated schema to disk under database.outputDir (preferred)
   // or generatedDir as a fallback. This is what users expect from a
@@ -170,7 +170,7 @@ export async function commandDbMigrate(
     glossary: [],
   };
 
-  const files = adapter.generateMigration(emptySpecs, specs);
+  const files = adapter.generateMigration(emptySpecs, specs, dbConfig.provider);
 
   const outputDir = resolveDbOutputDir(cwd, config);
   const writtenPaths: string[] = [];

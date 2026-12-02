@@ -129,6 +129,16 @@ describe('commandBuild on a freshly initialised project', () => {
     expect(project.stdout()).toContain('Build completed with errors.');
   });
 
+  it('generates the database schema for the configured provider (sqlite)', async () => {
+    expect(project.config.database?.provider).toBe('sqlite');
+    await commandBuild(project.dir, project.config, true);
+    const dbDir = project.config.database?.outputDir ?? './app/database';
+    const sql = await readFile(join(project.dir, dbDir, 'sysmara-orm', 'schema.sql'), 'utf-8');
+    expect(sql).toContain('CREATE TABLE');
+    expect(sql).not.toContain('UUID');
+    expect(sql).not.toContain('TIMESTAMPTZ');
+  });
+
   it('does not report AX501 for a generated zone covered by the manifest', async () => {
     await commandBuild(project.dir, project.config, true);
     const codes = project.json<BuildJson>().diagnostics.diagnostics.map((d) => d.code);

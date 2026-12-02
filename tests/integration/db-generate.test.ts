@@ -144,6 +144,17 @@ describe('sysmara db generate — file write', () => {
     expect(parsed.written.length).toBeGreaterThan(0);
     expect(parsed.outputDir.endsWith('app/database')).toBe(true);
   });
+
+  it('emits DDL for the configured provider (sqlite, not postgres)', async () => {
+    const config = makeConfig({ database: { adapter: 'sysmara-orm', provider: 'sqlite', outputDir: './app/database' } });
+    await commandDbGenerate(cwd, config, false);
+
+    const content = await readFile(join(cwd, 'app', 'database', 'sysmara-orm', 'schema.sql'), 'utf-8');
+    expect(content).toContain('CREATE TABLE');
+    expect(content).not.toContain('UUID');
+    expect(content).not.toContain('TIMESTAMPTZ');
+    expect(content).toContain('TEXT');
+  });
 });
 
 describe('sysmara db migrate — file write', () => {
@@ -168,5 +179,17 @@ describe('sysmara db migrate — file write', () => {
     const dbDir = join(cwd, 'app', 'database');
     const stats = await stat(dbDir);
     expect(stats.isDirectory()).toBe(true);
+  });
+
+  it('emits migration DDL for the configured provider (sqlite, not postgres)', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const config = makeConfig({ database: { adapter: 'sysmara-orm', provider: 'sqlite', outputDir: './app/database' } });
+    await commandDbMigrate(cwd, config, true);
+
+    const parsed = JSON.parse(out.mock.calls.map((c) => c[0]).join('\n')) as { files: Array<{ content: string }> };
+    const sql = parsed.files.map((f) => f.content).join('\n');
+    expect(sql).toContain('CREATE TABLE');
+    expect(sql).not.toContain('UUID');
+    expect(sql).not.toContain('TIMESTAMPTZ');
   });
 });

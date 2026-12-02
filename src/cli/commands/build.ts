@@ -196,7 +196,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
     const adapter = getAdapter(config.database.adapter);
     if (adapter) {
       const dbOutputDir = path.resolve(cwd, config.database.outputDir ?? './app/database');
-      const schemaFiles = adapter.generateSchema(specs);
+      const schemaFiles = adapter.generateSchema(specs, config.database.provider);
       for (const file of schemaFiles) {
         await writeFile(path.join(dbOutputDir, file.path), file.content);
       }
