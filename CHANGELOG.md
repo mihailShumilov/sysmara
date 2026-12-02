@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Consistent decoding parameters across providers** — every adapter now sends `temperature` 0 by default (OpenAI previously sent none) and an output-token cap of 16000 (previously 4096). Both are configurable (`--temperature <n|omit>`, `--max-tokens <n>`, `RunConfig.temperature` / `maxOutputTokens`). A provider that rejects an explicit temperature (HTTP 400) is retried once without it, and the applied values are recorded per cell.
 - **Provider-reported model id recorded** — `raw/*.meta.json` now includes `resolvedModel` (the snapshot the provider actually served) and `finishReason`.
 
+- **Auditor ignores comments** — static checkpoints (regex, import, call) now run against the extracted code with JS/TS comments removed by a small string/template/regex-aware lexer (`stripComments`), so a constraint that is only described in a comment no longer counts as enforced. Code that is empty after comment removal fails every checkpoint; previously the control tasks' `no_extraneous_check` absence pattern passed on empty output. This is an auditing-procedure change and applies to all re-audits; no published run predates it.
+- **Deterministic scaffold context** — GRAPH_AND_SCAFFOLD prompts list invariant/policy stubs in sorted order instead of filesystem `readdir` order.
+- **Tests for the benchmark harness** — unit tests for the auditor (known-good / known-bad fixture responses for ecommerce T01, T06, logistics T01, saas-billing T01, T08; comment stripping; empty output), the suite loader (integrity of all 30 shipped tasks) and the context builder. Known regex weaknesses are pinned by tests so any rubric change is deliberate and disclosed.
+
 ### Changed
 
 - CLI argument parser now treats bare `--flag` (no value, not followed by another argument) as a boolean flag set to `true`. Fixes silent dropping of trailing boolean flags such as `--dry-run`.

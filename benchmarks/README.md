@@ -130,3 +130,12 @@ node dist/cli/index.js benchmark summarize <runId>
 
 The captured `raw/*.response.txt` files are the ground truth; the
 audit is a pure function of those plus the current task YAMLs.
+
+Auditing procedure: code is taken from the fenced blocks of the
+response (the whole response if there are none), JS/TS comments are
+removed, and each checkpoint is evaluated against the remaining code.
+Code that is empty after comment removal fails every checkpoint.
+Rubric (task YAML) changes made after looking at model outputs must be
+disclosed alongside the results; `tests/benchmarks/auditor.test.ts`
+pins the known weaknesses of the current regexes so such changes are
+always explicit.

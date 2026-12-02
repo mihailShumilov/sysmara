@@ -103,7 +103,9 @@ export function renderScaffoldContext(
   for (const d of dirs) {
     const full = path.join(scaffoldDir, d);
     if (!fs.existsSync(full)) continue;
-    for (const f of fs.readdirSync(full)) {
+    // Sorted so the prompt is byte-identical across filesystems
+    // (readdir order is filesystem-dependent).
+    for (const f of fs.readdirSync(full).sort()) {
       if (f.endsWith('.ts')) include(d, path.join(full, f));
     }
   }
