@@ -1,6 +1,6 @@
 import { analyzeImpact } from '../../src/impact/analyzer.js';
 import { buildSystemGraph } from '../../src/graph/builder.js';
-import type { SystemSpecs, RouteSpec } from '../../src/types/index.js';
+import type { SystemSpecs, RouteSpec, SystemGraph, GraphNode, GraphEdge } from '../../src/types/index.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -206,5 +206,53 @@ describe('analyzeImpact', () => {
       expect(artifact).toMatch(/^generated\/\w+\/.+\.ts$/);
       expect(artifact).not.toContain('file');
     }
+  });
+});
+
+describe('analyzeImpact on hand-built graphs', () => {
+  const graphOf = (nodes: GraphNode[], edges: GraphEdge[]): SystemGraph => ({ version: '0.1.0', generatedAt: '', nodes, edges });
+
+  it('resolves a repeated target id to its first node and traversed ids to their last', () => {
+    const graph = graphOf(
+      [
+        { id: 'entity:e', type: 'entity', name: 'first' },
+        { id: 'capability:c', type: 'capability', name: 'c-first' },
+        { id: 'entity:e', type: 'entity', name: 'second' },
+        { id: 'capability:c', type: 'capability', name: 'c-last' },
+      ],
+      [{ source: 'capability:c', target: 'entity:e', type: 'uses_entity' }],
+    );
+    const impact = analyzeImpact(graph, 'entity:e');
+    expect(impact?.affectedCapabilities).toEqual(['c-last']);
+    expect(impact?.generatedArtifacts).toEqual(['generated/capability/c-last.ts', 'generated/entity/first.ts']);
+  });
+
+  it('stops at depth 3', () => {
+    const ids = ['entity:e0', 'capability:c1', 'policy:p2', 'invariant:i3', 'module:m4'];
+    const nodes = ids.map((id) => {
+      const [type, name] = id.split(':') as [GraphNode['type'], string];
+      return { id, type, name };
+    });
+    const edges = ids.slice(1).map((id, i) => ({ source: ids[i] as string, target: id, type: 'uses_entity' as const }));
+    const impact = analyzeImpact(graphOf(nodes, edges), 'entity:e0');
+    expect([...(impact?.affectedCapabilities ?? []), ...(impact?.affectedPolicies ?? []), ...(impact?.affectedInvariants ?? [])])
+      .toEqual(['c1', 'p2', 'i3']);
+    expect(impact?.affectedModules).toEqual([]);
+  });
+
+  it('traverses a very wide neighbourhood in linear time', () => {
+    // Regression guard: dequeuing with Array.shift() made this quadratic (~20 s
+    // at this size); the cursor-based BFS takes ~0.3 s. Bound is deliberately generous.
+    const n = 300_000;
+    const nodes: GraphNode[] = [{ id: 'entity:hub', type: 'entity', name: 'hub' }];
+    const edges: GraphEdge[] = [];
+    for (let i = 0; i < n; i++) {
+      nodes.push({ id: `capability:c${i}`, type: 'capability', name: `c${i}` });
+      edges.push({ source: `capability:c${i}`, target: 'entity:hub', type: 'uses_entity' });
+    }
+    const start = performance.now();
+    const impact = analyzeImpact(graphOf(nodes, edges), 'entity:hub');
+    expect(performance.now() - start).toBeLessThan(2500);
+    expect(impact?.affectedCapabilities).toHaveLength(n);
   });
 });
