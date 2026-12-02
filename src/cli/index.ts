@@ -4,26 +4,14 @@
  * Entry point for the `sysmara` CLI. Parses command-line arguments, resolves
  * project configuration, and dispatches to the appropriate sub-command handler
  * (init, add, validate, build, graph, compile, doctor, check, explain, impact, plan).
+ *
+ * Command modules and the config loader are imported on demand, so `--version`
+ * and `--help` load only this file and its argument helpers.
  */
 
 import * as path from 'node:path';
 import * as process from 'node:process';
-import { resolveConfig } from '../runtime/config.js';
-import { commandInit } from './commands/init.js';
-import { commandAdd } from './commands/add.js';
-import { commandValidate } from './commands/validate.js';
-import { commandBuild } from './commands/build.js';
-import { commandGraph } from './commands/graph.js';
-import { commandCompile } from './commands/compile.js';
-import { commandDoctor } from './commands/doctor.js';
-import { commandExplain } from './commands/explain.js';
-import { commandImpact } from './commands/impact.js';
-import { commandPlanCreate, commandPlanShow } from './commands/plan.js';
-import { commandCheckBoundaries } from './commands/check.js';
-import { commandDbGenerate, commandDbMigrate, commandDbStatus } from './commands/db.js';
-import { commandFlowList, commandFlowValidate, commandFlowRun, commandFlowLog } from './commands/flow.js';
-import { commandScaffold } from './commands/scaffold.js';
-import { commandStart } from './commands/start.js';
+import type { SysmaraConfig } from '../types/index.js';
 import { formatHelp, normalizeDbProvider, normalizeOrmAdapter, parseFlags } from './args.js';
 import { readPackageVersion } from './version.js';
 
@@ -36,6 +24,12 @@ const VERSION = readPackageVersion();
  */
 function printHelp(): void {
   console.log(formatHelp(VERSION));
+}
+
+/** Loads and resolves `sysmara.config.yaml` from the working directory. */
+async function loadConfig(cwd: string): Promise<SysmaraConfig> {
+  const { resolveConfig } = await import('../runtime/config.js');
+  return resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
 }
 
 /**
@@ -66,7 +60,7 @@ async function main(): Promise<void> {
         const db = normalizeDbProvider(flags.db);
         const orm = normalizeOrmAdapter(flags.orm);
         const noImplement = flags['no-implement'] !== undefined;
-        await commandInit(cwd, { db, orm, noImplement });
+        await (await import('./commands/init.js')).commandInit(cwd, { db, orm, noImplement });
         break;
       }
 
@@ -78,39 +72,39 @@ async function main(): Promise<void> {
           console.error('Types: entity, capability, policy, invariant, module, flow');
           process.exit(1);
         }
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandAdd(cwd, type, name, config);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/add.js')).commandAdd(cwd, type, name, config);
         break;
       }
 
       case 'validate': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandValidate(cwd, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/validate.js')).commandValidate(cwd, config, jsonMode);
         break;
       }
 
       case 'build': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
+        const config = await loadConfig(cwd);
         const noImpl = flags['no-implement'] !== undefined;
-        await commandBuild(cwd, config, jsonMode, { implement: !noImpl });
+        await (await import('./commands/build.js')).commandBuild(cwd, config, jsonMode, { implement: !noImpl });
         break;
       }
 
       case 'graph': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandGraph(cwd, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/graph.js')).commandGraph(cwd, config, jsonMode);
         break;
       }
 
       case 'compile': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandCompile(cwd, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/compile.js')).commandCompile(cwd, config, jsonMode);
         break;
       }
 
       case 'doctor': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandDoctor(cwd, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/doctor.js')).commandDoctor(cwd, config, jsonMode);
         break;
       }
 
@@ -120,8 +114,8 @@ async function main(): Promise<void> {
           console.error('Usage: sysmara check boundaries');
           process.exit(1);
         }
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandCheckBoundaries(cwd, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/check.js')).commandCheckBoundaries(cwd, config, jsonMode);
         break;
       }
 
@@ -133,8 +127,8 @@ async function main(): Promise<void> {
           console.error('Types: capability, invariant, module');
           process.exit(1);
         }
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandExplain(cwd, type, name, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/explain.js')).commandExplain(cwd, type, name, config, jsonMode);
         break;
       }
 
@@ -146,8 +140,8 @@ async function main(): Promise<void> {
           console.error('Types: capability, entity');
           process.exit(1);
         }
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandImpact(cwd, type, name, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/impact.js')).commandImpact(cwd, type, name, config, jsonMode);
         break;
       }
 
@@ -158,7 +152,7 @@ async function main(): Promise<void> {
           process.exit(1);
         }
 
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
+        const config = await loadConfig(cwd);
 
         if (subcommand === 'create') {
           const title = positional[2];
@@ -166,14 +160,14 @@ async function main(): Promise<void> {
             console.error('Usage: sysmara plan create <title>');
             process.exit(1);
           }
-          await commandPlanCreate(cwd, title, config, jsonMode);
+          await (await import('./commands/plan.js')).commandPlanCreate(cwd, title, config, jsonMode);
         } else if (subcommand === 'show') {
           const filePath = positional[2];
           if (!filePath) {
             console.error('Usage: sysmara plan show <file>');
             process.exit(1);
           }
-          await commandPlanShow(cwd, filePath, config, jsonMode);
+          await (await import('./commands/plan.js')).commandPlanShow(cwd, filePath, config, jsonMode);
         } else {
           console.error(`Unknown plan subcommand: ${subcommand}`);
           console.error('Usage: sysmara plan <create|show> [args]');
@@ -184,14 +178,14 @@ async function main(): Promise<void> {
 
       case 'db': {
         const subcommand = positional[1];
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
+        const config = await loadConfig(cwd);
 
         if (subcommand === 'generate') {
-          await commandDbGenerate(cwd, config, jsonMode);
+          await (await import('./commands/db.js')).commandDbGenerate(cwd, config, jsonMode);
         } else if (subcommand === 'migrate') {
-          await commandDbMigrate(cwd, config, jsonMode);
+          await (await import('./commands/db.js')).commandDbMigrate(cwd, config, jsonMode);
         } else if (subcommand === 'status') {
-          await commandDbStatus(cwd, config, jsonMode);
+          await (await import('./commands/db.js')).commandDbStatus(cwd, config, jsonMode);
         } else {
           console.error('Usage: sysmara db <generate|migrate|status>');
           process.exit(1);
@@ -200,30 +194,30 @@ async function main(): Promise<void> {
       }
 
       case 'scaffold': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandScaffold(cwd, config, jsonMode);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/scaffold.js')).commandScaffold(cwd, config, jsonMode);
         break;
       }
 
       case 'start': {
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
-        await commandStart(cwd, config, flags);
+        const config = await loadConfig(cwd);
+        await (await import('./commands/start.js')).commandStart(cwd, config, flags);
         break;
       }
 
       case 'flow': {
         const subcommand = positional[1];
-        const config = resolveConfig(path.join(cwd, 'sysmara.config.yaml'));
+        const config = await loadConfig(cwd);
 
         if (subcommand === 'list') {
-          await commandFlowList(cwd, config, jsonMode);
+          await (await import('./commands/flow.js')).commandFlowList(cwd, config, jsonMode);
         } else if (subcommand === 'validate') {
           const name = positional[2];
           if (!name) {
             console.error('Usage: sysmara flow validate <name>');
             process.exit(1);
           }
-          await commandFlowValidate(cwd, name, config, jsonMode);
+          await (await import('./commands/flow.js')).commandFlowValidate(cwd, name, config, jsonMode);
         } else if (subcommand === 'run') {
           const name = positional[2];
           const inputIdx = rawArgs.indexOf('--input');
@@ -232,9 +226,9 @@ async function main(): Promise<void> {
             console.error('Usage: sysmara flow run <name> --input <json>');
             process.exit(1);
           }
-          await commandFlowRun(cwd, name, inputJson, config, jsonMode);
+          await (await import('./commands/flow.js')).commandFlowRun(cwd, name, inputJson, config, jsonMode);
         } else if (subcommand === 'log') {
-          await commandFlowLog(cwd, config, jsonMode);
+          await (await import('./commands/flow.js')).commandFlowLog(cwd, config, jsonMode);
         } else {
           console.error('Usage: sysmara flow <list|validate|run|log>');
           process.exit(1);
