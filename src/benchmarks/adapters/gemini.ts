@@ -5,10 +5,11 @@
  */
 
 import type { ModelAdapter } from '../types.js';
-import { postJson } from './base.js';
+import { DEFAULT_MAX_OUTPUT_TOKENS, postJson } from './base.js';
 
 interface GeminiResponse {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  modelVersion?: string;
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
   usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
 }
 
@@ -24,7 +25,7 @@ function requireGeminiKey(): string {
 
 export const geminiAdapter: ModelAdapter = {
   provider: 'gemini',
-  async complete({ model, system, user, maxOutputTokens }) {
+  async complete({ model, system, user, maxOutputTokens, temperature }) {
     const apiKey = requireGeminiKey();
     // The key goes in the x-goog-api-key header, never in the URL: URLs
     // end up in error messages, proxies and logs.
@@ -33,8 +34,9 @@ export const geminiAdapter: ModelAdapter = {
       system_instruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: user }] }],
       generationConfig: {
-        temperature: 0,
-        maxOutputTokens: maxOutputTokens ?? 4096,
+        ...(temperature !== undefined ? { temperature } : {}),
+        // Note: on thinking models this budget also covers reasoning tokens.
+        maxOutputTokens: maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
       },
     };
     const data = await postJson<GeminiResponse>(url, { 'x-goog-api-key': apiKey }, body);
@@ -45,6 +47,8 @@ export const geminiAdapter: ModelAdapter = {
       text,
       inputTokens: data.usageMetadata?.promptTokenCount,
       outputTokens: data.usageMetadata?.candidatesTokenCount,
+      resolvedModel: data.modelVersion,
+      finishReason: data.candidates?.[0]?.finishReason,
     };
   },
 };

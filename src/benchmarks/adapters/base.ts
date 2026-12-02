@@ -52,6 +52,16 @@ export function requireEnv(key: string): string {
   return value;
 }
 
+/**
+ * Default output-token cap per request. Large enough that complete
+ * implementation files (and, for thinking models, reasoning tokens) are not
+ * truncated. Override per run with RunConfig.maxOutputTokens / --max-tokens.
+ */
+export const DEFAULT_MAX_OUTPUT_TOKENS = 16000;
+
+/** Default sampling temperature. Override with RunConfig.temperature / --temperature. */
+export const DEFAULT_TEMPERATURE = 0;
+
 /** Environment variables whose values are provider credentials. */
 const SECRET_ENV_KEYS = [
   'ANTHROPIC_API_KEY',

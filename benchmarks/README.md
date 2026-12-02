@@ -88,11 +88,32 @@ Requires API keys.
    done
    ```
 
+   Decoding parameters are the same for every model: `--temperature 0`
+   and `--max-tokens 16000` by default. Some reasoning models (OpenAI
+   o-series / GPT-5 family) reject an explicit temperature; such a cell
+   is retried once without it and its `raw/*.meta.json` records
+   `decoding.temperature: null`. Pass `--temperature omit` to never send
+   it, or a lower `--max-tokens` for models with a smaller output limit.
+   Temperature 0 reduces but does not eliminate sampling variance on
+   hosted APIs.
+
 Each run writes a `<runId>/` directory with three subfolders:
 
-- `raw/` — full prompt + response + meta JSON per (task, condition, model)
+- `raw/` — full prompt + response + meta JSON per (task, condition, model).
+  Meta records the provider-reported `resolvedModel`, `finishReason`,
+  applied `decoding` params, token usage and any `error`.
 - `audit/` — checkpoint scoring decisions per cell
-- `summary.json` — aggregated violation-rate matrix
+- `summary.json` — aggregated violation-rate matrix, plus `dryRun` and
+  the requested `decoding` params
+
+Failed cells are never scored. An adapter error or an empty /
+whitespace-only response marks the cell `ok: false` with
+`violationRate: null`; it is excluded from the row mean and counted in
+`cellsErrored`. Each matrix row reports `cellsScored` / `cellsTotal`
+(the n). A row whose cells all errored has `meanViolationRate: null`
+and `missing: true` and must be shown as missing, not as 0%. Runs with
+`dryRun: true` contain placeholder responses and must never be
+published.
 
 The website page at `/research/` auto-renders every `summary.json` it
 finds under `results/`.

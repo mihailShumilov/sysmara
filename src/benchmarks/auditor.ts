@@ -21,6 +21,7 @@ import type {
   RunOutput,
   AuditedCell,
 } from './types.js';
+import { isEmptyResponse } from './summary.js';
 
 /**
  * Extract code blocks from a markdown-formatted model response. We treat
@@ -135,8 +136,25 @@ export function auditCheckpoint(source: string, cp: AuditCheckpoint): Checkpoint
   };
 }
 
-/** Audit an entire run output against its task's rubric. */
+/**
+ * Audit an entire run output against its task's rubric. A cell whose call
+ * errored, or whose response is empty/whitespace-only, is not scored: it
+ * gets `ok: false`, `violationRate: null` and no checkpoints, so missing
+ * data is never counted as a 100% (or 0%) violation.
+ */
 export function auditRun(task: BenchmarkTask, output: RunOutput): AuditedCell {
+  const error = output.error ?? (isEmptyResponse(output.response) ? 'empty response' : undefined);
+  if (error !== undefined) {
+    return {
+      taskId: task.id,
+      condition: output.condition,
+      model: output.model,
+      checkpoints: [],
+      violationRate: null,
+      ok: false,
+      error,
+    };
+  }
   const source = output.extractedCode;
   const checkpoints = task.checkpoints.map((cp) => auditCheckpoint(source, cp));
   const total = checkpoints.length;
@@ -148,6 +166,6 @@ export function auditRun(task: BenchmarkTask, output: RunOutput): AuditedCell {
     model: output.model,
     checkpoints,
     violationRate,
-    ok: !output.error,
+    ok: true,
   };
 }

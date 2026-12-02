@@ -575,6 +575,13 @@ sysmara flow validate <name>             # validate a flow
 sysmara flow run <name> --input <json>   # execute a flow
 sysmara flow log                         # show execution log summary
 
+# Benchmark harness (run from a source checkout; see benchmarks/README.md)
+sysmara benchmark list
+sysmara benchmark run <suite> --models anthropic/<id>,openai/<id> [--dry-run] \
+  [--max-tokens 16000] [--temperature 0|omit]
+sysmara benchmark audit <runId>          # re-score raw/ responses with current rubric
+sysmara benchmark summarize <runId>      # rebuild summary.json (errored cells reported as missing)
+
 # Show help
 sysmara help
 ```

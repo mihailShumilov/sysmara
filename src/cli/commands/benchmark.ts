@@ -16,6 +16,11 @@
  *   --tasks <list>          Comma-separated task ids (defaults to all)
  *   --dry-run               Do not call provider APIs (writes // DRY RUN cells)
  *   --timeout <ms>          Per-cell timeout (default 120000)
+ *   --max-tokens <n>        Output-token cap per request (default 16000)
+ *   --temperature <n|omit>  Sampling temperature (default 0). `omit` sends no
+ *                           temperature. Models that reject an explicit
+ *                           temperature are retried once without it; the
+ *                           applied value is recorded per cell in raw meta.
  *
  * All output lands under core/benchmarks/results/<runId>/.
  */
@@ -31,7 +36,9 @@ import {
   type ModelTarget,
   type Condition,
   type RunSummary,
+  type DecodingParams,
 } from '../../benchmarks/index.js';
+import { buildMatrix, formatViolationRate, DRY_RUN_MARKER } from '../../benchmarks/summary.js';
 import { loadDotEnv } from '../../benchmarks/adapters/base.js';
 
 const DEFAULT_BENCH_ROOT = (cwd: string): string => path.join(cwd, 'benchmarks');
@@ -52,6 +59,27 @@ function parseModelList(spec: string): ModelTarget[] {
       }
       return { provider, id, label: `${provider}/${id}` };
     });
+}
+
+/** Parse `--temperature`: a number in [0, 2], or `omit` (→ null). */
+export function parseTemperatureFlag(value: string | undefined): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === 'omit' || value === 'none' || value === 'default') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > 2) {
+    throw new Error(`Invalid --temperature "${value}". Use a number in [0, 2] or "omit".`);
+  }
+  return n;
+}
+
+/** Parse `--max-tokens`: a positive integer. */
+export function parseMaxTokensFlag(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(`Invalid --max-tokens "${value}". Use a positive integer.`);
+  }
+  return n;
 }
 
 function parseConditionList(spec: string): Condition[] {
@@ -90,6 +118,8 @@ export async function commandBenchmarkRun(
   const taskFilter = flags.tasks ? flags.tasks.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
   const cellTimeoutMs = flags.timeout ? parseInt(flags.timeout, 10) : undefined;
   const dryRun = flags['dry-run'] === 'true';
+  const temperature = parseTemperatureFlag(flags.temperature);
+  const maxOutputTokens = parseMaxTokensFlag(flags['max-tokens']);
 
   const summary = await runBenchmark({
     suiteId,
@@ -100,14 +130,21 @@ export async function commandBenchmarkRun(
     taskFilter,
     cellTimeoutMs,
     dryRun,
+    temperature,
+    maxOutputTokens,
   });
 
-  // Print a compact matrix.
+  printMatrix(summary);
+}
+
+function printMatrix(summary: RunSummary): void {
   console.log('\n=== Violation rate matrix ===');
+  if (summary.dryRun) {
+    console.log('DRY RUN — no provider was called; these numbers are placeholders.');
+  }
   for (const row of summary.matrix) {
-    const rate = (row.meanViolationRate * 100).toFixed(1) + '%';
     console.log(
-      `${row.condition.padEnd(22)} ${row.model.label.padEnd(32)} VR=${rate}  pass=${row.tasksPassing}  viol=${row.tasksWithViolations}  err=${row.cellsErrored}`,
+      `${row.condition.padEnd(22)} ${row.model.label.padEnd(32)} VR=${formatViolationRate(row)}  n=${row.cellsScored}/${row.cellsTotal}  pass=${row.tasksPassing}  viol=${row.tasksWithViolations}  err=${row.cellsErrored}`,
     );
   }
 }
@@ -196,38 +233,13 @@ export async function commandBenchmarkSummarize(cwd: string, runDir: string): Pr
     suite: string;
     conditions: Condition[];
     models: ModelTarget[];
+    dryRun?: boolean;
+    decoding?: DecodingParams;
   };
   const auditDir = path.join(fullRun, 'audit');
   const cells: ReturnType<typeof auditRun>[] = [];
   for (const f of fs.readdirSync(auditDir).filter((x) => x.endsWith('.audit.json'))) {
     cells.push(JSON.parse(fs.readFileSync(path.join(auditDir, f), 'utf8')));
-  }
-  const matrix: RunSummary['matrix'] = [];
-  for (const condition of manifest.conditions) {
-    for (const model of manifest.models) {
-      const subset = cells.filter(
-        (c) =>
-          c.condition === condition &&
-          c.model.id === model.id &&
-          c.model.provider === model.provider,
-      );
-      const tasksPassing = subset.filter((c) => c.ok && c.violationRate === 0).length;
-      const tasksWithViolations = subset.filter((c) => c.ok && c.violationRate > 0).length;
-      const cellsErrored = subset.filter((c) => !c.ok).length;
-      const okSubset = subset.filter((c) => c.ok);
-      const meanViolationRate =
-        okSubset.length > 0
-          ? okSubset.reduce((s, c) => s + c.violationRate, 0) / okSubset.length
-          : 0;
-      matrix.push({
-        condition,
-        model,
-        meanViolationRate,
-        tasksPassing,
-        tasksWithViolations,
-        cellsErrored,
-      });
-    }
   }
   const summary: RunSummary = {
     runId: manifest.runId,
@@ -236,9 +248,24 @@ export async function commandBenchmarkSummarize(cwd: string, runDir: string): Pr
     suite: manifest.suite,
     conditions: manifest.conditions,
     models: manifest.models,
+    dryRun: manifest.dryRun ?? detectDryRun(path.join(fullRun, 'raw')),
+    decoding: manifest.decoding,
     cells,
-    matrix,
+    matrix: buildMatrix(cells, manifest.conditions, manifest.models),
   };
   fs.writeFileSync(path.join(fullRun, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
   console.log(`Wrote summary.json (${cells.length} cells).`);
+  printMatrix(summary);
+}
+
+/**
+ * Older manifests predate the `dryRun` field. Treat the run as a dry run
+ * if any captured response starts with the dry-run marker.
+ */
+function detectDryRun(rawDir: string): boolean {
+  if (!fs.existsSync(rawDir)) return false;
+  return fs
+    .readdirSync(rawDir)
+    .filter((f) => f.endsWith('.response.txt'))
+    .some((f) => fs.readFileSync(path.join(rawDir, f), 'utf8').startsWith(DRY_RUN_MARKER));
 }

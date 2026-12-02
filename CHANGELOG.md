@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Benchmark adapters never put API keys in URLs or error messages** — the Gemini adapter sends its key in the `x-goog-api-key` header instead of a `?key=` query parameter (which was echoed into `HTTP <status> from <url>` errors and persisted in `raw/*.meta.json`). All adapter errors now pass through `redactSecrets()`, which strips URL query strings/userinfo/fragments, the literal values of `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GOOGLE_API_KEY` / `GEMINI_API_KEY`, and common credential shapes; the runner applies it again before writing meta files.
 
+### Fixed
+
+- **Benchmark failures are visible instead of scored** — an adapter error or an empty/whitespace-only model response marks the cell `ok: false`, `violationRate: null` (previously empty responses were scored as 100% violations). Matrix rows now carry `cellsTotal`, `cellsScored` and `missing`; a row where every cell errored reports `meanViolationRate: null` instead of 0%. Runner and `benchmark summarize` share one aggregation (`buildMatrix`).
+- **`dryRun` recorded in `summary.json`** (and the manifest), so placeholder runs cannot be mistaken for real results. `benchmark summarize` infers it for older manifests.
+- **Consistent decoding parameters across providers** — every adapter now sends `temperature` 0 by default (OpenAI previously sent none) and an output-token cap of 16000 (previously 4096). Both are configurable (`--temperature <n|omit>`, `--max-tokens <n>`, `RunConfig.temperature` / `maxOutputTokens`). A provider that rejects an explicit temperature (HTTP 400) is retried once without it, and the applied values are recorded per cell.
+- **Provider-reported model id recorded** — `raw/*.meta.json` now includes `resolvedModel` (the snapshot the provider actually served) and `finishReason`.
+
 ### Changed
 
 - CLI argument parser now treats bare `--flag` (no value, not followed by another argument) as a boolean flag set to `true`. Fixes silent dropping of trailing boolean flags such as `--dry-run`.

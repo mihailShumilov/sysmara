@@ -14,11 +14,18 @@ import * as path from 'node:path';
 import { buildContext } from './context-builder.js';
 import { auditRun, extractCode } from './auditor.js';
 import { getAdapter } from './adapters/index.js';
-import { redactSecrets } from './adapters/base.js';
+import {
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  DEFAULT_TEMPERATURE,
+  redactSecrets,
+} from './adapters/base.js';
 import { loadSuite, type LoadedSuite } from './suite-loader.js';
+import { buildMatrix, DRY_RUN_MARKER, isEmptyResponse } from './summary.js';
 import type {
   AuditedCell,
   Condition,
+  DecodingParams,
+  ModelAdapter,
   ModelTarget,
   RunOutput,
   RunSummary,
@@ -47,6 +54,18 @@ export interface RunConfig {
    * containing `// DRY RUN` and audit them. Used for harness tests.
    */
   dryRun?: boolean;
+  /**
+   * Output-token cap per request. Default 16000 (DEFAULT_MAX_OUTPUT_TOKENS).
+   * Lower it for models with a smaller output limit.
+   */
+  maxOutputTokens?: number;
+  /**
+   * Sampling temperature. Default 0. `null` omits the parameter for every
+   * model (provider default). When a provider rejects an explicit
+   * temperature with HTTP 400 (some reasoning models do), the cell is
+   * retried once without it and `decoding.temperature` is recorded as null.
+   */
+  temperature?: number | null;
   /** Optional log callback for progress updates. */
   onProgress?: (msg: string) => void;
 }
@@ -81,6 +100,41 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   ]) as Promise<T>;
 }
 
+/** True when a provider error says the temperature parameter is unsupported. */
+export function isTemperatureRejection(message: string): boolean {
+  return /HTTP 400\b/.test(message) && /temperature/i.test(message);
+}
+
+/**
+ * Invoke the adapter with the requested decoding params. If the provider
+ * rejects `temperature` (HTTP 400 mentioning it), retry once without it.
+ * Returns the decoding params that were actually applied.
+ */
+export async function completeWithDecoding(
+  adapter: ModelAdapter,
+  args: { model: string; system: string; user: string },
+  requested: DecodingParams,
+): Promise<{ result: Awaited<ReturnType<ModelAdapter['complete']>>; decoding: DecodingParams }> {
+  const temperature = requested.temperature ?? undefined;
+  try {
+    const result = await adapter.complete({
+      ...args,
+      maxOutputTokens: requested.maxOutputTokens,
+      temperature,
+    });
+    return { result, decoding: requested };
+  } catch (err) {
+    if (temperature !== undefined && isTemperatureRejection((err as Error).message)) {
+      const result = await adapter.complete({
+        ...args,
+        maxOutputTokens: requested.maxOutputTokens,
+      });
+      return { result, decoding: { ...requested, temperature: null } };
+    }
+    throw err;
+  }
+}
+
 async function runCell(args: {
   condition: Condition;
   task: ReturnType<typeof loadSuite>['suite']['tasks'][number];
@@ -89,8 +143,10 @@ async function runCell(args: {
   generatedDir: string;
   cellTimeoutMs: number;
   dryRun: boolean;
+  decoding: DecodingParams;
 }): Promise<RunOutput> {
   const { condition, task, model, loaded, generatedDir, cellTimeoutMs, dryRun } = args;
+  let decoding = args.decoding;
   const ctx = buildContext({
     condition,
     task,
@@ -103,20 +159,33 @@ async function runCell(args: {
   let text = '';
   let inputTokens: number | undefined;
   let outputTokens: number | undefined;
+  let resolvedModel: string | undefined;
+  let finishReason: string | undefined;
   let error: string | undefined;
   if (dryRun) {
-    text = `// DRY RUN\n// task=${task.id} condition=${condition} model=${model.id}\n\n\`\`\`typescript\n// no real model invoked\n\`\`\`\n`;
+    text = `${DRY_RUN_MARKER}\n// task=${task.id} condition=${condition} model=${model.id}\n\n\`\`\`typescript\n// no real model invoked\n\`\`\`\n`;
   } else {
     try {
       const adapter = getAdapter(model.provider);
-      const result = await withTimeout(
-        adapter.complete({ model: model.id, system: ctx.system, user: ctx.user }),
+      const { result, decoding: applied } = await withTimeout(
+        completeWithDecoding(
+          adapter,
+          { model: model.id, system: ctx.system, user: ctx.user },
+          decoding,
+        ),
         cellTimeoutMs,
         `${task.id}/${condition}/${model.label}`,
       );
+      decoding = applied;
       text = result.text;
       inputTokens = result.inputTokens;
       outputTokens = result.outputTokens;
+      resolvedModel = result.resolvedModel;
+      finishReason = result.finishReason;
+      if (isEmptyResponse(text)) {
+        // An empty answer is a failed cell, not a 100% violation.
+        error = `empty response${finishReason ? ` (finish reason: ${finishReason})` : ''}`;
+      }
     } catch (err) {
       // Defense in depth: adapters already redact, but nothing
       // credential-shaped may reach raw/*.meta.json.
@@ -135,6 +204,9 @@ async function runCell(args: {
     response: text,
     extractedCode: extractCode(text),
     usage: { inputTokens, outputTokens },
+    resolvedModel,
+    finishReason,
+    decoding,
     error,
   };
 }
@@ -169,6 +241,10 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
   const conditions = config.conditions ?? DEFAULT_CONDITIONS;
   const cellTimeoutMs = config.cellTimeoutMs ?? 120_000;
   const dryRun = config.dryRun ?? false;
+  const decoding: DecodingParams = {
+    temperature: config.temperature === undefined ? DEFAULT_TEMPERATURE : config.temperature,
+    maxOutputTokens: config.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+  };
   const log = config.onProgress ?? ((m) => console.log(m));
 
   const cells: AuditedCell[] = [];
@@ -184,6 +260,7 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
     conditions,
     tasks: loaded.suite.tasks.map((t) => t.id),
     dryRun,
+    decoding,
   });
 
   const taskFilter = config.taskFilter ? new Set(config.taskFilter) : null;
@@ -191,7 +268,7 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
     ? loaded.suite.tasks.filter((t) => taskFilter.has(t.id))
     : loaded.suite.tasks;
 
-  let totalCells = tasks.length * conditions.length * config.models.length;
+  const totalCells = tasks.length * conditions.length * config.models.length;
   let cellIdx = 0;
 
   for (const task of tasks) {
@@ -208,6 +285,7 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
           generatedDir,
           cellTimeoutMs,
           dryRun,
+          decoding,
         });
         writeText(path.join(rawDir, `${slug}.prompt.txt`), out.prompt);
         writeText(path.join(rawDir, `${slug}.response.txt`), out.response);
@@ -219,6 +297,10 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
           finishedAt: out.finishedAt,
           latencyMs: out.latencyMs,
           usage: out.usage,
+          resolvedModel: out.resolvedModel,
+          finishReason: out.finishReason,
+          decoding: out.decoding,
+          dryRun,
           error: out.error,
         });
         const audit = auditRun(task, out);
@@ -230,30 +312,7 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
 
   const finishedAt = isoNow();
 
-  const matrix: RunSummary['matrix'] = [];
-  for (const condition of conditions) {
-    for (const model of config.models) {
-      const subset = cells.filter(
-        (c) => c.condition === condition && c.model.id === model.id && c.model.provider === model.provider,
-      );
-      const tasksPassing = subset.filter((c) => c.ok && c.violationRate === 0).length;
-      const tasksWithViolations = subset.filter((c) => c.ok && c.violationRate > 0).length;
-      const cellsErrored = subset.filter((c) => !c.ok).length;
-      const okSubset = subset.filter((c) => c.ok);
-      const meanViolationRate =
-        okSubset.length > 0
-          ? okSubset.reduce((s, c) => s + c.violationRate, 0) / okSubset.length
-          : 0;
-      matrix.push({
-        condition,
-        model,
-        meanViolationRate,
-        tasksPassing,
-        tasksWithViolations,
-        cellsErrored,
-      });
-    }
-  }
+  const matrix = buildMatrix(cells, conditions, config.models);
 
   const summary: RunSummary = {
     runId,
@@ -262,6 +321,8 @@ export async function runBenchmark(config: RunConfig): Promise<RunSummary> {
     suite: config.suiteId,
     conditions,
     models: config.models,
+    dryRun,
+    decoding,
     cells,
     matrix,
   };

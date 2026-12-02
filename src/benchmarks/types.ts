@@ -130,8 +130,30 @@ export interface RunOutput {
     inputTokens?: number;
     outputTokens?: number;
   };
-  /** Adapter-level error message if the call failed. */
+  /**
+   * Model id the provider reports it actually served (e.g. a dated
+   * snapshot behind an alias). Undefined when the provider omits it.
+   */
+  resolvedModel?: string;
+  /** Provider stop/finish reason (e.g. "end_turn", "length", "MAX_TOKENS"). */
+  finishReason?: string;
+  /** Decoding parameters actually sent for this cell. */
+  decoding?: DecodingParams;
+  /**
+   * Adapter-level error message if the call failed, or "empty response"
+   * when the provider returned no non-whitespace text.
+   */
   error?: string;
+}
+
+/**
+ * Decoding parameters sent to the provider. `temperature: null` means the
+ * parameter was omitted (provider default) — some reasoning models reject
+ * an explicit temperature.
+ */
+export interface DecodingParams {
+  temperature: number | null;
+  maxOutputTokens: number;
 }
 
 /** Aggregated result for one (task, condition, model) cell. */
@@ -140,10 +162,16 @@ export interface AuditedCell {
   condition: Condition;
   model: ModelTarget;
   checkpoints: CheckpointResult[];
-  /** Sum of (1 - score) divided by checkpoint count = per-cell violation rate. */
-  violationRate: number;
-  /** Whether the cell completed without adapter error. */
+  /**
+   * Sum of (1 - score) divided by checkpoint count = per-cell violation
+   * rate. `null` when the cell errored (no score: missing data, not 0%
+   * and not 100%).
+   */
+  violationRate: number | null;
+  /** Whether the cell produced a scorable response (no adapter error, non-empty text). */
   ok: boolean;
+  /** Why the cell is unscored, when `ok` is false. */
+  error?: string;
 }
 
 /** Top-level summary of a benchmark run, written to summary.json. */
@@ -154,23 +182,42 @@ export interface RunSummary {
   suite: string;
   conditions: Condition[];
   models: ModelTarget[];
+  /**
+   * True when no provider API was called (responses are placeholders).
+   * Dry-run numbers are meaningless and must never be published.
+   */
+  dryRun: boolean;
+  /** Decoding parameters requested for the run (per-cell actuals live in raw meta). */
+  decoding?: DecodingParams;
   cells: AuditedCell[];
   /**
-   * Aggregate violation rate per (condition, model) — averaged over tasks
-   * in the suite. The primary table consumed by the website.
+   * Aggregate violation rate per (condition, model) — averaged over
+   * scored tasks in the suite. The primary table consumed by the website.
    */
-  matrix: Array<{
-    condition: Condition;
-    model: ModelTarget;
-    /** Mean violation rate across tasks in the suite. */
-    meanViolationRate: number;
-    /** Number of fully passing tasks. */
-    tasksPassing: number;
-    /** Number of tasks with at least one violation. */
-    tasksWithViolations: number;
-    /** Number of cells where the adapter errored. */
-    cellsErrored: number;
-  }>;
+  matrix: MatrixRow[];
+}
+
+/** One (condition, model) row of the summary matrix. */
+export interface MatrixRow {
+  condition: Condition;
+  model: ModelTarget;
+  /**
+   * Mean violation rate across scored (non-errored) cells. `null` when no
+   * cell in the row could be scored — render as missing, never as 0%.
+   */
+  meanViolationRate: number | null;
+  /** True when every cell in the row errored (meanViolationRate is null). */
+  missing: boolean;
+  /** Cells attempted for this row. */
+  cellsTotal: number;
+  /** Cells that produced a scorable response (the n for this row). */
+  cellsScored: number;
+  /** Number of fully passing tasks. */
+  tasksPassing: number;
+  /** Number of tasks with at least one violation. */
+  tasksWithViolations: number;
+  /** Number of cells where the adapter errored or returned an empty response. */
+  cellsErrored: number;
 }
 
 /** Adapter interface implemented per provider. */
@@ -179,17 +226,24 @@ export interface ModelAdapter {
   /**
    * Send a single completion request and return the captured output. The
    * adapter is responsible for converting `messages` into the provider's
-   * native format. Implementations must be deterministic: same input
-   * (including temperature=0 and seed where supported) → same output.
+   * native format. Implementations send `temperature` only when it is
+   * defined. Note that temperature 0 reduces but does not eliminate
+   * sampling non-determinism on hosted APIs.
    */
   complete(args: {
     model: string;
     system: string;
     user: string;
     maxOutputTokens?: number;
+    /** Sampling temperature. Undefined = omit the parameter (provider default). */
+    temperature?: number;
   }): Promise<{
     text: string;
     inputTokens?: number;
     outputTokens?: number;
+    /** Model id reported back by the provider, if any. */
+    resolvedModel?: string;
+    /** Provider stop/finish reason, if any. */
+    finishReason?: string;
   }>;
 }

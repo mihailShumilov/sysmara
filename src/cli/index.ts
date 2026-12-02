@@ -79,6 +79,7 @@ Commands:
                                Emit TLA+ specification stub per flow for formal verification
   benchmark list               List available benchmark suites
   benchmark run <suite> --models <prov/id,...> [--conditions ...] [--tasks ...] [--dry-run]
+                               [--max-tokens N (default 16000)] [--temperature N|omit (default 0)]
                                Run a benchmark suite; writes core/benchmarks/results/<runId>/
   benchmark audit <runDir>     Re-audit captured outputs against current suite rubric
   benchmark summarize <runDir> Recompute summary.json from audit/ directory
