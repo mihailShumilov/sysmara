@@ -47,52 +47,72 @@ describe('SysmaraServer', () => {
     }
   });
 
-  it('starts and stops', async () => {
-    server = new SysmaraServer({ port: 0, logLevel: 'error' });
+  it('starts listening on an ephemeral port and stops cleanly', async () => {
+    server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    expect(server.getAddress()).toBeNull();
     await server.start();
+    const addr = server.getAddress();
+    expect(addr?.address).toBe('127.0.0.1');
+    expect(addr?.port).toBeGreaterThan(0);
     await server.stop();
+    expect(server.getAddress()).toBeNull();
     server = null;
   });
 
-  it('responds to health check', async () => {
-    server = new SysmaraServer({ port: 0, logLevel: 'error' });
+  it('responds to the health check with status ok and uptime', async () => {
+    server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
     await server.start();
+    const addr = server.getAddress();
+    if (!addr) throw new Error('server not listening');
 
-    const addr = (server as unknown as { getAddress(): { port: number } }).getAddress?.();
-    // If we can't get the address, just test that it started OK
-    if (addr) {
-      const res = await fetch(`http://127.0.0.1:${addr.port}/health`);
-      const body = await res.json();
-      expect(body.status).toBe('ok');
-    }
+    const res = await fetch(`http://127.0.0.1:${addr.port}/health`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/json');
+    const body = (await res.json()) as { status: string; uptime: number };
+    expect(body).toEqual({ status: 'ok', uptime: expect.any(Number) });
+    expect(Number.isInteger(body.uptime) && body.uptime >= 0).toBe(true);
   });
 
-  it('registers routes', () => {
+  it('registers routes after the two built-in routes', () => {
     server = new SysmaraServer({ port: 0, logLevel: 'error' });
     server.get('/users', 'list_users', async () => ({ users: [] }));
     server.post('/users', 'create_user', async () => ({ created: true }));
 
-    const routes = server.getRouteSpecs();
-    expect(routes.length).toBeGreaterThanOrEqual(2);
+    expect(server.getRouteSpecs()).toEqual([
+      { method: 'GET', path: '/health', capability: 'system:health' },
+      { method: 'GET', path: '/_sysmara/routes', capability: 'system:routes' },
+      { method: 'GET', path: '/users', capability: 'list_users' },
+      { method: 'POST', path: '/users', capability: 'create_user' },
+    ]);
   });
 
-  it('provides route spec list', () => {
+  it('registers each HTTP verb shorthand with its method', () => {
     server = new SysmaraServer({ port: 0, logLevel: 'error' });
-    server.get('/items', 'list_items', async () => []);
+    const handler = async (): Promise<null> => null;
+    server.get('/items', 'list_items', handler)
+      .post('/items', 'create_item', handler)
+      .put('/items/:id', 'update_item', handler)
+      .patch('/items/:id', 'patch_item', handler)
+      .delete('/items/:id', 'delete_item', handler);
 
-    const specs = server.getRouteSpecs();
-    const itemRoute = specs.find((r) => r.capability === 'list_items');
-    expect(itemRoute).toBeDefined();
-    expect(itemRoute!.method).toBe('GET');
-    expect(itemRoute!.path).toBe('/items');
+    expect(server.getRouteSpecs().slice(2).map((r) => `${r.method} ${r.path} ${r.capability}`)).toEqual([
+      'GET /items list_items',
+      'POST /items create_item',
+      'PUT /items/:id update_item',
+      'PATCH /items/:id patch_item',
+      'DELETE /items/:id delete_item',
+    ]);
   });
 
-  it('registers shutdown handlers', () => {
-    server = new SysmaraServer({ port: 0, logLevel: 'error' });
-    let called = false;
-    server.onShutdown(async () => { called = true; });
-    // The handler should be registered but not called yet
-    expect(called).toBe(false);
+  it('runs shutdown handlers only when the server stops', async () => {
+    server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    let calls = 0;
+    server.onShutdown(async () => { calls++; });
+    await server.start();
+    expect(calls).toBe(0);
+    await server.stop();
+    expect(calls).toBe(1);
+    server = null;
   });
 
   describe('request body size limit', () => {
