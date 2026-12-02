@@ -54,20 +54,39 @@ export async function parseSpecFile<T>(
   filePath: string,
   schema: ZodSchema<T>,
 ): Promise<{ data: T | null; diagnostics: Diagnostic[] }> {
-  const diagnostics: Diagnostic[] = [];
+  const loaded = await readYamlFile(filePath);
+  if (!loaded.ok) {
+    return { data: null, diagnostics: loaded.diagnostics };
+  }
+  return validateParsed(loaded.parsed, filePath, schema);
+}
 
+/** Result of reading and YAML-parsing a spec file, before schema validation. */
+type LoadedYaml =
+  | { ok: true; parsed: unknown }
+  | { ok: false; diagnostics: Diagnostic[] };
+
+/**
+ * Reads a YAML file and parses it. Returns `ok: false` with diagnostics when the
+ * file cannot be read, is not valid YAML, or is empty.
+ */
+async function readYamlFile(filePath: string): Promise<LoadedYaml> {
   let raw: string;
   try {
     raw = await readFile(filePath, 'utf-8');
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    diagnostics.push({
-      code: 'SPEC_FILE_READ_ERROR',
-      severity: 'error',
-      message: `Failed to read file: ${message}`,
-      source: filePath,
-    });
-    return { data: null, diagnostics };
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'SPEC_FILE_READ_ERROR',
+          severity: 'error',
+          message: `Failed to read file: ${message}`,
+          source: filePath,
+        },
+      ],
+    };
   }
 
   let parsed: unknown;
@@ -75,27 +94,45 @@ export async function parseSpecFile<T>(
     parsed = parseYaml(raw);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    diagnostics.push({
-      code: 'SPEC_YAML_PARSE_ERROR',
-      severity: 'error',
-      message: `Invalid YAML: ${message}`,
-      source: filePath,
-    });
-    return { data: null, diagnostics };
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'SPEC_YAML_PARSE_ERROR',
+          severity: 'error',
+          message: `Invalid YAML: ${message}`,
+          source: filePath,
+        },
+      ],
+    };
   }
 
   if (parsed === undefined || parsed === null) {
-    diagnostics.push({
-      code: 'SPEC_EMPTY_FILE',
-      severity: 'warning',
-      message: 'File is empty or contains no data',
-      source: filePath,
-    });
-    return { data: null, diagnostics };
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          code: 'SPEC_EMPTY_FILE',
+          severity: 'warning',
+          message: 'File is empty or contains no data',
+          source: filePath,
+        },
+      ],
+    };
   }
 
+  return { ok: true, parsed };
+}
+
+/** Validates an already-parsed YAML value against a Zod schema. */
+function validateParsed<T>(
+  parsed: unknown,
+  filePath: string,
+  schema: ZodSchema<T>,
+): { data: T | null; diagnostics: Diagnostic[] } {
   const result = schema.safeParse(parsed);
   if (!result.success) {
+    const diagnostics: Diagnostic[] = [];
     for (const issue of (result.error as ZodError).issues) {
       diagnostics.push({
         code: 'SPEC_VALIDATION_ERROR',
@@ -108,8 +145,7 @@ export async function parseSpecFile<T>(
     }
     return { data: null, diagnostics };
   }
-
-  return { data: result.data, diagnostics };
+  return { data: result.data, diagnostics: [] };
 }
 
 /**
@@ -143,41 +179,39 @@ async function loadSpecItems<T>(
     try {
       const fileStat = await stat(filePath);
       if (fileStat.isFile()) {
-        // First try parsing directly as array
-        const result = await parseSpecFile(filePath, schema);
+        // Read and parse the file once, then try it directly as an array
+        const loaded = await readYamlFile(filePath);
+        const result = loaded.ok
+          ? validateParsed(loaded.parsed, filePath, schema)
+          : { data: null, diagnostics: loaded.diagnostics };
         if (result.data) {
           items.push(...result.data);
           return { data: items, diagnostics };
         }
-        // If that fails, try unwrapping from a top-level key
-        try {
-          const rawContent = await readFile(filePath, 'utf-8');
-          const rawParsed = parseYaml(rawContent);
-          if (rawParsed && typeof rawParsed === 'object' && !Array.isArray(rawParsed)) {
-            const obj = rawParsed as Record<string, unknown>;
-            for (const key of wrapperKeys) {
-              if (key in obj && Array.isArray(obj[key])) {
-                const unwrapped = schema.safeParse(obj[key]);
-                if (unwrapped.success) {
-                  items.push(...unwrapped.data);
-                  return { data: items, diagnostics };
-                }
-                // Report validation errors on the unwrapped data
-                for (const issue of unwrapped.error.issues) {
-                  diagnostics.push({
-                    code: 'SPEC_VALIDATION_ERROR',
-                    severity: 'error',
-                    message: issue.message,
-                    source: filePath,
-                    path: `${key}.${issue.path.join('.')}`,
-                  });
-                }
+        // If that fails, try unwrapping from a top-level key of the same parsed value
+        const rawParsed = loaded.ok ? loaded.parsed : undefined;
+        if (rawParsed && typeof rawParsed === 'object' && !Array.isArray(rawParsed)) {
+          const obj = rawParsed as Record<string, unknown>;
+          for (const key of wrapperKeys) {
+            if (key in obj && Array.isArray(obj[key])) {
+              const unwrapped = schema.safeParse(obj[key]);
+              if (unwrapped.success) {
+                items.push(...unwrapped.data);
                 return { data: items, diagnostics };
               }
+              // Report validation errors on the unwrapped data
+              for (const issue of unwrapped.error.issues) {
+                diagnostics.push({
+                  code: 'SPEC_VALIDATION_ERROR',
+                  severity: 'error',
+                  message: issue.message,
+                  source: filePath,
+                  path: `${key}.${issue.path.join('.')}`,
+                });
+              }
+              return { data: items, diagnostics };
             }
           }
-        } catch {
-          // YAML parsing failed in unwrapping attempt — fall through to original errors
         }
         // Neither worked — report original errors
         diagnostics.push(...result.diagnostics);

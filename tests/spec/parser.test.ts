@@ -346,6 +346,54 @@ describe('parseSpecDirectory', () => {
     expect(specs!.entities[0]!.name).toBe('FromFile');
   });
 
+  it('unwraps a single file whose items sit under a top-level key', async () => {
+    await writeFile(
+      join(tempDir, 'entities.yaml'),
+      `entities:\n  - ${entityYaml().replace(/\n/g, '\n    ')}`,
+    );
+    await writeFile(
+      join(tempDir, 'safe-edit-zones.yaml'),
+      `safeEditZones:\n  - path: src/generated\n    zone: generated\n`,
+    );
+
+    const { specs, diagnostics } = await parseSpecDirectory(tempDir);
+
+    expect(diagnostics.filter((d) => d.severity === 'error')).toHaveLength(0);
+    expect(specs?.entities.map((e) => e.name)).toEqual(['User']);
+    expect(specs?.safeEditZones).toHaveLength(1);
+  });
+
+  it('reports wrapped validation errors with the wrapper key in the path', async () => {
+    await writeFile(join(tempDir, 'entities.yaml'), 'entities:\n  - name: 123\n');
+
+    const { specs, diagnostics } = await parseSpecDirectory(tempDir);
+
+    expect(specs).toBeNull();
+    const errors = diagnostics.filter((d) => d.code === 'SPEC_VALIDATION_ERROR');
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.every((d) => d.path?.startsWith('entities.0'))).toBe(true);
+    expect(errors.every((d) => d.suggestion === undefined)).toBe(true);
+  });
+
+  it('falls back to the direct-parse errors when no wrapper key matches', async () => {
+    await writeFile(join(tempDir, 'entities.yaml'), 'other:\n  - name: X\n');
+
+    const { specs, diagnostics } = await parseSpecDirectory(tempDir);
+
+    expect(specs).toBeNull();
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.code).toBe('SPEC_VALIDATION_ERROR');
+    expect(diagnostics[0]?.suggestion).toBeDefined();
+  });
+
+  it('reports exactly one YAML parse error for an invalid single file', async () => {
+    await writeFile(join(tempDir, 'entities.yaml'), '  bad:\nyaml: [unclosed');
+
+    const { diagnostics } = await parseSpecDirectory(tempDir);
+
+    expect(diagnostics.map((d) => d.code)).toEqual(['SPEC_YAML_PARSE_ERROR']);
+  });
+
   it('supports .yml extension', async () => {
     await writeFile(join(tempDir, 'entities.yml'), `- ${entityYaml().replace(/\n/g, '\n  ')}`);
 
