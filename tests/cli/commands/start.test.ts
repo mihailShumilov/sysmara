@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createCapabilityHandler, parsePaginationParam } from '../../../src/cli/commands/start.js';
 import { SysmaraORM } from '../../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../../src/database/adapters/sysmara-orm/driver.js';
-import { ValidationError } from '../../../src/runtime/errors.js';
+import { BadRequestError, NotFoundError, ValidationError } from '../../../src/runtime/errors.js';
+import { SysmaraServer } from '../../../src/runtime/server.js';
 import type { CapabilitySpec, HandlerContext, SystemSpecs } from '../../../src/types/index.js';
 
 function makeCapability(overrides: Partial<CapabilitySpec> = {}): CapabilitySpec {
@@ -32,7 +33,13 @@ function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
         ],
       },
     ],
-    capabilities: [makeCapability()],
+    capabilities: [
+      makeCapability(),
+      makeCapability({ name: 'create_todo', input: [{ name: 'title', type: 'string', required: true }] }),
+      ...['get_todo', 'update_todo', 'delete_todo', 'untag_todo', 'complete_todo'].map((name) =>
+        makeCapability({ name }),
+      ),
+    ],
     policies: [],
     invariants: [],
     modules: [],
@@ -102,5 +109,97 @@ describe('createCapabilityHandler list operation', () => {
   it('rejects a negative offset', async () => {
     const handler = createCapabilityHandler(makeCapability(), orm, specs);
     await expect(handler(makeCtx({ query: { offset: '-5' } }))).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+describe('createCapabilityHandler error branches', () => {
+  let orm: SysmaraORM;
+  const specs = makeSpecs();
+
+  beforeEach(async () => {
+    orm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite' }, specs);
+    const driver = createInMemoryDriver('sqlite');
+    await driver.connect();
+    orm.setDriver(driver);
+    await orm.applySchema();
+  });
+
+  it('create: missing required input throws ValidationError', async () => {
+    const cap = makeCapability({
+      name: 'create_todo',
+      input: [{ name: 'title', type: 'string', required: true }],
+    });
+    const handler = createCapabilityHandler(cap, orm, specs);
+    await expect(handler(makeCtx({ body: {} }))).rejects.toThrow(ValidationError);
+    await expect(handler(makeCtx({ body: {} }))).rejects.toThrow('Missing required field: title');
+  });
+
+  it('read: missing id throws BadRequestError, unknown id throws NotFoundError', async () => {
+    const handler = createCapabilityHandler(makeCapability({ name: 'get_todo' }), orm, specs);
+    await expect(handler(makeCtx())).rejects.toBeInstanceOf(BadRequestError);
+    await expect(handler(makeCtx({ params: { id: 'nope' } }))).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it.each(['update_todo', 'delete_todo', 'untag_todo'])('%s: missing id throws BadRequestError', async (name) => {
+    const handler = createCapabilityHandler(makeCapability({ name }), orm, specs);
+    await expect(handler(makeCtx())).rejects.toBeInstanceOf(BadRequestError);
+  });
+
+  it('status transition: missing id throws BadRequestError, unknown id throws NotFoundError', async () => {
+    const handler = createCapabilityHandler(makeCapability({ name: 'complete_todo' }), orm, specs);
+    await expect(handler(makeCtx())).rejects.toBeInstanceOf(BadRequestError);
+    await expect(handler(makeCtx({ params: { id: 'nope' } }))).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe('createCapabilityHandler over HTTP', () => {
+  let server: SysmaraServer;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    const specs = makeSpecs();
+    const orm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite' }, specs);
+    const driver = createInMemoryDriver('sqlite');
+    await driver.connect();
+    orm.setDriver(driver);
+    await orm.applySchema();
+
+    server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    const create = makeCapability({ name: 'create_todo', input: [{ name: 'title', type: 'string', required: true }] });
+    server.post('/todos', 'create_todo', createCapabilityHandler(create, orm, specs));
+    server.get('/todos/:id', 'get_todo', createCapabilityHandler(makeCapability({ name: 'get_todo' }), orm, specs));
+    server.get('/todos', 'list_todos', createCapabilityHandler(makeCapability(), orm, specs));
+    await server.start();
+    const addr = server.getAddress();
+    if (!addr) throw new Error('server not listening');
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  afterEach(async () => {
+    await server.stop();
+  });
+
+  it('returns 404 with NOT_FOUND for an unknown id', async () => {
+    const res = await fetch(`${baseUrl}/todos/missing`);
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: { code: string; capability: string } };
+    expect(body.error.code).toBe('NOT_FOUND');
+    expect(body.error.capability).toBe('get_todo');
+  });
+
+  it('returns 400 with VALIDATION_ERROR for missing required input', async () => {
+    const res = await fetch(`${baseUrl}/todos`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns 400 for an invalid order_dir', async () => {
+    const res = await fetch(`${baseUrl}/todos?order_by=title&order_dir=sideways`);
+    expect(res.status).toBe(400);
   });
 });

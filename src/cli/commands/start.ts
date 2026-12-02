@@ -10,7 +10,7 @@ import type { IncomingMessage } from 'node:http';
 import type { SysmaraConfig, HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorContext } from '../../types/index.js';
 import { parseSpecDirectory } from '../../spec/index.js';
 import { SysmaraServer } from '../../runtime/server.js';
-import { ValidationError } from '../../runtime/errors.js';
+import { BadRequestError, NotFoundError, ValidationError } from '../../runtime/errors.js';
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
 import type { DatabaseAdapterConfig } from '../../database/adapter.js';
 import { header, success, error, info } from '../format.js';
@@ -217,13 +217,7 @@ export function createCapabilityHandler(
         // Validate required input fields
         for (const field of cap.input) {
           if (field.required && !(field.name in input)) {
-            return {
-              error: {
-                code: 'VALIDATION_ERROR',
-                message: `Missing required field: ${field.name}`,
-                capability: cap.name,
-              },
-            };
+            throw new ValidationError(`Missing required field: ${field.name}`, { field: field.name });
           }
         }
         // Auto-fill required entity fields not in input (e.g., status defaults)
@@ -242,11 +236,11 @@ export function createCapabilityHandler(
       case 'read': {
         const id = ctx.params.id;
         if (!id) {
-          return { error: { code: 'BAD_REQUEST', message: 'Missing id parameter', capability: cap.name } };
+          throw new BadRequestError('Missing id parameter');
         }
         const result = await repo.findById(id);
         if (!result) {
-          return { error: { code: 'NOT_FOUND', message: `${primaryEntity} not found`, capability: cap.name } };
+          throw new NotFoundError(`${primaryEntity} not found`);
         }
         return result;
       }
@@ -263,7 +257,7 @@ export function createCapabilityHandler(
       case 'update': {
         const id = ctx.params.id;
         if (!id) {
-          return { error: { code: 'BAD_REQUEST', message: 'Missing id parameter', capability: cap.name } };
+          throw new BadRequestError('Missing id parameter');
         }
         const data = (ctx.body ?? {}) as Record<string, unknown>;
         const result = await repo.update(id, data);
@@ -272,7 +266,7 @@ export function createCapabilityHandler(
       case 'delete': {
         const id = ctx.params.id;
         if (!id) {
-          return { error: { code: 'BAD_REQUEST', message: 'Missing id parameter', capability: cap.name } };
+          throw new BadRequestError('Missing id parameter');
         }
         await repo.delete(id);
         return { success: true, deleted: id };
@@ -280,11 +274,11 @@ export function createCapabilityHandler(
       case 'status_transition': {
         const id = ctx.params.id ?? ((ctx.body as Record<string, unknown>)?.id as string);
         if (!id) {
-          return { error: { code: 'BAD_REQUEST', message: 'Missing id parameter', capability: cap.name } };
+          throw new BadRequestError('Missing id parameter');
         }
         const existing = await repo.findById(id);
         if (!existing) {
-          return { error: { code: 'NOT_FOUND', message: `${primaryEntity} not found`, capability: cap.name } };
+          throw new NotFoundError(`${primaryEntity} not found`);
         }
         const targetStatus = inferTargetStatus(cap.name);
         const extraData = (ctx.body ?? {}) as Record<string, unknown>;
@@ -304,7 +298,7 @@ export function createCapabilityHandler(
         const assocRepo = orm.repository<Record<string, unknown>>(assocEntity, cap.name);
         const id = ctx.params.id ?? ((ctx.body as Record<string, unknown>)?.id as string);
         if (!id) {
-          return { error: { code: 'BAD_REQUEST', message: 'Missing id parameter', capability: cap.name } };
+          throw new BadRequestError('Missing id parameter');
         }
         await assocRepo.delete(id);
         return { success: true, deleted: id };
