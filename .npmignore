@@ -19,3 +19,6 @@ SECURITY.md
 
 # OS
 .DS_Store
+
+# Dev tooling (agents/skills)
+.claude/
