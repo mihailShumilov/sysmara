@@ -443,6 +443,45 @@ capabilities:
       - Create user record
 ```
 
+### Routes and operations
+
+Every capability resolves to an **operation**, an **HTTP route** and, for state changes, a **transition**. One module computes all three: `resolveCapability()` in `src/model/capability-semantics.ts`. `sysmara start`, the generated `app/server.ts`, implement-mode scaffolding and `SysmaraORM.capability()` all use it, so they always agree.
+
+By default they are inferred from the capability name. Prefixes are matched with their trailing underscore (`add_` matches `add_member`, not `addendum_post`), and `<plural>` is the first entity name plus `s`:
+
+| Name prefix | Operation | Route |
+|---|---|---|
+| `create_`, `add_`, `register_` | `create` | `POST /<plural>` |
+| `list_`, `get_all_`, `search_` | `list` | `GET /<plural>` |
+| `get_`, `find_`, `fetch_` | `read` | `GET /<plural>/:id` |
+| `update_`, `edit_`, `modify_` | `update` | `PUT /<plural>/:id` |
+| `delete_`, `remove_`, `deactivate_` | `delete` | `DELETE /<plural>/:id` |
+| `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, `unflag_`, `suspend_`, `activate_`, `close_`, `reopen_`, `cancel_`, `verify_`, `complete_`, `assign_`, `block_`, `unblock_`, `ban_`, `unban_`, `lock_`, `unlock_`, `pin_`, `unpin_`, `feature_`, `unfeature_`, `hide_`, `unhide_` | `transition` (sets `status`, e.g. `publish_` → `published`, `submit_*_for_review` → `in_review`) | `PATCH /<plural>/:id/<verb>` |
+| `tag_`, `link_`, `invite_` | `associate` (creates a record in the second entity) | `POST /<plural>/:id/<verb>` |
+| `untag_`, `unlink_`, `kick_` | `dissociate` (deletes from the second entity) | `POST /<plural>/:id/<verb>` |
+| anything else | `custom` | `POST /<name-with-dashes>` |
+
+When the name does not say what the capability does, declare it. Explicit fields always override inference:
+
+```yaml
+capabilities:
+  - name: add_workspace_member
+    module: workspaces
+    entities: [workspace, user]
+    operation: custom            # create | read | list | update | delete | transition | associate | dissociate | custom
+    route:
+      method: POST
+      path: /workspaces/:id/members
+  - name: promote_user
+    module: users
+    entities: [user]
+    transition:                  # implies operation: transition → PATCH /users/:id/promote
+      field: tier
+      to: gold
+```
+
+`sysmara explain capability <name>` shows the resolved operation and route, and whether they were inferred or declared. Diagnostic **AX701** (error) reports two capabilities that resolve to the same method and path (path parameter names are ignored), or a capability that shadows a built-in route (`GET /health`, `GET /_sysmara/routes`). Fix it by declaring a `route`. Cross-validation also reports a `transition.field` that is not a field of the primary entity, a `transition` on a non-`transition` operation, and `operation: transition` with no target that can be determined.
+
 ### Policy
 
 ```yaml
@@ -458,6 +497,25 @@ policies:
         value: [admin]
     effect: allow
 ```
+
+#### Policy enforcement
+
+`sysmara start` and implement-mode generated handlers enforce policies with the same runtime function, `enforcePolicies()` from `@sysmara/core`. The same specs therefore authorize the same way however the server is launched:
+
+- A `deny` policy whose conditions all match forbids the request.
+- If the capability lists `allow` policies, at least one of them must match.
+- A capability without policies is open.
+- An undefined policy or an unknown operator fails closed.
+
+A violation returns HTTP 403 with code `FORBIDDEN` and the message `Policy violation: <policy>`.
+
+Condition fields resolve as follows:
+
+- `actor.*`, `caller.*` and `user.*` resolve against the actor. `id` is the actor id, `role` and `roles` are the role list from `X-Actor-Roles`, and any other key is read from `attributes`.
+- `input.*`, `params.*`, `query.*` and `request.*` resolve against the request.
+- `action` is the capability name.
+
+String values with one of those prefixes are references, for example `value: actor.id`. `has_role` matches any of the listed roles, and `exists` with `"false"` requires the field to be absent. `resource.*` conditions match only when the caller supplies the resource, so they do not match in auto-wired or scaffolded handlers.
 
 ### Invariant
 
@@ -481,7 +539,7 @@ invariants:
 - Cross-reference validation engine
 - System graph generation (nodes + typed edges)
 - System map generation (AI-facing module index)
-- Diagnostics engine with 20+ validation checks
+- Diagnostics engine with 30+ validation checks (AX1xx–AX7xx)
 - Capability compiler with route handler and test scaffold generation
 - **Scaffold generator** — starter entity/capability/policy/invariant/service files from specs (with proper status-transition and association logic)
 - Module boundary enforcement
@@ -490,7 +548,8 @@ invariants:
 - HTTP runtime with typed handlers and **header-based actor extraction** (`X-Actor-Id`, `X-Actor-Roles`)
 - Change Plan Protocol with risk classification and impact analysis
 - CLI commands: init, add, validate, build, graph, compile, scaffold, start, doctor, explain, impact, plan, check boundaries, db, flow
-- **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server
+- **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server, and **enforces capability policies** (403 on violation), with the same semantics as generated handlers
+- **Single source of capability semantics** — `resolveCapability()` drives the routes and operations of `sysmara start`, the generated server, the scaffolding and the ORM. Optional explicit `operation`, `route` and `transition` spec fields override name inference, and AX701 catches route collisions
 - **Real database drivers** — PostgreSQL (`pg`), MySQL (`mysql2`), SQLite (`better-sqlite3`), in-memory fallback
 - **Server entry point generation** — `sysmara build` generates `app/server.ts` with all routes wired (including status-transition and association routes)
 - **Proper error mapping** — policy violations return 403, not found returns 404 (including scaffolded read and status-transition handlers), validation returns 400, oversized request bodies return 413 (in both `sysmara start` and generated handlers)
