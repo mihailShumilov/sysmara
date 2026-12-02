@@ -5,37 +5,13 @@
  * once and never overwrites existing user files.
  */
 
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as process from 'node:process';
 import { parseSpecDirectory } from '../../spec/index.js';
 import { scaffoldSpecs } from '../../scaffold/index.js';
 import type { SysmaraConfig } from '../../types/index.js';
 import { header, success, error, info } from '../format.js';
-
-/**
- * Checks whether a file exists at the given path.
- *
- * @param filePath - Absolute path to check.
- * @returns `true` if the file exists, `false` otherwise.
- */
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.stat(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Creates a directory (and any missing parent directories) if it does not already exist.
- *
- * @param dirPath - Absolute path of the directory to create.
- */
-async function ensureDir(dirPath: string): Promise<void> {
-  await fs.mkdir(dirPath, { recursive: true });
-}
+import { writeMissingFilesBatched } from '../fs-batch.js';
 
 /**
  * Result of scaffold execution, used for build integration.
@@ -83,19 +59,11 @@ export async function commandScaffold(
   const written: string[] = [];
   const skipped: string[] = [];
 
-  for (const file of files) {
-    const absolutePath = path.join(appDir, file.path);
-    const exists = await fileExists(absolutePath);
-
-    if (exists) {
-      skipped.push(file.path);
-      continue;
-    }
-
-    await ensureDir(path.dirname(absolutePath));
-    await fs.writeFile(absolutePath, file.content, 'utf-8');
-    written.push(file.path);
-  }
+  // Existing files are skipped so user edits are never overwritten.
+  const results = await writeMissingFilesBatched(
+    files.map((file) => ({ path: path.join(appDir, file.path), content: file.content })),
+  );
+  files.forEach((file, i) => (results[i] ? written : skipped).push(file.path));
 
   if (jsonMode) {
     console.log(JSON.stringify({ success: true, written, skipped }, null, 2));

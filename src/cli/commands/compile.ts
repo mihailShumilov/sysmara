@@ -11,6 +11,7 @@ import { parseSpecDirectory } from '../../spec/index.js';
 import { compileCapabilities } from '../../compiler/index.js';
 import type { SysmaraConfig } from '../../types/index.js';
 import { header, success, error, info } from '../format.js';
+import { writeFilesBatched } from '../fs-batch.js';
 
 /**
  * Creates a directory (and any missing parent directories) if it does not already exist.
@@ -69,10 +70,9 @@ export async function commandCompile(cwd: string, config: SysmaraConfig, jsonMod
   const compiled = compileCapabilities(specs);
 
   await ensureDir(generatedDir);
-  for (const file of compiled.files) {
-    const filePath = path.join(generatedDir, file.path);
-    await writeFile(filePath, file.content);
-  }
+  await writeFilesBatched(
+    compiled.files.map((file) => ({ path: path.join(generatedDir, file.path), content: file.content })),
+  );
 
   await ensureDir(frameworkDir);
   await writeFile(

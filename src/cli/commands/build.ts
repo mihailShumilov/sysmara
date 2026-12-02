@@ -16,6 +16,7 @@ import { scaffoldSpecs } from '../../scaffold/index.js';
 import { getAdapter } from '../../database/index.js';
 import { header, success, error, info } from '../format.js';
 import { generateServerEntry } from '../../generators/server-entry.js';
+import { writeFilesBatched, writeMissingFilesBatched } from '../fs-batch.js';
 
 /**
  * Creates a directory (and any missing parent directories) if it does not already exist.
@@ -125,10 +126,9 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   if (!jsonMode) console.log(info(`Generated ${compiled.files.length} file(s)`));
 
   await ensureDir(generatedDir);
-  for (const file of compiled.files) {
-    const filePath = path.join(generatedDir, file.path);
-    await writeFile(filePath, file.content);
-  }
+  await writeFilesBatched(
+    compiled.files.map((file) => ({ path: path.join(generatedDir, file.path), content: file.content })),
+  );
 
   await writeFile(
     path.join(frameworkDir, 'generated-manifest.json'),
@@ -140,27 +140,12 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   const appDir = path.resolve(cwd, config.appDir);
   const implement = options?.implement ?? true;
   const scaffold = scaffoldSpecs(specs, { implement });
-  let scaffoldWritten = 0;
-  let scaffoldSkipped = 0;
-
-  for (const file of scaffold.files) {
-    const absolutePath = path.join(appDir, file.path);
-    let exists = false;
-    try {
-      await fs.stat(absolutePath);
-      exists = true;
-    } catch {
-      // file does not exist — will be created
-    }
-
-    if (exists) {
-      scaffoldSkipped++;
-      continue;
-    }
-
-    await writeFile(absolutePath, file.content);
-    scaffoldWritten++;
-  }
+  // Existing files are skipped so user edits are never overwritten.
+  const scaffoldResults = await writeMissingFilesBatched(
+    scaffold.files.map((file) => ({ path: path.join(appDir, file.path), content: file.content })),
+  );
+  const scaffoldWritten = scaffoldResults.filter(Boolean).length;
+  const scaffoldSkipped = scaffoldResults.length - scaffoldWritten;
 
   if (!jsonMode) {
     console.log(info(`Scaffold: ${scaffoldWritten} written, ${scaffoldSkipped} skipped (already exist)`));
@@ -197,9 +182,9 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
     if (adapter) {
       const dbOutputDir = path.resolve(cwd, config.database.outputDir ?? './app/database');
       const schemaFiles = adapter.generateSchema(specs, config.database.provider);
-      for (const file of schemaFiles) {
-        await writeFile(path.join(dbOutputDir, file.path), file.content);
-      }
+      await writeFilesBatched(
+        schemaFiles.map((file) => ({ path: path.join(dbOutputDir, file.path), content: file.content })),
+      );
       if (!jsonMode) console.log(info(`Database schema: ${schemaFiles.length} file(s) generated`));
     } else if (!jsonMode) {
       console.log(info(`Database adapter "${config.database.adapter}" not found — skipping schema generation`));
