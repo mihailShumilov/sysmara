@@ -78,13 +78,15 @@ describe('drizzleAdapter.generateSchema', () => {
       // DO NOT EDIT — this file will be regenerated
       // ============================================================
 
-      import { pgTable, varchar, integer, real, boolean, timestamp, json, uuid } from 'drizzle-orm/pg-core';
+      import { pgTable, varchar, integer, real, boolean, timestamp, json, uuid, pgEnum } from 'drizzle-orm/pg-core';
+
+      export const userRoleEnum = pgEnum('user_role', ['admin', 'member']);
 
       /** A user */
       export const user = pgTable('user', {
         id: uuid('id').defaultRandom().primaryKey(),
         email: varchar('email', { length: 255 }).notNull().unique(),
-        role: varchar('role', { length: 255 }).notNull(),
+        role: userRoleEnum('role').notNull(),
         createdAt: timestamp('created_at').notNull().defaultNow(),
       });
 
@@ -248,5 +250,29 @@ describe('drizzleAdapter.generateSchema provider', () => {
     expect(content).toContain("export const user = mysqlTable('user', {");
     expect(content).toContain("userId: varchar('user_id', { length: 255 }).notNull().references(() => user.id),");
     expect(content).toContain("createdAt: timestamp('created_at').notNull().defaultNow(),");
+  });
+});
+
+describe('drizzleAdapter.generateSchema enums', () => {
+  it('uses mysqlEnum inline on mysql', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'mysql')[0]?.content ?? '';
+    expect(content).toContain("role: mysqlEnum('role', ['admin', 'member']).notNull(),");
+    expect(content).toContain("json, mysqlEnum } from 'drizzle-orm/mysql-core';");
+    expect(content).not.toContain('pgEnum');
+  });
+
+  it('uses a text enum on sqlite', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(content).toContain("role: text('role', { enum: ['admin', 'member'] }).notNull(),");
+  });
+
+  it('escapes quotes and backslashes in enum values', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'person', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'name', type: 'string', required: true, constraints: [{ type: 'enum', value: ["O'Brien", 'a\\b'] }] }] },
+      ],
+    });
+    const content = drizzleAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain("export const personNameEnum = pgEnum('person_name', ['O\\'Brien', 'a\\\\b']);");
   });
 });

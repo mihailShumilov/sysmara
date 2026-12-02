@@ -74,6 +74,71 @@ function isUnique(field: EntityField): boolean {
 }
 
 /**
+ * Returns the allowed values of a field's `enum` constraint, if it has one.
+ *
+ * @param field - The entity field to inspect
+ * @returns The enum values, or undefined
+ */
+function enumValues(field: EntityField): string[] | undefined {
+  const c = field.constraints?.find((x) => x.type === 'enum');
+  return c && Array.isArray(c.value) && c.value.length > 0 ? c.value : undefined;
+}
+
+/**
+ * A Prisma enum derived from a field's `enum` constraint.
+ *
+ * @property name - The Prisma enum type name
+ * @property values - The allowed database values
+ */
+interface PrismaEnum {
+  name: string;
+  values: string[];
+}
+
+/**
+ * Collects a Prisma enum for every field with an `enum` constraint, keyed by
+ * `<entity>.<field>`. Enum names are `<Model><Field>`, suffixed with `Enum` when
+ * that would clash with a model name.
+ *
+ * @param allEntities - All entities in the schema
+ * @returns The enums keyed by `<entity>.<field>`
+ */
+function collectEnums(allEntities: EntitySpec[]): Map<string, PrismaEnum> {
+  const modelNames = new Set(allEntities.map((e) => toPascalCase(e.name)));
+  const enums = new Map<string, PrismaEnum>();
+  for (const entity of allEntities) {
+    for (const field of entity.fields) {
+      const values = enumValues(field);
+      if (!values) continue;
+      let name = `${toPascalCase(entity.name)}${toPascalCase(field.name)}`;
+      if (modelNames.has(name)) name = `${name}Enum`;
+      enums.set(`${entity.name}.${field.name}`, { name, values });
+    }
+  }
+  return enums;
+}
+
+/**
+ * Renders a Prisma enum block. Values that are not valid Prisma identifiers
+ * get a sanitized name plus `@map("<value>")` so the database keeps the
+ * declared value.
+ *
+ * @param prismaEnum - The enum to render
+ * @returns The `enum Name { ... }` block
+ */
+function renderPrismaEnum(prismaEnum: PrismaEnum): string {
+  const used = new Set<string>();
+  const lines = prismaEnum.values.map((value) => {
+    let ident = value.replace(/[^A-Za-z0-9_]/g, '_');
+    if (!/^[A-Za-z]/.test(ident)) ident = `v_${ident}`;
+    while (used.has(ident)) ident = `${ident}_`;
+    used.add(ident);
+    return ident === value ? `  ${ident}` : `  ${ident}  @map(${JSON.stringify(value)})`;
+  });
+  return `enum ${prismaEnum.name} {\n${lines.join('\n')}\n}`;
+}
+
+/**
  * Pluralizes an English noun well enough for relation field names.
  *
  * @param word - The singular word (camelCase)
@@ -136,9 +201,14 @@ function relationName(relation: PrismaRelation): string | undefined {
  *
  * @param entity - The entity specification
  * @param allEntities - All entities for resolving references
+ * @param enums - Enums keyed by `<entity>.<field>`; matching fields use the enum type
  * @returns The Prisma model string
  */
-function generatePrismaModel(entity: EntitySpec, allEntities: EntitySpec[]): string {
+function generatePrismaModel(
+  entity: EntitySpec,
+  allEntities: EntitySpec[],
+  enums: Map<string, PrismaEnum> = new Map(),
+): string {
   const modelName = toPascalCase(entity.name);
   const relations = collectRelations(allEntities);
   const lines: string[] = [];
@@ -167,7 +237,7 @@ function generatePrismaModel(entity: EntitySpec, allEntities: EntitySpec[]): str
       parts.push('@updatedAt');
     } else {
       parts.push(`  ${fieldName}`);
-      const prismaType = mapPrismaType(field);
+      const prismaType = enums.get(`${entity.name}.${field.name}`)?.name ?? mapPrismaType(field);
       const nullable = !field.required ? '?' : '';
       parts.push(`${prismaType}${nullable}`);
 
@@ -229,11 +299,14 @@ datasource db {
 }
 `;
 
-  const models = specs.entities
-    .map((entity) => generatePrismaModel(entity, specs.entities))
-    .join('\n\n');
+  // Prisma supports native enums on PostgreSQL and MySQL only
+  const enums = provider === 'sqlite' ? new Map<string, PrismaEnum>() : collectEnums(specs.entities);
+  const blocks = [
+    ...specs.entities.map((entity) => generatePrismaModel(entity, specs.entities, enums)),
+    ...[...enums.values()].map(renderPrismaEnum),
+  ];
 
-  return header + '\n' + models + '\n';
+  return header + '\n' + blocks.join('\n\n') + '\n';
 }
 
 /**

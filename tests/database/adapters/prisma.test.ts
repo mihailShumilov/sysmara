@@ -90,7 +90,7 @@ describe('prismaAdapter.generateSchema', () => {
       model User {
         id  String  @id @default(uuid())
         email  String  @unique
-        role  String
+        role  UserRole
         createdAt  DateTime  @default(now())
         posts  Post[]
       }
@@ -103,6 +103,11 @@ describe('prismaAdapter.generateSchema', () => {
         views  Int?
         published  Boolean?
         updatedAt  DateTime  @updatedAt
+      }
+
+      enum UserRole {
+        admin
+        member
       }
       "
     `);
@@ -257,5 +262,31 @@ describe('prismaAdapter.generateSchema relations', () => {
 describe('prismaAdapter.generateSchema provider', () => {
   it.each(['postgresql', 'mysql', 'sqlite'] as const)('sets the datasource provider to %s', (provider) => {
     expect(prismaAdapter.generateSchema(makeSpecs(), provider)[0]?.content).toContain(`provider = "${provider}"`);
+  });
+});
+
+describe('prismaAdapter.generateSchema enums', () => {
+  it('keeps enum-constrained fields as String on sqlite, which has no native enums', () => {
+    const content = prismaAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(content).toContain('role  String');
+    expect(content).not.toContain('enum ');
+  });
+
+  it('emits an enum on mysql', () => {
+    expect(prismaAdapter.generateSchema(makeSpecs(), 'mysql')[0]?.content).toContain('enum UserRole {\n  admin\n  member\n}');
+  });
+
+  it('maps values that are not identifiers and avoids clashing with model names', () => {
+    const specs = makeSpecs({
+      entities: [
+        { name: 'order', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }, { name: 'status', type: 'enum', required: false, constraints: [{ type: 'enum', value: ['in-progress', '2fa', 'in_progress', 'done'] }] }] },
+        { name: 'order_status', description: 'x', module: 'm', fields: [{ name: 'id', type: 'string', required: true }] },
+      ],
+    });
+    const content = prismaAdapter.generateSchema(specs)[0]?.content ?? '';
+    expect(content).toContain('status  OrderStatusEnum?');
+    expect(content).toContain(
+      'enum OrderStatusEnum {\n  in_progress  @map("in-progress")\n  v_2fa  @map("2fa")\n  in_progress_  @map("in_progress")\n  done\n}',
+    );
   });
 });
