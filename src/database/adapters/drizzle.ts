@@ -5,7 +5,7 @@
  * migration placeholders, and typed repository classes.
  */
 
-import type { DatabaseAdapter } from '../adapter.js';
+import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 
@@ -243,7 +243,10 @@ function generateDrizzleTable(
     }
 
     if (field.name === 'created_at') {
-      modifiers.push('.defaultNow()');
+      // SQLite stores timestamps as text columns, which have no defaultNow()
+      modifiers.push(
+        config.tableFactory === 'sqliteTable' ? '.$defaultFn(() => new Date().toISOString())' : '.defaultNow()',
+      );
     }
 
     if (ref !== undefined) {
@@ -300,9 +303,8 @@ import { ${imports.join(', ')} } from '${config.importFrom}';
 export const drizzleAdapter: DatabaseAdapter = {
   name: 'drizzle',
 
-  generateSchema(specs: SystemSpecs): GeneratedFile[] {
-    // Default to postgresql; provider can be configured via DatabaseAdapterConfig
-    const schemaContent = generateDrizzleSchema(specs, 'postgresql');
+  generateSchema(specs: SystemSpecs, provider: DatabaseProvider = 'postgresql'): GeneratedFile[] {
+    const schemaContent = generateDrizzleSchema(specs, provider);
     return [
       {
         path: 'drizzle/schema.ts',

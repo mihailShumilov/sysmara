@@ -5,7 +5,7 @@
  * into the unified adapter contract used by the framework's database layer.
  */
 
-import type { DatabaseAdapter } from '../../adapter.js';
+import type { DatabaseAdapter, DatabaseProvider } from '../../adapter.js';
 import type { GeneratedFile } from '../../../compiler/capability-compiler.js';
 import type { SystemSpecs, CapabilitySpec } from '../../../types/index.js';
 import { generateSchema } from './schema-generator.js';
@@ -150,12 +150,11 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
    * including constraints, foreign keys, and provider-specific types.
    *
    * @param specs - The complete system specifications
+   * @param provider - Target database provider (defaults to `postgresql`)
    * @returns An array of generated schema files
    */
-  generateSchema(specs: SystemSpecs): GeneratedFile[] {
-    // Default to postgresql — the adapter config isn't threaded through
-    // the DatabaseAdapter interface, matching the pattern of other adapters
-    const sqlContent = generateSchema(specs, 'postgresql');
+  generateSchema(specs: SystemSpecs, provider: DatabaseProvider = 'postgresql'): GeneratedFile[] {
+    const sqlContent = generateSchema(specs, provider);
 
     return [
       {
@@ -174,10 +173,11 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
    *
    * @param prev - The previous system specifications
    * @param next - The updated system specifications
+   * @param provider - Target database provider (defaults to `postgresql`)
    * @returns An array of generated migration files
    */
-  generateMigration(prev: SystemSpecs, next: SystemSpecs): GeneratedFile[] {
-    const engine = new MigrationEngine('postgresql');
+  generateMigration(prev: SystemSpecs, next: SystemSpecs, provider: DatabaseProvider = 'postgresql'): GeneratedFile[] {
+    const engine = new MigrationEngine(provider);
     const plan = engine.diff(prev, next);
     const sql = engine.generateSQL(plan);
     const impact = engine.analyzeImpact(plan, next);

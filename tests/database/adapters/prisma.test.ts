@@ -253,3 +253,9 @@ describe('prismaAdapter.generateSchema relations', () => {
     expect(userModel).toContain('boxes  Box[]');
   });
 });
+
+describe('prismaAdapter.generateSchema provider', () => {
+  it.each(['postgresql', 'mysql', 'sqlite'] as const)('sets the datasource provider to %s', (provider) => {
+    expect(prismaAdapter.generateSchema(makeSpecs(), provider)[0]?.content).toContain(`provider = "${provider}"`);
+  });
+});

@@ -186,3 +186,24 @@ describe('createSysmaraOrmAdapter', () => {
     for (const name of names) expect(root[name], name).toBeDefined();
   });
 });
+
+describe('provider selection', () => {
+  it('generates the schema for the requested provider and defaults to postgresql', () => {
+    const sqlite = sysmaraOrmAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(sqlite).toContain('-- Provider: sqlite');
+    expect(sqlite).not.toContain('CREATE EXTENSION');
+    expect(sqlite).toContain('"id" TEXT');
+    expect(sysmaraOrmAdapter.generateSchema(makeSpecs())[0]?.content).toContain('-- Provider: postgresql');
+  });
+
+  it('generates migrations for the requested provider', () => {
+    const files = sysmaraOrmAdapter.generateMigration(makeSpecs(), makeSpecs({ entities: [] }), 'sqlite');
+    expect(files[0]?.content).toContain('-- Provider: sqlite');
+    expect(files[0]?.content).toContain('DROP TABLE IF EXISTS "user";');
+    expect(files[0]?.content).not.toContain('CASCADE');
+  });
+
+  it('createSysmaraOrmAdapter forwards the provider', () => {
+    expect(createSysmaraOrmAdapter(makeSpecs()).generateSchema(makeSpecs(), 'mysql')[0]?.content).toContain('-- Provider: mysql');
+  });
+});

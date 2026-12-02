@@ -234,3 +234,19 @@ describe('drizzleAdapter.generateSchema relations', () => {
     expect(content).not.toContain('AnyPgColumn');
   });
 });
+
+describe('drizzleAdapter.generateSchema provider', () => {
+  it('uses the sqlite table builder and a JS timestamp default', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(content).toContain("import { sqliteTable, text, integer, real } from 'drizzle-orm/sqlite-core';");
+    expect(content).toContain("createdAt: text('created_at').notNull().$defaultFn(() => new Date().toISOString()),");
+    expect(content).toContain("userId: text('user_id').notNull().references(() => user.id),");
+  });
+
+  it('uses the mysql table builder', () => {
+    const content = drizzleAdapter.generateSchema(makeSpecs(), 'mysql')[0]?.content ?? '';
+    expect(content).toContain("export const user = mysqlTable('user', {");
+    expect(content).toContain("userId: varchar('user_id', { length: 255 }).notNull().references(() => user.id),");
+    expect(content).toContain("createdAt: timestamp('created_at').notNull().defaultNow(),");
+  });
+});

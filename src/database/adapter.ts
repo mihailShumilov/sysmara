@@ -41,18 +41,21 @@ export interface DatabaseAdapter {
    * Generates database schema files from the current system specifications.
    *
    * @param specs - The complete system specifications
+   * @param provider - Target database provider (from `database.provider` in the
+   *   config). Optional for backward compatibility; adapters default to `postgresql`.
    * @returns An array of generated schema files
    */
-  generateSchema(specs: SystemSpecs): GeneratedFile[];
+  generateSchema(specs: SystemSpecs, provider?: DatabaseProvider): GeneratedFile[];
 
   /**
    * Generates migration files by diffing two versions of the system specifications.
    *
    * @param prev - The previous system specifications
    * @param next - The updated system specifications
+   * @param provider - Target database provider. Optional; adapters default to `postgresql`.
    * @returns An array of generated migration files
    */
-  generateMigration(prev: SystemSpecs, next: SystemSpecs): GeneratedFile[];
+  generateMigration(prev: SystemSpecs, next: SystemSpecs, provider?: DatabaseProvider): GeneratedFile[];
 
   /**
    * Generates repository/data-access files for a specific capability.
