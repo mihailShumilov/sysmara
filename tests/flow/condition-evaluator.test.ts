@@ -159,26 +159,47 @@ describe('evaluateCondition errors', () => {
     expect(() => evaluate('context.input.role = "admin"')).toThrow('Unsupported operator: =');
   });
 
-  it('throws when ! is used as a prefix (only "not" negates)', () => {
-    expect(() => evaluate('!context.input.disabled')).toThrow('Unexpected token: operator "!"');
-  });
-
-  // BUG: condition-evaluator.ts tokenize() (~line 107) lexes a lone `!` as a comparison
-  // operator rather than the `not` token, so the JS-style negation advertised by the
-  // module docs (`context.x !== null` works, `!context.x` does not) throws.
-  it.fails('supports ! as a prefix negation', () => {
+  it('supports ! as a prefix negation', () => {
     expect(evaluate('!context.input.disabled')).toBe(true);
+    expect(evaluate('!context.input.active')).toBe(false);
+    expect(evaluate('!!context.input.role')).toBe(true);
+    expect(evaluate('!context.input.disabled && context.input.active')).toBe(true);
+    expect(evaluate('!(context.input.amount > 1000)')).toBe(false);
   });
 
-  // BUG: ConditionParser.evaluate() (~line 225) never checks that all tokens were
-  // consumed, so trailing garbage is silently ignored and typos change meaning.
-  it.fails('rejects trailing tokens after a complete expression', () => {
-    expect(() => evaluate('context.input.disabled context.input.active')).toThrow();
+  it('binds ! tighter than comparisons, unlike the not keyword', () => {
+    // (!false) === true
+    expect(evaluate('!context.input.disabled === true')).toBe(true);
+    // !(false === true)
+    expect(evaluate('not context.input.disabled === true')).toBe(true);
+    // (!"admin") === "admin" vs !("admin" === "admin")
+    expect(evaluate('!context.input.role === "admin"')).toBe(false);
+    expect(evaluate('not context.input.role === "admin"')).toBe(false);
   });
 
-  // BUG: parsePrimary() (~line 307) accepts a missing closing parenthesis.
-  it.fails('rejects an unbalanced opening parenthesis', () => {
-    expect(() => evaluate('(context.input.active')).toThrow();
+  it('still lexes != and !== as comparison operators', () => {
+    expect(evaluate('context.input.role != "member"')).toBe(true);
+    expect(evaluate('context.input.role !== "admin"')).toBe(false);
+  });
+
+  it('rejects trailing tokens after a complete expression', () => {
+    expect(() => evaluate('context.input.disabled context.input.active')).toThrow(
+      'Unexpected trailing token: identifier "context" at token 5',
+    );
+    expect(() => evaluate('true)')).toThrow('Unexpected trailing token: rparen ")"');
+  });
+
+  it('rejects an unbalanced opening parenthesis', () => {
+    expect(() => evaluate('(context.input.active')).toThrow('Missing closing parenthesis');
+    expect(() => evaluate('((true)')).toThrow('Missing closing parenthesis');
+  });
+
+  it('rejects an unterminated string literal', () => {
+    expect(() => evaluate('context.input.role === "admin')).toThrow('Unterminated string literal');
+  });
+
+  it('throws when ! has no operand', () => {
+    expect(() => evaluate('!')).toThrow('Unexpected end of expression');
   });
 });
 

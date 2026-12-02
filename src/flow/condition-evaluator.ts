@@ -6,6 +6,14 @@
  * - `context.input.role === "admin"`
  * - `context.stepOutputs.create_user.id !== null`
  * - `context.input.amount > 1000`
+ * - `!context.input.disabled && context.input.active`
+ *
+ * Negation: `!` is a JavaScript-style unary operator that binds tighter than
+ * comparisons (`!a === b` is `(!a) === b`); the `not` keyword negates the whole
+ * comparison that follows it (`not a === b` is `!(a === b)`).
+ *
+ * Malformed input (trailing tokens, unbalanced parentheses, unterminated
+ * strings) throws an Error rather than being silently accepted.
  */
 
 import type { FlowContext } from './types.js';
@@ -24,6 +32,7 @@ type TokenType =
   | 'and'
   | 'or'
   | 'not'
+  | 'bang'
   | 'lparen'
   | 'rparen';
 
@@ -86,6 +95,9 @@ function tokenize(expr: string): Token[] {
           i++;
         }
       }
+      if (i >= expr.length) {
+        throw new Error(`Unterminated string literal in condition: "${expr}"`);
+      }
       i++; // skip closing quote
       tokens.push({ type: 'string', value: str });
       continue;
@@ -100,6 +112,13 @@ function tokenize(expr: string): Token[] {
         i++;
       }
       tokens.push({ type: 'number', value: num });
+      continue;
+    }
+
+    // Prefix negation: a `!` not followed by `=`
+    if (ch === '!' && expr[i + 1] !== '=') {
+      tokens.push({ type: 'bang', value: '!' });
+      i++;
       continue;
     }
 
@@ -221,9 +240,14 @@ class ConditionParser {
    * Parses and evaluates the full expression.
    *
    * @returns The boolean result of the expression
+   * @throws Error if tokens remain after a complete expression
    */
   evaluate(): boolean {
     const result = this.parseOr();
+    const trailing = this.tokens[this.pos];
+    if (trailing) {
+      throw new Error(`Unexpected trailing token: ${trailing.type} "${trailing.value}" at token ${this.pos}`);
+    }
     return Boolean(result);
   }
 
@@ -301,12 +325,17 @@ class ConditionParser {
         this.pos++;
         return undefined;
 
+      case 'bang':
+        this.pos++;
+        return !this.parsePrimary();
+
       case 'lparen': {
         this.pos++;
         const result = this.parseOr();
-        if (this.pos < this.tokens.length && this.tokens[this.pos]?.type === 'rparen') {
-          this.pos++;
+        if (this.tokens[this.pos]?.type !== 'rparen') {
+          throw new Error('Missing closing parenthesis');
         }
+        this.pos++;
         return result;
       }
 
