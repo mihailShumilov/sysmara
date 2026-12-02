@@ -9,9 +9,47 @@
  */
 
 import type { CapabilitySpec, EntitySpec, SystemSpecs } from '../../../types/index.js';
+import { ValidationError } from '../../../runtime/errors.js';
 
 /** The type of SQL operation to build. */
 export type QueryOperation = 'select' | 'insert' | 'update' | 'delete';
+
+/** A validated SQL sort direction. */
+export type OrderDirection = 'ASC' | 'DESC';
+
+/**
+ * Normalizes an untrusted sort direction (e.g. from `?order_dir=`) to a
+ * SQL keyword. Only `asc`/`desc` (case-insensitive) are accepted, so the value
+ * is safe to interpolate into an `ORDER BY` clause.
+ *
+ * @param value - The raw direction value
+ * @returns `'ASC'` or `'DESC'`
+ * @throws ValidationError (HTTP 400) for any other value
+ */
+export function normalizeOrderDirection(value: unknown): OrderDirection {
+  if (typeof value === 'string') {
+    const upper = value.toUpperCase();
+    if (upper === 'ASC' || upper === 'DESC') {
+      return upper;
+    }
+  }
+  throw new ValidationError('Invalid order direction: expected "asc" or "desc"', {
+    field: 'order_dir',
+  });
+}
+
+/**
+ * Ensures a pagination value is a non-negative safe integer.
+ *
+ * @param name - The option name, used in the error message
+ * @param value - The value to check
+ * @throws ValidationError (HTTP 400) if the value is not a non-negative integer
+ */
+function validatePaginationValue(name: 'limit' | 'offset', value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ValidationError(`Invalid ${name}: must be a non-negative integer`, { field: name });
+  }
+}
 
 /**
  * A built SQL query with its parameterized template and metadata.
@@ -103,6 +141,8 @@ export class CapabilityQueryBuilder {
    * @param entityName - The entity to query
    * @param options - Optional filters and field selection
    * @returns The built query with parameterized SQL
+   * @throws ValidationError if `orderDir` is not asc/desc or `limit`/`offset`
+   *   is not a non-negative integer
    */
   select(
     capability: CapabilitySpec,
@@ -113,7 +153,8 @@ export class CapabilityQueryBuilder {
       limit?: number;
       offset?: number;
       orderBy?: string;
-      orderDir?: 'ASC' | 'DESC';
+      /** Sort direction; validated case-insensitively at runtime. */
+      orderDir?: OrderDirection | Lowercase<OrderDirection>;
     } = {},
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
@@ -138,17 +179,22 @@ export class CapabilityQueryBuilder {
       parts.push(`WHERE ${conditions.join(' AND ')}`);
     }
 
+    const orderDir: OrderDirection =
+      options.orderDir === undefined ? 'ASC' : normalizeOrderDirection(options.orderDir);
+
     if (options.orderBy) {
       validateFieldAccess(entity, [options.orderBy]);
-      parts.push(`ORDER BY "${options.orderBy}" ${options.orderDir ?? 'ASC'}`);
+      parts.push(`ORDER BY "${options.orderBy}" ${orderDir}`);
     }
 
     if (options.limit !== undefined) {
+      validatePaginationValue('limit', options.limit);
       parts.push(`LIMIT $${paramIdx++}`);
       params.push(options.limit);
     }
 
     if (options.offset !== undefined) {
+      validatePaginationValue('offset', options.offset);
       parts.push(`OFFSET $${paramIdx++}`);
       params.push(options.offset);
     }

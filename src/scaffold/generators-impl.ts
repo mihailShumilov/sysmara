@@ -231,6 +231,12 @@ ${invariantCode}
   const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
   const filters = filterParams as unknown as Partial<${entityPascal}>;
   const hasFilters = Object.keys(filters).length > 0;
+  if (limitStr && !/^\\d+$/.test(limitStr)) {
+    throw new ValidationError('Invalid limit: must be a non-negative integer');
+  }
+  if (offsetStr && !/^\\d+$/.test(offsetStr)) {
+    throw new ValidationError('Invalid offset: must be a non-negative integer');
+  }
   const limit = limitStr ? parseInt(limitStr, 10) : 50;
   const offset = offsetStr ? parseInt(offsetStr, 10) : 0;
   const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
@@ -299,6 +305,9 @@ ${invariantCode}
   }
   if (op === 'status_transition') {
     coreImports.push('NotFoundError');
+  }
+  if (op === 'list') {
+    coreImports.push('ValidationError');
   }
 
   return `// ============================================================

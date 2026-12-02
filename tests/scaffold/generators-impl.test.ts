@@ -99,6 +99,44 @@ describe('generateCapabilityImpl', () => {
     expect(content).toContain('repo.findMany');
   });
 
+  it('validates pagination params in generated list handlers', () => {
+    const specs = makeSpecs();
+    const cap = {
+      name: 'list_users',
+      description: 'Lists users',
+      module: 'auth',
+      entities: ['user'],
+      input: [],
+      output: [],
+      policies: [],
+      invariants: [],
+    };
+
+    const content = generateCapabilityImpl(cap, specs);
+    expect(content).toMatch(/import \{[^}]*ValidationError[^}]*\} from '@sysmara\/core';/);
+    expect(content).toContain("throw new ValidationError('Invalid limit: must be a non-negative integer')");
+    expect(content).toContain("throw new ValidationError('Invalid offset: must be a non-negative integer')");
+    expect(content).toContain('if (limitStr && !/^\\d+$/.test(limitStr)) {');
+    expect(content).toContain('if (offsetStr && !/^\\d+$/.test(offsetStr)) {');
+  });
+
+  it('does not import ValidationError for non-list handlers', () => {
+    const specs = makeSpecs();
+    const cap = {
+      name: 'get_user',
+      description: 'Gets a user',
+      module: 'auth',
+      entities: ['user'],
+      input: [],
+      output: [],
+      policies: [],
+      invariants: [],
+    };
+
+    const content = generateCapabilityImpl(cap, specs);
+    expect(content).not.toContain('ValidationError');
+  });
+
   it('generates delete for delete_ capability', () => {
     const specs = makeSpecs();
     const cap = {

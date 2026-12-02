@@ -19,8 +19,8 @@ export { SysmaraORM } from './orm.js';
 export { SysmaraRepository } from './repository.js';
 
 // Query builder
-export { CapabilityQueryBuilder } from './query-builder.js';
-export type { BuiltQuery, QueryOperation } from './query-builder.js';
+export { CapabilityQueryBuilder, normalizeOrderDirection } from './query-builder.js';
+export type { BuiltQuery, QueryOperation, OrderDirection } from './query-builder.js';
 
 // Operation log
 export { OperationLog } from './operation-log.js';

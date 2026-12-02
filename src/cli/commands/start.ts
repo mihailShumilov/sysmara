@@ -10,6 +10,7 @@ import type { IncomingMessage } from 'node:http';
 import type { SysmaraConfig, HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorContext } from '../../types/index.js';
 import { parseSpecDirectory } from '../../spec/index.js';
 import { SysmaraServer } from '../../runtime/server.js';
+import { ValidationError } from '../../runtime/errors.js';
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
 import type { DatabaseAdapterConfig, DatabaseProvider } from '../../database/adapter.js';
 import type { AdapterName } from '../../database/adapter.js';
@@ -173,9 +174,32 @@ function defaultForField(field: { name: string; type: string; description?: stri
 }
 
 /**
+ * Parses a pagination query parameter (`limit` / `offset`).
+ * Absent or empty values yield the fallback; anything that is not a
+ * non-negative integer is rejected instead of being passed on as `NaN`.
+ *
+ * @param raw - The raw query string value.
+ * @param name - Parameter name, used in the error message.
+ * @param fallback - Value to use when the parameter is absent.
+ * @returns The parsed non-negative integer.
+ * @throws ValidationError (HTTP 400) if the value is malformed or negative.
+ */
+export function parsePaginationParam(raw: string | undefined, name: string, fallback: number): number {
+  if (raw === undefined || raw === '') return fallback;
+  if (!/^\d+$/.test(raw)) {
+    throw new ValidationError(`Invalid ${name}: must be a non-negative integer`, { field: name });
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) {
+    throw new ValidationError(`Invalid ${name}: must be a non-negative integer`, { field: name });
+  }
+  return value;
+}
+
+/**
  * Creates a generic handler for a capability that routes through the ORM.
  */
-function createCapabilityHandler(
+export function createCapabilityHandler(
   cap: CapabilitySpec,
   orm: SysmaraORM,
   specs: SystemSpecs,
@@ -228,8 +252,8 @@ function createCapabilityHandler(
       }
       case 'list': {
         const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
-        const limit = limitStr ? parseInt(limitStr, 10) : 50;
-        const offset = offsetStr ? parseInt(offsetStr, 10) : 0;
+        const limit = parsePaginationParam(limitStr, 'limit', 50);
+        const offset = parsePaginationParam(offsetStr, 'offset', 0);
         const results = await repo.findMany(
           Object.keys(filterParams).length > 0 ? filterParams : undefined,
           { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined },

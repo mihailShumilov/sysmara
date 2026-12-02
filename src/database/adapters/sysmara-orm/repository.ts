@@ -9,6 +9,7 @@
 
 import type { CapabilitySpec, SystemSpecs, EntitySpec } from '../../../types/index.js';
 import { CapabilityQueryBuilder } from './query-builder.js';
+import type { OrderDirection } from './query-builder.js';
 import { OperationLog } from './operation-log.js';
 import type { OperationLogEntry } from './operation-log.js';
 import type { DatabaseDriver } from './driver.js';
@@ -96,7 +97,7 @@ export class SysmaraRepository<T> {
    */
   async findMany(
     filters?: Partial<T>,
-    options?: { limit?: number; offset?: number; orderBy?: string; orderDir?: 'ASC' | 'DESC' },
+    options?: { limit?: number; offset?: number; orderBy?: string; orderDir?: OrderDirection | Lowercase<OrderDirection> },
   ): Promise<T[]> {
     const query = this.queryBuilder.select(this.capability, this.entityName, {
       where: filters as Record<string, unknown> | undefined,
