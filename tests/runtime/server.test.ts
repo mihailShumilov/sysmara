@@ -1,7 +1,14 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as http from 'node:http';
 import { DEFAULT_MAX_BODY_SIZE, SysmaraServer } from '../../src/runtime/server.js';
-import { PayloadTooLargeError } from '../../src/runtime/errors.js';
+import {
+  BadRequestError,
+  ForbiddenError,
+  NotFoundError,
+  PayloadTooLargeError,
+  SysmaraError,
+  ValidationError,
+} from '../../src/runtime/errors.js';
 
 /** Sends a raw POST and resolves with the status and parsed JSON body (if any). */
 function rawPost(
@@ -138,3 +145,155 @@ describe('SysmaraServer', () => {
   });
 });
 
+
+describe('SysmaraServer request handling', () => {
+  let server: SysmaraServer;
+  let base: string;
+
+  async function start(setup: (s: SysmaraServer) => void, options: ConstructorParameters<typeof SysmaraServer>[0] = {}): Promise<void> {
+    server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error', ...options });
+    setup(server);
+    await server.start();
+    const addr = server.getAddress();
+    if (!addr) throw new Error('server not listening');
+    base = `http://127.0.0.1:${addr.port}`;
+  }
+
+  afterEach(async () => {
+    await server.stop();
+    vi.restoreAllMocks();
+  });
+
+  async function json(res: Response): Promise<{ error?: { code: string; message: string; capability: string | null; details?: unknown } } & Record<string, unknown>> {
+    return (await res.json()) as { error?: { code: string; message: string; capability: string | null } } & Record<string, unknown>;
+  }
+
+  it('answers 404 NOT_FOUND for an unknown path', async () => {
+    await start(() => {});
+    const res = await fetch(`${base}/nope`);
+    expect(res.status).toBe(404);
+    expect(await json(res)).toEqual({ error: { code: 'NOT_FOUND', message: 'Route not found', capability: null } });
+  });
+
+  it('answers 405 METHOD_NOT_ALLOWED listing the allowed methods', async () => {
+    await start((s) => {
+      s.get('/items/:id', 'get_item', async () => ({}));
+      s.put('/items/:id', 'update_item', async () => ({}));
+    });
+    const res = await fetch(`${base}/items/1`, { method: 'DELETE' });
+    expect(res.status).toBe(405);
+    expect(await json(res)).toEqual({
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method DELETE not allowed. Allowed: GET, PUT', capability: null },
+    });
+  });
+
+  it.each<[string, () => Error, number, string]>([
+    ['NotFoundError', () => new NotFoundError('missing'), 404, 'NOT_FOUND'],
+    ['ValidationError', () => new ValidationError('bad', { field: 'title' }), 400, 'VALIDATION_ERROR'],
+    ['ForbiddenError', () => new ForbiddenError('nope'), 403, 'FORBIDDEN'],
+    ['BadRequestError', () => new BadRequestError('bad'), 400, 'BAD_REQUEST'],
+    ['custom SysmaraError', () => new SysmaraError('CONFLICT', 'taken', 409), 409, 'CONFLICT'],
+  ])('maps a thrown %s to its status and code', async (_name, makeError, status, code) => {
+    const err = makeError();
+    await start((s) => s.get('/fail', 'fail_cap', async () => { throw err; }));
+    const res = await fetch(`${base}/fail`);
+    expect(res.status).toBe(status);
+    const body = await json(res);
+    expect(body.error).toMatchObject({ code, message: err.message, capability: 'fail_cap' });
+  });
+
+  it('includes error details when present', async () => {
+    await start((s) => s.get('/fail', 'fail_cap', async () => { throw new ValidationError('bad', { field: 'title' }); }));
+    const body = await json(await fetch(`${base}/fail`));
+    expect(body.error?.details).toEqual({ field: 'title' });
+  });
+
+  it('maps an unexpected error to 500 INTERNAL_ERROR without leaking the message', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await start((s) => s.get('/boom', 'boom_cap', async () => { throw new Error('db password is hunter2'); }));
+    const res = await fetch(`${base}/boom`);
+    expect(res.status).toBe(500);
+    expect(await json(res)).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error', capability: 'boom_cap' } });
+    expect(String(consoleError.mock.calls[0]?.[0])).toContain('Unhandled error {"error":"db password is hunter2","method":"GET","path":"/boom","capability":"boom_cap"}');
+  });
+
+  it('answers 400 BAD_REQUEST for an invalid JSON body', async () => {
+    await start((s) => s.post('/echo', 'echo', async (ctx) => ctx.body));
+    const res = await fetch(`${base}/echo`, { method: 'POST', body: '{not json' });
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({ error: { code: 'BAD_REQUEST', message: 'Invalid JSON body', capability: 'echo' } });
+  });
+
+  it('passes a null body for an empty POST', async () => {
+    await start((s) => s.post('/echo', 'echo', async (ctx) => ({ body: ctx.body })));
+    expect(await json(await fetch(`${base}/echo`, { method: 'POST' }))).toEqual({ body: null });
+  });
+
+  it('builds the handler context from params, decoded query and the actor extractor', async () => {
+    await start(
+      (s) => s.patch('/items/:id', 'patch_item', async (ctx) => ({ params: ctx.params, query: ctx.query, body: ctx.body, actor: ctx.actor, capability: ctx.capability })),
+      { actorExtractor: async (req) => ({ id: String(req.headers['x-user']), roles: ['admin'], attributes: {} }) },
+    );
+    const res = await fetch(`${base}/items/42?q=a%20b&flag`, {
+      method: 'PATCH',
+      headers: { 'x-user': 'u1' },
+      body: JSON.stringify({ done: true }),
+    });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({
+      params: { id: '42' },
+      query: { q: 'a b', flag: '' },
+      body: { done: true },
+      actor: { id: 'u1', roles: ['admin'], attributes: {} },
+      capability: 'patch_item',
+    });
+  });
+
+  it('uses an anonymous actor by default', async () => {
+    await start((s) => s.get('/me', 'me', async (ctx) => ctx.actor));
+    expect(await json(await fetch(`${base}/me`))).toEqual({ id: 'anonymous', roles: [], attributes: {} });
+  });
+
+  it('serves the route list at /_sysmara/routes', async () => {
+    await start((s) => s.delete('/items/:id', 'delete_item', async () => ({})));
+    expect(await (await fetch(`${base}/_sysmara/routes`)).json()).toEqual([
+      { method: 'GET', path: '/health', capability: 'system:health' },
+      { method: 'GET', path: '/_sysmara/routes', capability: 'system:routes' },
+      { method: 'DELETE', path: '/items/:id', capability: 'delete_item' },
+    ]);
+  });
+});
+
+describe('SysmaraServer lifecycle', () => {
+  it('getAddress() is null before start and after stop', async () => {
+    const server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    expect(server.getAddress()).toBeNull();
+    await server.start();
+    expect(server.getAddress()?.port).toBeGreaterThan(0);
+    await server.stop();
+    expect(server.getAddress()).toBeNull();
+  });
+
+  it('runs shutdown handlers in order and keeps going after one fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    const calls: string[] = [];
+    server.onShutdown(async () => { calls.push('first'); throw new Error('close failed'); });
+    server.onShutdown(async () => { calls.push('second'); });
+    await server.start();
+    await server.stop();
+    expect(calls).toEqual(['first', 'second']);
+    expect(String(consoleError.mock.calls[0]?.[0])).toContain('Shutdown handler error {"error":"close failed"}');
+    consoleError.mockRestore();
+  });
+
+  // BUG: server.ts start() (~line 302) adds SIGINT/SIGTERM listeners on every start and
+  // stop() never removes them, so each start/stop cycle leaks two process listeners.
+  it.fails('removes its signal handlers on stop', async () => {
+    const before = process.listenerCount('SIGINT');
+    const server = new SysmaraServer({ port: 0, host: '127.0.0.1', logLevel: 'error' });
+    await server.start();
+    await server.stop();
+    expect(process.listenerCount('SIGINT')).toBe(before);
+  });
+});
