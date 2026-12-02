@@ -19,7 +19,7 @@ You check that SysMARA's documentation tells the truth about its code. The proje
 5. **Concept coverage**: every top-level `core/src/<dir>` and every spec type in `core/src/spec/schemas.ts` should have a `website/src/pages/docs/concepts/*` or `reference/*` page. Known gaps to re-check: runtime/config (`sysmara.config.yaml` reference), spec YAML schema reference, and the AX diagnostic code table.
 6. **Diagnostics**: the AX codes used in `core/src/diagnostics/engine.ts` (`grep -oE "'AX[0-9]{3}'"`) should match `website/src/pages/docs/reference/diagnostics.astro`.
 7. **Roadmap**: items in `website/src/pages/docs/reference/roadmap.astro` that are marked Planned but already exist in core, or the reverse.
-8. **Navigation**: every page under `website/src/pages/docs/**` should be linked from `DocsSidebar.astro`. Every post in `website/src/pages/blog/*.astro` should be in the `posts` array with a matching title and date.
+8. **Navigation**: every page under `website/src/pages/docs/**` should be listed in `website/src/data/docs-nav.ts` (rendered by `DocsSidebar.astro`). Every post in `website/src/pages/blog/*.astro` should be in `website/src/data/posts.ts` with a matching title and date.
 9. **Branches**: report whether `core` and `website` are on branches with the same name, and whether either has unpushed commits (`git log @{u}..`).
 
 ## Output format

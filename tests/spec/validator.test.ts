@@ -597,3 +597,40 @@ describe('crossValidate', () => {
     expect(errors.length).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe('crossValidate flow step actions', () => {
+  function withStepAction(action: string, capabilities = minimalValidSpecs().capabilities): SystemSpecs {
+    const specs = minimalValidSpecs();
+    specs.capabilities = capabilities;
+    specs.flows = [
+      {
+        name: 'TestFlow',
+        description: 'A flow',
+        trigger: 'CreateUser',
+        steps: [{ name: 'notify', action, onFailure: 'skip' }],
+        module: 'auth',
+      },
+    ];
+    return specs;
+  }
+
+  it('reports an unknown step action as an error (matches diagnostics AX207)', () => {
+    const issues = crossValidate(withStepAction('send_email')).filter((d) => d.code === 'UNRESOLVED_STEP_ACTION');
+    expect(issues).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        path: 'steps.notify.action',
+        message: 'Flow "TestFlow" step "notify" action "send_email" is not a known capability',
+      }),
+    ]);
+  });
+
+  it('reports an unknown step action even when no capabilities are declared', () => {
+    const issues = crossValidate(withStepAction('send_email', [])).filter((d) => d.code === 'UNRESOLVED_STEP_ACTION');
+    expect(issues.map((d) => d.severity)).toEqual(['error']);
+  });
+
+  it('accepts a step action that names a capability', () => {
+    expect(crossValidate(withStepAction('CreateUser')).filter((d) => d.code === 'UNRESOLVED_STEP_ACTION')).toEqual([]);
+  });
+});

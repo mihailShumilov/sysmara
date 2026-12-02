@@ -36,6 +36,21 @@ const DANGLING_CAPABILITY = `capabilities:
     invariants: []
 `;
 
+/** A flow whose second step action is not a capability. */
+const UNKNOWN_STEP_FLOW = `flows:
+  - name: user_registration
+    description: Registration
+    trigger: create_user
+    module: users
+    steps:
+      - name: create_account
+        action: create_user
+        onFailure: abort
+      - name: send_welcome_email
+        action: send_welcome_email
+        onFailure: skip
+`;
+
 /** Two modules that depend on each other. */
 const CYCLIC_MODULES = `modules:
   - name: users
@@ -53,13 +68,13 @@ const CYCLIC_MODULES = `modules:
 `;
 
 describe('commandValidate --json', () => {
-  it('reports the init project as valid with one flow warning', async () => {
+  it('reports the init project as valid with no issues', async () => {
     await commandValidate(project.dir, project.config, true);
     const out = project.json<{ valid: boolean; errors: number; warnings: number; diagnostics: Array<{ code: string }>; specs: Record<string, number> }>();
     expect(out.valid).toBe(true);
     expect(out.errors).toBe(0);
-    expect(out.warnings).toBe(1);
-    expect(out.diagnostics.map((d) => d.code)).toEqual(['UNRESOLVED_STEP_ACTION']);
+    expect(out.warnings).toBe(0);
+    expect(out.diagnostics).toEqual([]);
     expect(out.specs).toEqual({ entities: 1, capabilities: 2, policies: 1, invariants: 1, modules: 1, flows: 1 });
   });
 
@@ -134,7 +149,8 @@ describe('commandCompile --json', () => {
 describe('commandDoctor --json', () => {
   type DoctorOut = { healthy: boolean; sections: Array<{ name: string; status: string; message: string; details: string[] }> };
 
-  it('reports a freshly initialised project as unhealthy because of AX207', async () => {
+  it('reports a project whose flow step action is not a capability as unhealthy (AX207)', async () => {
+    await project.writeSpec('flows.yaml', UNKNOWN_STEP_FLOW);
     await expect(commandDoctor(project.dir, project.config, true)).rejects.toThrow('process.exit(1)');
     const out = project.json<DoctorOut>();
     expect(out.healthy).toBe(false);
@@ -142,7 +158,7 @@ describe('commandDoctor --json', () => {
       ['Configuration', 'pass'],
       ['Spec Directory', 'pass'],
       ['Spec Parsing', 'pass'],
-      ['Cross-Validation', 'warn'],
+      ['Cross-Validation', 'fail'],
       ['Module Boundaries', 'pass'],
       ['Invariant Specs', 'pass'],
       ['Diagnostics', 'fail'],
@@ -154,11 +170,7 @@ describe('commandDoctor --json', () => {
     ]);
   });
 
-  // BUG: the init template (cli/commands/init.ts ~line 205) declares a flow step whose
-  // action `send_welcome_email` is a side-effect, not a capability. crossValidate treats
-  // that as a warning, but diagnostics/engine.ts AX207 (~line 241) treats it as an
-  // error, so `sysmara doctor` fails on a project that `sysmara init` just created.
-  it.fails('reports a freshly initialised project as healthy', async () => {
+  it('reports a freshly initialised project as healthy', async () => {
     await commandDoctor(project.dir, project.config, true);
     expect(project.json<DoctorOut>().healthy).toBe(true);
   });

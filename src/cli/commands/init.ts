@@ -202,8 +202,8 @@ export async function commandInit(
       - name: create_account
         action: create_user
         onFailure: abort
-      - name: send_welcome_email
-        action: send_welcome_email
+      - name: load_user
+        action: get_user
         onFailure: skip
 `;
 

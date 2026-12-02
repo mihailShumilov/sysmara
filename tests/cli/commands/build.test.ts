@@ -25,27 +25,26 @@ afterEach(async () => {
 });
 
 describe('commandBuild on a freshly initialised project', () => {
-  it('reports AX207 as an error and AX501 as a warning, then exits 1', async () => {
-    await expect(commandBuild(project.dir, project.config, true)).rejects.toThrow('process.exit(1)');
+  it('reports only the AX501 warning and succeeds', async () => {
+    await commandBuild(project.dir, project.config, true);
     const out = project.json<BuildJson>();
-    expect(out.success).toBe(false);
+    expect(out.success).toBe(true);
     expect(out.specs).toEqual({ entities: 1, capabilities: 2, policies: 1, invariants: 1, modules: 1, flows: 1 });
     expect(out.graph).toEqual({ nodes: 13, edges: 15 });
     expect(out.compiled).toEqual({ files: 6 });
     expect(out.diagnostics.diagnostics.map((d) => [d.code, d.severity, d.path])).toEqual([
-      ['AX207', 'error', 'flows.user_registration.steps.send_welcome_email.action'],
       ['AX501', 'warning', 'safeEditZones.app/generated/**'],
     ]);
-    expect(out.validationIssues.map((d) => [d.code, d.severity])).toEqual([['UNRESOLVED_STEP_ACTION', 'warning']]);
+    expect(out.validationIssues).toEqual([]);
   });
 
-  it('prints "Build completed with errors." in text mode', async () => {
-    await expect(commandBuild(project.dir, project.config, false)).rejects.toThrow(ExitCalled);
-    expect(project.stdout()).toContain('Build completed with errors.');
+  it('prints "Build completed successfully." in text mode', async () => {
+    await commandBuild(project.dir, project.config, false);
+    expect(project.stdout()).toContain('Build completed successfully.');
   });
 
-  it('writes every artifact before exiting', async () => {
-    await expect(commandBuild(project.dir, project.config, true)).rejects.toThrow(ExitCalled);
+  it('writes every artifact', async () => {
+    await commandBuild(project.dir, project.config, true);
     for (const file of [
       '.framework/system-graph.json',
       '.framework/system-map.json',
@@ -60,24 +59,55 @@ describe('commandBuild on a freshly initialised project', () => {
   });
 
   it('scaffolds implement-mode handlers by default', async () => {
-    await expect(commandBuild(project.dir, project.config, true)).rejects.toThrow(ExitCalled);
+    await commandBuild(project.dir, project.config, true);
     const handler = await readFile(join(project.dir, 'app', 'capabilities', 'create_user.ts'), 'utf-8');
     expect(handler).toContain("const repo = orm.repository<User>('user', 'create_user');");
   });
 
   it('scaffolds stub handlers with implement: false', async () => {
-    await expect(commandBuild(project.dir, project.config, true, { implement: false })).rejects.toThrow(ExitCalled);
+    await commandBuild(project.dir, project.config, true, { implement: false });
     const handler = await readFile(join(project.dir, 'app', 'capabilities', 'create_user.ts'), 'utf-8');
     expect(handler).toContain("throw new Error('Not implemented: create_user');");
   });
 
-  // BUG: the init template's flow step `send_welcome_email` (cli/commands/init.ts ~line 205)
-  // is not a capability. crossValidate reports it as a warning (UNRESOLVED_STEP_ACTION)
-  // but diagnostics/engine.ts AX207 (~line 241) reports it as an *error*, so
-  // `sysmara init && sysmara build` ends with "Build completed with errors." and exit 1.
-  it.fails('builds without errors', async () => {
+  it('builds without errors', async () => {
     await commandBuild(project.dir, project.config, true);
     expect(project.json<BuildJson>().success).toBe(true);
+  });
+
+  it('reports a flow step with an unknown action as an error in both validation and diagnostics, then exits 1', async () => {
+    await project.writeSpec('flows.yaml', `flows:
+  - name: user_registration
+    description: Registration
+    trigger: create_user
+    module: users
+    steps:
+      - name: send_welcome_email
+        action: send_welcome_email
+        onFailure: skip
+`);
+    await expect(commandBuild(project.dir, project.config, true)).rejects.toThrow('process.exit(1)');
+    const out = project.json<BuildJson>();
+    expect(out.success).toBe(false);
+    expect(out.diagnostics.diagnostics.filter((d) => d.code === 'AX207').map((d) => [d.severity, d.path])).toEqual([
+      ['error', 'flows.user_registration.steps.send_welcome_email.action'],
+    ]);
+    expect(out.validationIssues.map((d) => [d.code, d.severity])).toEqual([['UNRESOLVED_STEP_ACTION', 'error']]);
+  });
+
+  it('prints "Build completed with errors." in text mode when diagnostics contain errors', async () => {
+    await project.writeSpec('flows.yaml', `flows:
+  - name: user_registration
+    description: Registration
+    trigger: create_user
+    module: users
+    steps:
+      - name: send_welcome_email
+        action: send_welcome_email
+        onFailure: skip
+`);
+    await expect(commandBuild(project.dir, project.config, false)).rejects.toThrow(ExitCalled);
+    expect(project.stdout()).toContain('Build completed with errors.');
   });
 
   // BUG: diagnostics/engine.ts checkSafety AX501 (~line 629) looks up the zone path

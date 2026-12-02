@@ -85,10 +85,7 @@ afterEach(async () => {
 describe('implement-mode app from `sysmara init` + `sysmara build`', () => {
   async function initAndBuild(): Promise<void> {
     await commandInit(dir, { db: 'sqlite', orm: 'sysmara-orm' });
-    // build exits 1 on a fresh project (AX207, see cli/commands/build.test.ts) but
-    // only after every file has been written.
-    await expect(commandBuild(dir, resolveConfig(join(dir, 'sysmara.config.yaml')), true, { implement: true }))
-      .rejects.toThrow('process.exit(1)');
+    await commandBuild(dir, resolveConfig(join(dir, 'sysmara.config.yaml')), true, { implement: true });
   }
 
   it('type-checks without errors', async () => {

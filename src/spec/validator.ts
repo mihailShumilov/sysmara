@@ -269,16 +269,18 @@ export function crossValidate(specs: SystemSpecs): Diagnostic[] {
       });
     }
 
-    // Check step actions (they can reference capabilities)
+    // Check step actions. The flow executor invokes every step action as a
+    // capability, so an unknown action can never run: this is an error and
+    // agrees with diagnostics AX207.
     for (const step of flow.steps) {
-      if (capabilityNames.size > 0 && !capabilityNames.has(step.action)) {
-        // Side-effects are allowed as actions, so only warn
+      if (!capabilityNames.has(step.action)) {
         diagnostics.push({
           code: 'UNRESOLVED_STEP_ACTION',
-          severity: 'warning',
-          message: `Flow "${flow.name}" step "${step.name}" action "${step.action}" is not a known capability (may be a side-effect)`,
+          severity: 'error',
+          message: `Flow "${flow.name}" step "${step.name}" action "${step.action}" is not a known capability`,
           source: `flow:${flow.name}`,
           path: `steps.${step.name}.action`,
+          suggestion: `Define capability "${step.action}" or fix the step action reference`,
         });
       }
 
