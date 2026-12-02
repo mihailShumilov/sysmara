@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
+import { generateSchema, sqlStringLiteral } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
 import { SqliteDriver } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import type { DatabaseProvider, EntityField, SystemSpecs } from '../../../../src/types/index.js';
 
@@ -292,5 +292,41 @@ describe('generateSchema CHECK constraints', () => {
     ).split('\n').find((l) => l.includes('_maxlen'))?.trim();
     expect(line('postgresql')).toBe('CONSTRAINT chk_t_code_maxlen CHECK (CHAR_LENGTH("code") <= 8)');
     expect(line('sqlite')).toBe('CONSTRAINT chk_t_code_maxlen CHECK (LENGTH("code") <= 8)');
+  });
+
+  function oneField(field: EntityField, provider: DatabaseProvider): string[] {
+    return generateSchema(makeSpecs({ entities: [{ name: 't', description: 'x', module: 'm', fields: [field] }] }), provider)
+      .split('\n').filter((l) => l.includes('CONSTRAINT')).map((l) => l.trim().replace(/,$/, ''));
+  }
+
+  it('escapes single quotes in enum values and patterns', () => {
+    const name: EntityField = { name: 'name', type: 'string', required: true, constraints: [{ type: 'enum', value: ["O'Brien", 'x'] }, { type: 'pattern', value: "^[a-z']+$" }] };
+    expect(oneField(name, 'postgresql')).toEqual([
+      `CONSTRAINT chk_t_name_enum CHECK ("name" IN ('O''Brien', 'x'))`,
+      `CONSTRAINT chk_t_name_pattern CHECK ("name" ~ '^[a-z'']+$')`,
+    ]);
+  });
+
+  it('also escapes backslashes on mysql only', () => {
+    expect(sqlStringLiteral("a\\'b", 'mysql')).toBe("'a\\\\''b'");
+    expect(sqlStringLiteral("a\\'b", 'postgresql')).toBe("'a\\''b'");
+  });
+
+  it('skips numeric bounds that are not finite numbers', () => {
+    const qty: EntityField = { name: 'qty', type: 'integer', required: true, constraints: [{ type: 'min', value: '0) OR (1=1' }, { type: 'max', value: '10' }, { type: 'minLength', value: '' }] };
+    expect(oneField(qty, 'postgresql')).toEqual(['CONSTRAINT chk_t_qty_max CHECK ("qty" <= 10)']);
+  });
+
+  it('an enum value with a quote round-trips through a real SQLite database', async () => {
+    const field: EntityField = { name: 'name', type: 'string', required: true, constraints: [{ type: 'enum', value: ["O'Brien"] }] };
+    const driver = new SqliteDriver(':memory:');
+    await driver.connect();
+    try {
+      await driver.exec(generateSchema(makeSpecs({ entities: [{ name: 't', description: 'x', module: 'm', fields: [field] }] }), 'sqlite'));
+      await driver.query('INSERT INTO "t" ("name") VALUES ($1)', ["O'Brien"]);
+      await expect(driver.query('INSERT INTO "t" ("name") VALUES ($1)', ['OBrien'])).rejects.toThrow(/CHECK constraint failed/);
+    } finally {
+      await driver.disconnect();
+    }
   });
 });
