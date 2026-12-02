@@ -284,14 +284,18 @@ export function crossValidate(specs: SystemSpecs): Diagnostic[] {
         });
       }
 
-      // Check compensation references
+      // Check compensation references. When any step fails with
+      // onFailure "compensate", the executor runs the compensation of every
+      // completed step, so an unknown compensation always fails at runtime:
+      // this is an error and agrees with diagnostics AX210.
       if (step.compensation && !capabilityNames.has(step.compensation)) {
         diagnostics.push({
           code: 'UNRESOLVED_COMPENSATION_REF',
-          severity: 'warning',
+          severity: 'error',
           message: `Flow "${flow.name}" step "${step.name}" compensation "${step.compensation}" is not a known capability`,
           source: `flow:${flow.name}`,
           path: `steps.${step.name}.compensation`,
+          suggestion: `Define capability "${step.compensation}" or fix the step compensation reference`,
         });
       }
     }

@@ -114,6 +114,51 @@ describe('runDiagnostics', () => {
     expect(ax201[0]!.message).toContain('create-user');
   });
 
+  describe('AX210 flow step compensation', () => {
+    function flowSpecs(compensation: string): SystemSpecs {
+      return makeSpecs({
+        capabilities: [
+          {
+            name: 'create_order',
+            description: 'Creates an order',
+            module: 'orders',
+            entities: [],
+            input: [],
+            output: [],
+            policies: [],
+            invariants: [],
+          },
+        ],
+        flows: [
+          {
+            name: 'checkout',
+            description: 'Checkout',
+            trigger: 'create_order',
+            module: 'orders',
+            steps: [{ name: 'reserve', action: 'create_order', onFailure: 'compensate', compensation }],
+          },
+        ],
+      });
+    }
+
+    it('reports an unknown compensation action as an error', () => {
+      const ax210 = runDiagnostics(flowSpecs('release_stock')).diagnostics.filter((d) => d.code === 'AX210');
+      expect(ax210).toEqual([
+        expect.objectContaining({
+          severity: 'error',
+          message: "Flow 'checkout' step 'reserve' references undefined compensation capability 'release_stock'",
+          path: 'flows.checkout.steps.reserve.compensation',
+          suggestion: "Define capability 'release_stock' or fix the step compensation reference",
+        }),
+      ]);
+    });
+
+    it('does not report a compensation that names a capability', () => {
+      const report = runDiagnostics(flowSpecs('create_order'));
+      expect(report.diagnostics.filter((d) => d.code === 'AX210')).toEqual([]);
+    });
+  });
+
   it('should produce AX302 for module with circular dependencies', () => {
     const specs = makeSpecs({
       modules: [

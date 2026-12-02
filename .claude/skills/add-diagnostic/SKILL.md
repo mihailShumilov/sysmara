@@ -9,7 +9,7 @@ description: Recipe for adding a new validation/diagnostic check to SysMARA (AX 
 | Range | Category | Function | In use |
 |---|---|---|---|
 | AX1xx | Duplicate names | `checkDuplicates` | 101–106 |
-| AX2xx | Unresolved references | `checkReferences` | 201–209 |
+| AX2xx | Unresolved references | `checkReferences` | 201–210 |
 | AX3xx | Module boundaries | `checkBoundaries` | 301–304 |
 | AX4xx | Orphans | `checkOrphans` | 401–404 |
 | AX5xx | Edit-zone safety | `checkSafety` | 501–502 |

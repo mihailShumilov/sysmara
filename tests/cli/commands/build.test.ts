@@ -93,6 +93,27 @@ describe('commandBuild on a freshly initialised project', () => {
     expect(out.validationIssues.map((d) => [d.code, d.severity])).toEqual([['UNRESOLVED_STEP_ACTION', 'error']]);
   });
 
+  it('reports a flow step with an unknown compensation as an error in both validation and diagnostics, then exits 1', async () => {
+    await project.writeSpec('flows.yaml', `flows:
+  - name: user_registration
+    description: Registration
+    trigger: create_user
+    module: users
+    steps:
+      - name: register
+        action: create_user
+        onFailure: compensate
+        compensation: delete_user_account
+`);
+    await expect(commandBuild(project.dir, project.config, true)).rejects.toThrow('process.exit(1)');
+    const out = project.json<BuildJson>();
+    expect(out.success).toBe(false);
+    expect(out.diagnostics.diagnostics.filter((d) => d.code === 'AX210').map((d) => [d.severity, d.path])).toEqual([
+      ['error', 'flows.user_registration.steps.register.compensation'],
+    ]);
+    expect(out.validationIssues.map((d) => [d.code, d.severity])).toEqual([['UNRESOLVED_COMPENSATION_REF', 'error']]);
+  });
+
   it('prints "Build completed with errors." in text mode when diagnostics contain errors', async () => {
     await project.writeSpec('flows.yaml', `flows:
   - name: user_registration

@@ -634,3 +634,50 @@ describe('crossValidate flow step actions', () => {
     expect(crossValidate(withStepAction('CreateUser')).filter((d) => d.code === 'UNRESOLVED_STEP_ACTION')).toEqual([]);
   });
 });
+
+describe('crossValidate flow compensation actions', () => {
+  function withCompensation(
+    compensation: string,
+    onFailure: 'compensate' | 'skip' | 'abort' | 'retry' = 'compensate',
+  ): SystemSpecs {
+    const specs = minimalValidSpecs();
+    specs.flows = [
+      {
+        name: 'TestFlow',
+        description: 'A flow',
+        trigger: 'CreateUser',
+        steps: [{ name: 'create', action: 'CreateUser', onFailure, compensation }],
+        module: 'auth',
+      },
+    ];
+    return specs;
+  }
+
+  it('reports an unknown compensation action as an error (matches diagnostics AX210)', () => {
+    const issues = crossValidate(withCompensation('undo_create')).filter(
+      (d) => d.code === 'UNRESOLVED_COMPENSATION_REF',
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        path: 'steps.create.compensation',
+        message: 'Flow "TestFlow" step "create" compensation "undo_create" is not a known capability',
+        suggestion: 'Define capability "undo_create" or fix the step compensation reference',
+      }),
+    ]);
+  });
+
+  it('reports an unknown compensation as an error even when the step itself does not compensate', () => {
+    // A later step's failure compensates every completed step that declares a compensation.
+    const issues = crossValidate(withCompensation('undo_create', 'skip')).filter(
+      (d) => d.code === 'UNRESOLVED_COMPENSATION_REF',
+    );
+    expect(issues.map((d) => d.severity)).toEqual(['error']);
+  });
+
+  it('accepts a compensation that names a capability', () => {
+    expect(
+      crossValidate(withCompensation('CreateUser')).filter((d) => d.code === 'UNRESOLVED_COMPENSATION_REF'),
+    ).toEqual([]);
+  });
+});

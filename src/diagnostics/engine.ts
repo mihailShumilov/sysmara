@@ -140,6 +140,7 @@ function checkDuplicates(specs: SystemSpecs): Diagnostic[] {
  * - AX207: Flow step action -> Capability
  * - AX208: Module -> Entity
  * - AX209: Module -> Capability
+ * - AX210: Flow step compensation -> Capability
  *
  * @param specs - The system specifications to validate.
  * @returns An array of error diagnostics for every unresolved reference found.
@@ -303,6 +304,26 @@ function checkReferences(specs: SystemSpecs): Diagnostic[] {
             'modules',
             `modules.${mod.name}.capabilities`,
             `Define capability '${capRef}' or remove it from the module`,
+          ),
+        );
+      }
+    }
+  }
+
+  // AX210: Flow step compensation references undefined capability. The
+  // executor runs the compensation of every completed step when a later step
+  // fails with onFailure "compensate", so an unknown compensation never runs.
+  for (const flow of specs.flows) {
+    for (const step of flow.steps) {
+      if (step.compensation && !capabilityNames.has(step.compensation)) {
+        results.push(
+          diag(
+            'AX210',
+            'error',
+            `Flow '${flow.name}' step '${step.name}' references undefined compensation capability '${step.compensation}'`,
+            'flows',
+            `flows.${flow.name}.steps.${step.name}.compensation`,
+            `Define capability '${step.compensation}' or fix the step compensation reference`,
           ),
         );
       }
