@@ -9,6 +9,7 @@ import {
   MysqlDriver,
   createDriver,
   createInMemoryDriver,
+  toMysqlStatements,
 } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
 import type { DatabaseProvider, SystemSpecs } from '../../../../src/types/index.js';
@@ -375,14 +376,42 @@ describe('MysqlDriver (fake pool)', () => {
     expect(fake.calls.map((c) => c.sql)).toEqual(['CREATE TABLE `a` (id INT)', 'CREATE TABLE `b` (id INT)']);
   });
 
-  // BUG: driver.ts MysqlDriver.exec (~line 214) drops every ';'-separated chunk that
-  // *starts* with '--'. The generated schema begins with a comment header, so the
-  // chunk holding the first CREATE TABLE is discarded and that table is never created.
-  it.fails('creates every table from the generated mysql schema', async () => {
+  it('creates every table from the generated mysql schema', async () => {
     const fake = makeFakePool([[], []]);
     const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
     await driver.exec(generateSchema(makeSpecs(), 'mysql'));
     const created = fake.calls.map((c) => /CREATE TABLE IF NOT EXISTS `(\w+)`/.exec(c.sql)?.[1]).filter(Boolean);
     expect(created).toEqual(['user', 'post']);
+  });
+
+  it('exec strips comment lines but keeps the statement that follows them', async () => {
+    const fake = makeFakePool([[], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.exec('-- header\n-- more\nCREATE TABLE "a" (id INT); /* note */ CREATE TABLE "b" (id INT) -- trailing\n;');
+    expect(fake.calls.map((c) => c.sql)).toEqual(['CREATE TABLE `a` (id INT)', 'CREATE TABLE `b` (id INT)']);
+  });
+
+  it('exec leaves double quotes, semicolons and dashes inside string literals alone', async () => {
+    const fake = makeFakePool([[], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.exec(`INSERT INTO "t" ("v") VALUES ('say "hi"; -- ok', 'it''s', 'a\\'b');`);
+    expect(fake.calls.map((c) => c.sql)).toEqual([`INSERT INTO \`t\` (\`v\`) VALUES ('say "hi"; -- ok', 'it''s', 'a\\'b')`]);
+  });
+
+  it('query does not rewrite double quotes inside string literals', async () => {
+    const fake = makeFakePool([[], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.query(`SELECT * FROM "t" WHERE "note" = '"quoted"' AND "id" = $1`, [1]);
+    expect(fake.calls).toEqual([{ sql: "SELECT * FROM `t` WHERE `note` = '\"quoted\"' AND `id` = ?", params: [1] }]);
+  });
+});
+
+describe('toMysqlStatements', () => {
+  it('splits on top-level semicolons and drops empty statements', () => {
+    expect(toMysqlStatements(';; SELECT 1 ;\n\n SELECT 2')).toEqual(['SELECT 1', 'SELECT 2']);
+  });
+
+  it('escapes backticks inside quoted identifiers', () => {
+    expect(toMysqlStatements('SELECT "a`b"')).toEqual(['SELECT `a``b`']);
   });
 });

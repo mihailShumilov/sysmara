@@ -77,6 +77,68 @@ function reorderParams(sql: string, params: unknown[]): unknown[] {
   return matches.map(m => params[parseInt(m[1] ?? '0', 10) - 1]);
 }
 
+/**
+ * Rewrites a PostgreSQL-flavoured script for MySQL: `"identifier"` becomes
+ * `` `identifier` ``, `--` line comments and block comments are dropped, and the
+ * script is split into statements on top-level semicolons. Single-quoted string
+ * literals (including `''` escapes) are copied verbatim, so double quotes and
+ * semicolons inside them are preserved.
+ *
+ * @param sql - The script to rewrite
+ * @returns The non-empty, trimmed statements in order
+ */
+export function toMysqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let current = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql.charAt(i);
+    const next = sql.charAt(i + 1);
+    if (ch === "'") {
+      // String literal: copy through the closing quote, honouring '' and \' escapes
+      let j = i + 1;
+      while (j < sql.length) {
+        const c = sql.charAt(j);
+        if (c === '\\') {
+          j += 2;
+          continue;
+        }
+        if (c === "'") {
+          if (sql.charAt(j + 1) === "'") {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      current += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (ch === '"') {
+      const end = sql.indexOf('"', i + 1);
+      const stop = end === -1 ? sql.length : end;
+      current += '`' + sql.slice(i + 1, stop).replace(/`/g, '``') + '`';
+      i = stop + 1;
+    } else if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i);
+      i = end === -1 ? sql.length : end;
+    } else if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      i = end === -1 ? sql.length : end + 2;
+      current += ' ';
+    } else if (ch === ';') {
+      statements.push(current);
+      current = '';
+      i++;
+    } else {
+      current += ch;
+      i++;
+    }
+  }
+  statements.push(current);
+  return statements.map(stmt => stmt.trim()).filter(stmt => stmt.length > 0);
+}
+
 // ─── PostgreSQL Driver ───────────────────────────────────────────────
 
 /**
@@ -191,8 +253,8 @@ export class MysqlDriver implements DatabaseDriver {
     const reorderedParams = reorderParams(sql, params);
     const convertedSql = convertPlaceholders(sql);
 
-    // MySQL uses backticks not double-quotes for identifiers
-    const mysqlSql = convertedSql.replace(/"/g, '`');
+    // MySQL uses backticks not double-quotes for identifiers (string literals untouched)
+    const mysqlSql = toMysqlStatements(convertedSql).join('; ');
 
     const [rows] = await pool.query(mysqlSql, reorderedParams);
     if (Array.isArray(rows)) {
@@ -207,18 +269,10 @@ export class MysqlDriver implements DatabaseDriver {
     if (!this.pool) throw new Error('MySQL driver not connected');
     const pool = this.pool as { query(sql: string): Promise<unknown> };
 
-    // MySQL uses backticks
-    const mysqlSql = sql.replace(/"/g, '`');
-
-    // Split on semicolons and execute each statement
-    const statements = mysqlSql
-      .split(';')
-      .map(s => s.trim())
-      .filter(s => s.length > 0 && !s.startsWith('--'));
-
-    for (const stmt of statements) {
+    // Strip comments, backtick-quote identifiers and split into statements
+    for (const stmt of toMysqlStatements(sql)) {
       // Skip PostgreSQL-specific statements
-      if (stmt.includes('CREATE EXTENSION')) continue;
+      if (/^CREATE\s+EXTENSION\b/i.test(stmt)) continue;
       await pool.query(stmt);
     }
   }
