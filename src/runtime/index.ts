@@ -32,40 +32,46 @@ export {
   enforcePolicies,
   policyPermits,
   policyConditionsMatch,
-  policiesForCapability,
   policyContextFor,
   authorizeRecord,
   authorizeOptionalRecord,
   targetRecordId,
   associationRecordId,
-  targetsExistingRecord,
-  conditionResourcePaths,
 } from './policy-enforcement.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './policy-enforcement.js';
 
 export {
   createCapabilityHandler,
-  createDefaults,
-  defaultForField,
   validateRequiredInputs,
-  requiredInputNames,
   parsePaginationParam,
   headerActorExtractor,
-  capabilityWritePlan,
   pickWritableInput,
-  associationWritePlan,
   pickAssociationInput,
   resolveDissociationId,
   requireObjectBody,
-  outputProjection,
   projectOutput,
-  listQueryPlan,
   parseListQuery,
   checkFieldValue,
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_LIMIT,
 } from './auto-handlers.js';
-export type { CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan, ListQuery } from './auto-handlers.js';
+export type { ListQuery } from './auto-handlers.js';
+
+// Spec-derived planners live in model/ (pure, no request handling); they are
+// re-exported here so their public names stay importable from the runtime.
+export {
+  createDefaults,
+  defaultForField,
+  requiredInputNames,
+  capabilityWritePlan,
+  associationWritePlan,
+  outputProjection,
+  listQueryPlan,
+  policiesForCapability,
+  targetsExistingRecord,
+  conditionResourcePaths,
+} from '../model/index.js';
+export type { CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan } from '../model/index.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';

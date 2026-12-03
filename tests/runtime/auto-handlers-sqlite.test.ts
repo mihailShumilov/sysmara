@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createCapabilityHandler, resolveDissociationId } from '../../src/runtime/auto-handlers.js';
-import type { AssociationWritePlan } from '../../src/runtime/auto-handlers.js';
+import type { AssociationWritePlan } from '../../src/model/capability-plans.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { ForbiddenError, NotFoundError, NotImplementedError, ValidationError } from '../../src/runtime/errors.js';
 import type { DatabaseDriver, QueryResult } from '../../src/database/adapters/sysmara-orm/driver.js';

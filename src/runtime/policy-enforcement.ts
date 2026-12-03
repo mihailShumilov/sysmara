@@ -52,13 +52,12 @@
 import type {
   ActorContext,
   CapabilityOperation,
-  CapabilitySpec,
   HandlerContext,
   PolicyCondition,
   PolicySpec,
-  SystemSpecs,
 } from '../types/index.js';
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.js';
+import { ACTOR_ROOTS, CONTEXT_ROOTS, isPolicyReference } from '../model/policy-paths.js';
 
 /** Request-scoped data that policy conditions may reference. */
 export interface PolicyEvaluationContext {
@@ -75,9 +74,6 @@ export interface PolicyEvaluationContext {
   /** The target record, when the caller has loaded it (`resource.*`). */
   resource?: Record<string, unknown>;
 }
-
-const ACTOR_ROOTS = new Set(['actor', 'caller', 'user']);
-const CONTEXT_ROOTS = new Set(['input', 'params', 'query', 'request', 'resource']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -117,36 +113,8 @@ function resolveField(path: string, actor: ActorContext, context: PolicyEvaluati
   return resolveActorPath(actor, segments);
 }
 
-/** Whether a condition value is a reference to another field rather than a literal. */
-function isReference(value: string): boolean {
-  const root = value.split('.')[0] ?? '';
-  return value.includes('.') && (ACTOR_ROOTS.has(root) || CONTEXT_ROOTS.has(root));
-}
-
-/**
- * The `resource.*` paths a condition reads: its field, any reference values,
- * and the owner field of `is_owner` (a bare value `author_id` means
- * `resource.author_id`). Used by diagnostic AX702 to spot conditions that can
- * never see data.
- *
- * @param condition - The policy condition.
- * @returns The `resource.*` paths, in field-then-value order, without duplicates.
- */
-export function conditionResourcePaths(condition: PolicyCondition): string[] {
-  const paths: string[] = [];
-  const add = (path: string): void => {
-    if ((path === 'resource' || path.startsWith('resource.')) && !paths.includes(path)) paths.push(path);
-  };
-  add(condition.field);
-  for (const value of asList(condition.value)) {
-    if (isReference(value)) add(value);
-    else if (condition.operator === 'is_owner' && value !== '') add(`resource.${value}`);
-  }
-  return paths;
-}
-
 function resolveValue(value: string, actor: ActorContext, context: PolicyEvaluationContext): unknown {
-  return isReference(value) ? resolveField(value, actor, context) : value;
+  return isPolicyReference(value) ? resolveField(value, actor, context) : value;
 }
 
 function asList(value: string | string[]): string[] {
@@ -257,7 +225,7 @@ function conditionHolds(condition: PolicyCondition, actor: ActorContext, context
       const ownerField = asList(condition.value)[0] ?? '';
       if (ownerField === '') return false;
       // `resource.owner_id` (or any reference) as-is; a bare `owner_id` means `resource.owner_id`.
-      const owner = resolveField(isReference(ownerField) ? ownerField : `resource.${ownerField}`, actor, context);
+      const owner = resolveField(isPolicyReference(ownerField) ? ownerField : `resource.${ownerField}`, actor, context);
       // The subject is the field (normally actor.id); only an omitted/empty field means the actor.
       const subject = condition.field.trim() === '' ? actor.id : left;
       return equals(subject, owner);
@@ -331,28 +299,6 @@ export function enforcePolicies(
   );
 }
 
-/**
- * Resolves the policies a capability lists, in order. Undefined policy names
- * become a deny-all policy of that name, so a dangling reference fails closed.
- */
-export function policiesForCapability(
-  cap: Pick<CapabilitySpec, 'name' | 'policies'>,
-  specs: Pick<SystemSpecs, 'policies'>,
-): PolicySpec[] {
-  const byName = new Map(specs.policies.map((p) => [p.name, p]));
-  return cap.policies.map(
-    (name) =>
-      byName.get(name) ?? {
-        name,
-        description: `Undefined policy "${name}" (fails closed)`,
-        actor: 'any',
-        capabilities: [cap.name],
-        conditions: [],
-        effect: 'deny',
-      },
-  );
-}
-
 /** Builds the policy evaluation context for a handler invocation. */
 export function policyContextFor(ctx: HandlerContext): PolicyEvaluationContext {
   const context: PolicyEvaluationContext = {
@@ -363,21 +309,6 @@ export function policyContextFor(ctx: HandlerContext): PolicyEvaluationContext {
   };
   if (ctx.request) context.request = ctx.request;
   return context;
-}
-
-/** Operations that act on one existing record of the capability's primary entity (for associations: the owning entity). */
-const RECORD_OPERATIONS: ReadonlySet<CapabilityOperation> = new Set<CapabilityOperation>([
-  'read',
-  'update',
-  'delete',
-  'transition',
-  'associate',
-  'dissociate',
-]);
-
-/** Whether a capability operation targets an existing record (whose data `resource.*` conditions see). */
-export function targetsExistingRecord(operation: CapabilityOperation): boolean {
-  return RECORD_OPERATIONS.has(operation);
 }
 
 /**
@@ -459,7 +390,7 @@ async function loadAndEnforce<T extends object>(
  * that depends on the record's own data fires, which by design reveals that
  * the record exists to the denied actor).
  *
- * @param policies - The capability's policies (see {@link policiesForCapability}).
+ * @param policies - The capability's policies (see `policiesForCapability` in model/policy-paths).
  * @param ctx - The handler context.
  * @param find - Loads a record by id (e.g. `(id) => repo.findById(id)`).
  * @param options - Operation and entity label.

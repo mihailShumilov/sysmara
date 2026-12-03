@@ -1,7 +1,9 @@
 /**
  * @module model
  * Shared semantic model derived from specs — the single source of truth for
- * capability operations, routes and transitions.
+ * capability operations, routes and transitions, and for the spec-derived plans
+ * (write plans, list plans, projections, policies) every consumer applies.
+ * Pure: never imports the runtime.
  */
 
 export {
@@ -26,3 +28,30 @@ export type {
   RouteShape,
   VerbRule,
 } from './capability-semantics.js';
+
+export {
+  defaultForField,
+  requiredInputNames,
+  createDefaults,
+  capabilityWritePlan,
+  associationWritePlan,
+  outputProjection,
+  listQueryPlan,
+} from './capability-plans.js';
+export type {
+  CapabilityInputs,
+  CapabilityOutputs,
+  WritePlan,
+  AssociationWritePlan,
+  ListQueryPlan,
+} from './capability-plans.js';
+
+export {
+  ACTOR_ROOTS,
+  CONTEXT_ROOTS,
+  isPolicyReference,
+  conditionResourcePaths,
+  targetsExistingRecord,
+  undeclaredPolicy,
+  policiesForCapability,
+} from './policy-paths.js';

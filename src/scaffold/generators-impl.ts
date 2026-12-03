@@ -23,8 +23,8 @@ import {
   listQueryPlan,
   outputProjection,
   requiredInputNames,
-} from '../runtime/auto-handlers.js';
-import type { WritePlan } from '../runtime/auto-handlers.js';
+} from '../model/capability-plans.js';
+import type { WritePlan } from '../model/capability-plans.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**

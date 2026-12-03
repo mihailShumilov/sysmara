@@ -2,19 +2,22 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { IncomingMessage } from 'node:http';
 import {
   createCapabilityHandler,
-  createDefaults,
   headerActorExtractor,
   parsePaginationParam,
-  requiredInputNames,
   validateRequiredInputs,
-  capabilityWritePlan,
   pickWritableInput,
-  associationWritePlan,
   pickAssociationInput,
   requireObjectBody,
 } from '../../src/runtime/auto-handlers.js';
+import {
+  associationWritePlan,
+  capabilityWritePlan,
+  createDefaults,
+  listQueryPlan,
+  requiredInputNames,
+} from '../../src/model/capability-plans.js';
 import * as root from '../../src/index.js';
-import { checkFieldValue, listQueryPlan, parseListQuery, DEFAULT_MAX_LIMIT } from '../../src/runtime/auto-handlers.js';
+import { checkFieldValue, parseListQuery, DEFAULT_MAX_LIMIT } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
 import { NotFoundError, ValidationError } from '../../src/runtime/errors.js';

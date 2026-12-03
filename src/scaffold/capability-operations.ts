@@ -6,7 +6,7 @@
  */
 
 import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
-import type { AssociationWritePlan, ListQueryPlan, WritePlan } from '../runtime/auto-handlers.js';
+import type { AssociationWritePlan, ListQueryPlan, WritePlan } from '../model/capability-plans.js';
 import { toPascalCase, tsPropertyKey, tsStringLiteral } from '../shared/naming.js';
 
 /** Runtime helpers that load the target record and enforce policies against it. */

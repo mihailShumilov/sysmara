@@ -7,7 +7,7 @@
 
 import type { SystemSpecs, Diagnostic } from '../../types/index.js';
 import { resolveCapability, routeKey, routeParams } from '../../model/capability-semantics.js';
-import { conditionResourcePaths, targetsExistingRecord } from '../../runtime/policy-enforcement.js';
+import { conditionResourcePaths, targetsExistingRecord } from '../../model/policy-paths.js';
 import { diag } from './helpers.js';
 
 /** Routes every SysmaraServer registers itself (see runtime/server.ts). */

@@ -3,14 +3,13 @@ import {
   policyConditionsMatch,
   policyPermits,
   enforcePolicies,
-  policiesForCapability,
   policyContextFor,
   authorizeRecord,
   authorizeOptionalRecord,
   targetRecordId,
   associationRecordId,
-  targetsExistingRecord,
 } from '../../src/runtime/policy-enforcement.js';
+import { policiesForCapability, targetsExistingRecord } from '../../src/model/policy-paths.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../src/runtime/errors.js';
 import * as root from '../../src/index.js';
 import type { ActorContext, HandlerContext, PolicyCondition, PolicySpec, SystemSpecs } from '../../src/types/index.js';
