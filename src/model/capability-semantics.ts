@@ -20,8 +20,31 @@ import type {
   CapabilityOperation,
   CapabilityRoute,
   CapabilityTransition,
+  EntitySpec,
   SystemSpecs,
 } from '../types/index.js';
+
+/**
+ * Entity specs by name. Association resolution looks entities up by name; pass
+ * one index (see {@link indexEntities}) to every {@link resolveCapability} call
+ * of a run so resolving all capabilities stays linear in the spec size.
+ */
+export type EntityIndex = ReadonlyMap<string, Pick<EntitySpec, 'fields'>>;
+
+/**
+ * Indexes entity specs by name (the first spec wins for duplicate names, as a
+ * linear search would).
+ *
+ * @param specs - The specs holding the entities.
+ * @returns The entity index.
+ */
+export function indexEntities(specs: Pick<SystemSpecs, 'entities'>): EntityIndex {
+  const index = new Map<string, Pick<EntitySpec, 'fields'>>();
+  for (const entity of specs.entities) {
+    if (!index.has(entity.name)) index.set(entity.name, entity);
+  }
+  return index;
+}
 
 /** All operation kinds, in a stable order. */
 export const CAPABILITY_OPERATIONS: readonly CapabilityOperation[] = [
@@ -183,15 +206,15 @@ function embedsEntity(name: string, other: string): boolean {
 }
 
 /** Whether entity `name` refers to `other`: by name (`post_tag` → `post`) or by a `<other>_id` field. */
-function refersTo(name: string, other: string, specs: Pick<SystemSpecs, 'entities'> | undefined): boolean {
+function refersTo(name: string, other: string, index: EntityIndex | undefined): boolean {
   if (embedsEntity(name, other)) return true;
-  const spec = specs?.entities.find((e) => e.name === name);
+  const spec = index?.get(name);
   return spec !== undefined && spec.fields.some((f) => f.name === `${other}_id`);
 }
 
 /** A join entity refers to at least two of the capability's other entities. */
-function isJoinEntity(name: string, entities: readonly string[], specs: Pick<SystemSpecs, 'entities'> | undefined): boolean {
-  return entities.filter((other) => other !== name && refersTo(name, other, specs)).length >= 2;
+function isJoinEntity(name: string, entities: readonly string[], index: EntityIndex | undefined): boolean {
+  return entities.filter((other) => other !== name && refersTo(name, other, index)).length >= 2;
 }
 
 /**
@@ -212,15 +235,18 @@ function isJoinEntity(name: string, entities: readonly string[], specs: Pick<Sys
  *
  * @param cap - The capability (normally an associate/dissociate one).
  * @param specs - Entity specs, used to detect join entities by their `*_id` fields.
+ * @param entityIndex - The entities of `specs` by name ({@link indexEntities}); built on demand when omitted.
  * @returns The owner and link entities, or `undefined` when the capability has no entities.
  */
 export function resolveAssociation(
   cap: Pick<CapabilitySpec, 'name' | 'entities'>,
   specs?: Pick<SystemSpecs, 'entities'>,
+  entityIndex?: EntityIndex,
 ): CapabilityAssociation | undefined {
   const entities = cap.entities;
   const [first] = entities;
   if (first === undefined) return undefined;
+  const index = entityIndex ?? (specs === undefined ? undefined : indexEntities(specs));
 
   const lower = cap.name.toLowerCase();
   const prefix = matchVerbRule(lower)?.prefixes.find((p) => lower.startsWith(p)) ?? `${verbOf(lower)}_`;
@@ -230,14 +256,14 @@ export function resolveAssociation(
     [...entities].sort((a, b) => b.length - a.length).find((e) => subject.startsWith(`${e}_`));
   const owner =
     named ??
-    entities.find((e) => !entities.some((other) => other !== e && refersTo(e, other, specs))) ??
-    entities.find((e) => !isJoinEntity(e, entities, specs)) ??
+    entities.find((e) => !entities.some((other) => other !== e && refersTo(e, other, index))) ??
+    entities.find((e) => !isJoinEntity(e, entities, index)) ??
     first;
 
   const others = entities.filter((e) => e !== owner);
   const link =
-    others.find((e) => isJoinEntity(e, entities, specs)) ??
-    others.find((e) => refersTo(e, owner, specs)) ??
+    others.find((e) => isJoinEntity(e, entities, index)) ??
+    others.find((e) => refersTo(e, owner, index)) ??
     others[0] ??
     owner;
   return { owner, link };
@@ -319,11 +345,14 @@ function inferTransitionTarget(name: string, rule: VerbRule | undefined): string
  *
  * @param cap - The capability to resolve.
  * @param specs - The surrounding system specs (entity fields help detect join entities for associations).
+ * @param entityIndex - The entities of `specs` by name ({@link indexEntities}). Pass one index when
+ *   resolving many capabilities; it is built on demand (associations only) when omitted.
  * @returns The resolved capability semantics.
  */
 export function resolveCapability(
   cap: CapabilitySpec,
   specs?: Pick<SystemSpecs, 'entities'>,
+  entityIndex?: EntityIndex,
 ): ResolvedCapability {
   const matched = matchVerbRule(cap.name);
   const operation: CapabilityOperation =
@@ -332,7 +361,7 @@ export function resolveCapability(
   const rule = matched !== undefined && matched.operation === operation ? matched : undefined;
   // Associations route under (and authorize against) their owning entity, not the join entity.
   const association =
-    operation === 'associate' || operation === 'dissociate' ? resolveAssociation(cap, specs) : undefined;
+    operation === 'associate' || operation === 'dissociate' ? resolveAssociation(cap, specs, entityIndex) : undefined;
 
   const route: CapabilityRoute = cap.route
     ? { method: cap.route.method, path: cap.route.path }

@@ -46,6 +46,8 @@ export class SysmaraRepository<T> {
    * @param driver - The database driver for executing queries
    * @param invariantsChecked - Optional precomputed result of
    *   {@link resolveInvariantsChecked} for this entity and capability
+   * @param queryBuilder - Optional shared query builder (its entity index is
+   *   reused, so creating a repository does not scan the specs)
    */
   constructor(
     private entityName: string,
@@ -54,8 +56,9 @@ export class SysmaraRepository<T> {
     private operationLog: OperationLog,
     private driver: DatabaseDriver,
     invariantsChecked?: readonly string[],
+    queryBuilder: CapabilityQueryBuilder = new CapabilityQueryBuilder(specs),
   ) {
-    const found = specs.entities.find((e) => e.name === entityName);
+    const found = queryBuilder.entitySpec(entityName);
     if (!found) {
       throw new Error(`Entity "${entityName}" not found in system specs.`);
     }
@@ -63,7 +66,7 @@ export class SysmaraRepository<T> {
     this.booleanFields = found.fields
       .filter((f) => ['boolean', 'bool'].includes(f.type.toLowerCase()))
       .map((f) => f.name);
-    this.queryBuilder = new CapabilityQueryBuilder(specs);
+    this.queryBuilder = queryBuilder;
     this.invariantsChecked = invariantsChecked ?? resolveInvariantsChecked(specs, capability, entityName);
   }
 

@@ -20,6 +20,7 @@ import {
   generatePolicyImpl,
   generateInvariantImpl,
   generateServiceImpl,
+  indexScaffold,
 } from './generators-impl.js';
 
 /**
@@ -71,10 +72,10 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
   const impl = options.implement ?? false;
 
   const genEntity = impl ? generateEntityImpl : generateEntityStub;
-  const genCapability = impl ? generateCapabilityImpl : generateCapabilityStub;
   const genPolicy = impl ? generatePolicyImpl : generatePolicyStub;
   const genInvariant = impl ? generateInvariantImpl : generateInvariantStub;
-  const genService = impl ? generateServiceImpl : generateServiceStub;
+  // One set of name indexes for the whole run keeps scaffolding linear in the spec size.
+  const index = indexScaffold(specs);
 
   for (const entity of specs.entities) {
     files.push({
@@ -87,7 +88,7 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
   for (const capability of specs.capabilities) {
     files.push({
       path: `capabilities/${capability.name}.ts`,
-      content: genCapability(capability, specs),
+      content: impl ? generateCapabilityImpl(capability, specs, index) : generateCapabilityStub(capability, specs),
       source: `capability:${capability.name}`,
     });
   }
@@ -111,7 +112,7 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
   for (const mod of specs.modules) {
     files.push({
       path: `services/${mod.name}.ts`,
-      content: genService(mod, specs),
+      content: impl ? generateServiceImpl(mod, specs, index) : generateServiceStub(mod, specs, index.capabilities),
       source: `module:${mod.name}`,
     });
   }

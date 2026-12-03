@@ -21,7 +21,8 @@ import type {
   PolicySpec,
   SystemSpecs,
 } from '../types/index.js';
-import { resolveCapability } from './capability-semantics.js';
+import { indexEntities, resolveCapability } from './capability-semantics.js';
+import type { EntityIndex } from './capability-semantics.js';
 import {
   associationWritePlan,
   capabilityWritePlan,
@@ -96,12 +97,15 @@ export interface SystemWiring {
 interface WiringIndex {
   entities: ReadonlyMap<string, EntitySpec>;
   policies: ReadonlyMap<string, PolicySpec>;
+  /** First-declared entity per name, for capability resolution (see `indexEntities`). */
+  semantics: EntityIndex;
 }
 
 function indexSpecs(specs: Pick<SystemSpecs, 'entities' | 'policies'>): WiringIndex {
   return {
     entities: new Map(specs.entities.map((e) => [e.name, e])),
     policies: new Map(specs.policies.map((p) => [p.name, p])),
+    semantics: indexEntities(specs),
   };
 }
 
@@ -118,7 +122,7 @@ export function capabilityWiring(
   specs: Pick<SystemSpecs, 'entities' | 'policies'>,
   index: WiringIndex = indexSpecs(specs),
 ): CapabilityWiring {
-  const resolved = resolveCapability(cap, specs);
+  const resolved = resolveCapability(cap, specs, index.semantics);
   const operation = resolved.operation;
   // Associations target their owning entity (route :id) and write rows of their link entity.
   const entity = resolved.association?.owner ?? cap.entities[0] ?? 'unknown';

@@ -5,8 +5,9 @@
  * custom capabilities that are not auto-served.
  */
 
-import type { SystemSpecs, Diagnostic } from '../../types/index.js';
-import { resolveCapability, routeKey, routeParams } from '../../model/capability-semantics.js';
+import type { CapabilitySpec, SystemSpecs, Diagnostic } from '../../types/index.js';
+import { indexEntities, resolveCapability, routeKey, routeParams } from '../../model/capability-semantics.js';
+import type { ResolvedCapability } from '../../model/capability-semantics.js';
 import { conditionResourcePaths, targetsExistingRecord } from '../../model/policy-paths.js';
 import { diag } from './helpers.js';
 
@@ -16,6 +17,28 @@ const BUILT_IN_ROUTES: readonly { method: 'GET'; path: string; name: string }[] 
   { method: 'GET', path: '/_sysmara/routes', name: 'system:routes' },
 ];
 
+/** The resolved semantics of each capability spec (keyed by spec object, so duplicate names stay distinct). */
+export type ResolvedCapabilities = ReadonlyMap<CapabilitySpec, ResolvedCapability>;
+
+/**
+ * Resolves every capability once, with one shared entity index, so the AX7xx
+ * checks of a diagnostics run share the result and stay linear in the spec size.
+ *
+ * @param specs - The system specifications.
+ * @returns Each capability's resolved semantics.
+ */
+export function resolveAllCapabilities(specs: Pick<SystemSpecs, 'capabilities' | 'entities'>): ResolvedCapabilities {
+  const entityIndex = indexEntities(specs);
+  const resolved = new Map<CapabilitySpec, ResolvedCapability>();
+  for (const cap of specs.capabilities) resolved.set(cap, resolveCapability(cap, specs, entityIndex));
+  return resolved;
+}
+
+/** The resolution of `cap`, from `resolved` when present. */
+function resolvedOf(cap: CapabilitySpec, specs: SystemSpecs, resolved: ResolvedCapabilities): ResolvedCapability {
+  return resolved.get(cap) ?? resolveCapability(cap, specs);
+}
+
 /**
  * Checks the HTTP routes capabilities resolve to (AX7xx).
  *
@@ -24,9 +47,13 @@ const BUILT_IN_ROUTES: readonly { method: 'GET'; path: string; name: string }[] 
  *   Only one of them would be reachable.
  *
  * @param specs - The system specifications to validate.
+ * @param resolved - The capabilities' resolved semantics ({@link resolveAllCapabilities}); computed when omitted.
  * @returns An array of error diagnostics, one per colliding capability.
  */
-export function checkRoutes(specs: SystemSpecs): Diagnostic[] {
+export function checkRoutes(
+  specs: SystemSpecs,
+  resolved: ResolvedCapabilities = resolveAllCapabilities(specs),
+): Diagnostic[] {
   const results: Diagnostic[] = [];
   const owners = new Map<string, string>();
   for (const route of BUILT_IN_ROUTES) {
@@ -34,7 +61,7 @@ export function checkRoutes(specs: SystemSpecs): Diagnostic[] {
   }
 
   for (const cap of specs.capabilities) {
-    const { route } = resolveCapability(cap, specs);
+    const { route } = resolvedOf(cap, specs, resolved);
     const key = routeKey(route);
     const owner = owners.get(key);
     if (owner === undefined) {
@@ -79,23 +106,27 @@ export function checkRoutes(specs: SystemSpecs): Diagnostic[] {
  * Each (policy, capability, path) is reported once, in capability order.
  *
  * @param specs - The system specifications to validate.
+ * @param resolved - The capabilities' resolved semantics ({@link resolveAllCapabilities}); computed when omitted.
  * @returns Warning diagnostics, one per unevaluable path per capability.
  */
-export function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
+export function checkPolicyEvaluability(
+  specs: SystemSpecs,
+  resolved: ResolvedCapabilities = resolveAllCapabilities(specs),
+): Diagnostic[] {
   const results: Diagnostic[] = [];
   const policies = new Map(specs.policies.map((p) => [p.name, p]));
 
   for (const cap of specs.capabilities) {
-    const resolved = resolveCapability(cap, specs);
+    const semantics = resolvedOf(cap, specs, resolved);
     // Custom capabilities are not auto-served (501); their hand-written handlers load what they need.
-    if (resolved.operation === 'custom') continue;
-    const operation = resolved.operation;
+    if (semantics.operation === 'custom') continue;
+    const operation = semantics.operation;
     const loadsRecord = targetsExistingRecord(operation);
     // The target id is the route's id parameter, else a body `id` (not for associate/dissociate).
     const hasIdSource =
-      resolved.idParam !== undefined ||
+      semantics.idParam !== undefined ||
       (operation !== 'associate' && operation !== 'dissociate' && cap.input.some((f) => f.name === 'id'));
-    const entity = resolved.association?.owner ?? cap.entities[0] ?? 'the target entity';
+    const entity = semantics.association?.owner ?? cap.entities[0] ?? 'the target entity';
 
     for (const policyName of cap.policies) {
       const policy = policies.get(policyName);
@@ -111,7 +142,7 @@ export function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
             message = `${subject}, but '${cap.name}' is a ${operation} operation that loads no record, so it is always absent`;
             suggestion = `Use 'input.*', 'params.*', 'query.*' or 'actor.*' instead, or remove '${policy.name}' from '${cap.name}'. An allow condition on an absent value never matches; a deny condition never fires`;
           } else if (!hasIdSource) {
-            message = `${subject}, but its route ${resolved.route.method} ${resolved.route.path} has no ':id' parameter${operation === 'associate' || operation === 'dissociate' ? '' : " and its input has no 'id' field"}, so no ${entity} is loaded and it is always absent`;
+            message = `${subject}, but its route ${semantics.route.method} ${semantics.route.path} has no ':id' parameter${operation === 'associate' || operation === 'dissociate' ? '' : " and its input has no 'id' field"}, so no ${entity} is loaded and it is always absent`;
             suggestion = `Declare a route with ':id' identifying the ${entity} (e.g. '/${entity}s/:id/...'), or check the value in the handler`;
           } else if (path.split('.').length > 2) {
             message = `${subject}, but it is a relation path — only the ${entity} row itself is loaded, so it is always absent`;
@@ -139,12 +170,16 @@ export function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
  * acknowledges this and silences the warning.
  *
  * @param specs - The system specifications to validate.
+ * @param resolved - The capabilities' resolved semantics ({@link resolveAllCapabilities}); computed when omitted.
  * @returns Warning diagnostics, one per such capability, in capability order.
  */
-export function checkCustomCapabilities(specs: SystemSpecs): Diagnostic[] {
+export function checkCustomCapabilities(
+  specs: SystemSpecs,
+  resolved: ResolvedCapabilities = resolveAllCapabilities(specs),
+): Diagnostic[] {
   const results: Diagnostic[] = [];
   for (const cap of specs.capabilities) {
-    if (cap.operation !== undefined || resolveCapability(cap, specs).operation !== 'custom') continue;
+    if (cap.operation !== undefined || resolvedOf(cap, specs, resolved).operation !== 'custom') continue;
     results.push(
       diag(
         'AX703',
@@ -170,22 +205,26 @@ export function checkCustomCapabilities(specs: SystemSpecs): Diagnostic[] {
  * `resource.*` see nothing and the request is answered as if no id was given.
  *
  * @param specs - The system specifications to validate.
+ * @param resolved - The capabilities' resolved semantics ({@link resolveAllCapabilities}); computed when omitted.
  * @returns Warning diagnostics, one per such capability, in capability order.
  */
-export function checkRecordRouteParams(specs: SystemSpecs): Diagnostic[] {
+export function checkRecordRouteParams(
+  specs: SystemSpecs,
+  resolved: ResolvedCapabilities = resolveAllCapabilities(specs),
+): Diagnostic[] {
   const results: Diagnostic[] = [];
   for (const cap of specs.capabilities) {
     if (cap.route === undefined) continue;
-    const resolved = resolveCapability(cap, specs);
-    if (!targetsExistingRecord(resolved.operation) || resolved.idParam !== undefined) continue;
-    const params = routeParams(resolved.route.path);
+    const semantics = resolvedOf(cap, specs, resolved);
+    if (!targetsExistingRecord(semantics.operation) || semantics.idParam !== undefined) continue;
+    const params = routeParams(semantics.route.path);
     if (params.length < 2) continue;
-    const entity = resolved.association?.owner ?? cap.entities[0] ?? 'entity';
+    const entity = semantics.association?.owner ?? cap.entities[0] ?? 'entity';
     results.push(
       diag(
         'AX704',
         'warning',
-        `Capability '${cap.name}' is a ${resolved.operation} operation, but none of the parameters of its route ${resolved.route.method} ${resolved.route.path} (${params.map((p) => `:${p}`).join(', ')}) names the ${entity} it targets`,
+        `Capability '${cap.name}' is a ${semantics.operation} operation, but none of the parameters of its route ${semantics.route.method} ${semantics.route.path} (${params.map((p) => `:${p}`).join(', ')}) names the ${entity} it targets`,
         `capability:${cap.name}`,
         'route',
         `Name the parameter that identifies the ${entity} ':id' or ':${entity}_id' in the route of '${cap.name}'`,

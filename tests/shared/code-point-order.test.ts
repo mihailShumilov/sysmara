@@ -32,4 +32,54 @@ describe('shared/code-point-order compareCodePoints', () => {
       }
     }
   });
+
+  it('agrees in sign with a code-point reference on random strings (surrogates, U+E000–U+FFFF)', () => {
+    // Reference for well-formed strings: compare the arrays of code points.
+    const byCodePoints = (a: string, b: string): number => {
+      const pa = Array.from(a, (ch) => ch.codePointAt(0) ?? 0);
+      const pb = Array.from(b, (ch) => ch.codePointAt(0) ?? 0);
+      for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+        const x = pa[i] ?? 0;
+        const y = pb[i] ?? 0;
+        if (x !== y) return x - y;
+      }
+      return pa.length - pb.length;
+    };
+    // Reference for any string (lone surrogates included): code units, with
+    // surrogates ranked after U+E000–U+FFFF — the behaviour before the fast path.
+    const rank = (u: number): number => (u >= 0xd800 && u <= 0xdfff ? u + 0x2000 : u >= 0xe000 ? u - 0x800 : u);
+    const byUnits = (a: string, b: string): number => {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        if (a.charCodeAt(i) !== b.charCodeAt(i)) return rank(a.charCodeAt(i)) - rank(b.charCodeAt(i));
+      }
+      return a.length - b.length;
+    };
+    // Deterministic LCG so a failure reproduces.
+    let seed = 0x5eed;
+    const next = (): number => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return seed;
+    };
+    const wellFormed = [
+      () => String.fromCharCode(0x61 + (next() % 3)), // a-c: long common prefixes
+      () => String.fromCharCode(0xe000 + (next() % 0x2000)), // U+E000–U+FFFF
+      () => String.fromCodePoint(0x10000 + (next() % 0x100)), // astral (surrogate pair)
+      () => String.fromCharCode(0xd7f0 + (next() % 0x10)), // just below the surrogates
+    ];
+    const withLone = [...wellFormed, () => String.fromCharCode(0xd800 + (next() % 0x800))];
+    const randomString = (pool: readonly (() => string)[]): string => {
+      let s = '';
+      const length = next() % 6;
+      for (let i = 0; i < length; i++) s += (pool[next() % pool.length] ?? (() => 'a'))();
+      return s;
+    };
+    const show = (s: string): string => Array.from(s, (c) => (c.codePointAt(0) ?? 0).toString(16)).join(',');
+    for (const [pool, reference] of [[wellFormed, byCodePoints], [withLone, byUnits]] as const) {
+      for (let i = 0; i < 10000; i++) {
+        const a = randomString(pool);
+        const b = next() % 4 === 0 ? a + randomString(pool) : randomString(pool);
+        expect(Math.sign(compareCodePoints(a, b)), `${show(a)} vs ${show(b)}`).toBe(Math.sign(reference(a, b)));
+      }
+    }
+  });
 });

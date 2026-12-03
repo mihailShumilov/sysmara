@@ -21,6 +21,8 @@
  */
 export function compareCodePoints(a: string, b: string): number {
   if (a === b) return 0;
+  // Without surrogates, UTF-16 code-unit order (`<`) already is code-point order.
+  if (!SURROGATE.test(a) && !SURROGATE.test(b)) return a < b ? -1 : 1;
   const length = Math.min(a.length, b.length);
   for (let i = 0; i < length; i++) {
     const ca = a.charCodeAt(i);
@@ -29,6 +31,9 @@ export function compareCodePoints(a: string, b: string): number {
   }
   return a.length - b.length;
 }
+
+/** Matches any UTF-16 surrogate code unit (paired or lone). */
+const SURROGATE = /[\uD800-\uDFFF]/;
 
 /**
  * Maps a UTF-16 code unit so that surrogates (which encode code points above

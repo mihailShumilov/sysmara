@@ -16,6 +16,9 @@ import type {
   GeneratedManifest,
   GeneratedFileEntry,
   Diagnostic,
+  EntitySpec,
+  PolicySpec,
+  InvariantSpec,
 } from '../types/index.js';
 import { mapFieldType } from '../scaffold/type-utils.js';
 import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
@@ -249,6 +252,22 @@ interface ResolvedInvariant {
   enforcement: 'runtime' | 'compile' | 'both';
 }
 
+/** Entities, policies and invariants by name (the last declaration wins, as before). */
+interface SpecIndex {
+  entityMap: ReadonlyMap<string, EntitySpec>;
+  policyMap: ReadonlyMap<string, PolicySpec>;
+  invariantMap: ReadonlyMap<string, InvariantSpec>;
+}
+
+/** Builds the {@link SpecIndex} once per compile, so metadata generation is linear in the spec size. */
+function indexSpecs(specs: SystemSpecs): SpecIndex {
+  return {
+    entityMap: new Map(specs.entities.map((e) => [e.name, e])),
+    policyMap: new Map(specs.policies.map((p) => [p.name, p])),
+    invariantMap: new Map(specs.invariants.map((i) => [i.name, i])),
+  };
+}
+
 /**
  * Generates a JSON metadata file for a single capability.
  *
@@ -259,16 +278,14 @@ interface ResolvedInvariant {
  * by {@link collectDiagnostics}).
  *
  * @param capability - The capability specification to generate metadata for.
- * @param specs - The full system specifications used to resolve references.
+ * @param index - Name indexes of the system specifications, built once per compile ({@link indexSpecs}).
  * @returns A pretty-printed JSON string representing the capability metadata.
  */
 function generateMetadata(
   capability: CapabilitySpec,
-  specs: SystemSpecs,
+  index: SpecIndex,
 ): string {
-  const entityMap = new Map(specs.entities.map((e) => [e.name, e]));
-  const policyMap = new Map(specs.policies.map((p) => [p.name, p]));
-  const invariantMap = new Map(specs.invariants.map((i) => [i.name, i]));
+  const { entityMap, policyMap, invariantMap } = index;
 
   const resolvedEntities: ResolvedEntity[] = capability.entities.flatMap((eName) => {
     const e = entityMap.get(eName);
@@ -404,6 +421,7 @@ export function compileCapabilities(
 ): CompilerOutput {
   const files: GeneratedFile[] = [];
   const diagnostics = collectDiagnostics(specs);
+  const index = indexSpecs(specs);
 
   for (const capability of specs.capabilities) {
     // 1. Route handler stub
@@ -427,7 +445,7 @@ export function compileCapabilities(
     });
 
     // 3. Capability metadata
-    const metadataContent = generateMetadata(capability, specs);
+    const metadataContent = generateMetadata(capability, index);
     const metadataPath = `metadata/${capability.name}.json`;
     files.push({
       path: metadataPath,

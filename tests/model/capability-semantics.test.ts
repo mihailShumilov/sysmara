@@ -9,6 +9,7 @@ import {
   CAPABILITY_OPERATIONS,
   resolveAssociation,
   resolveIdParam,
+  indexEntities,
 } from '../../src/model/capability-semantics.js';
 import * as root from '../../src/index.js';
 import type { CapabilitySpec, EntitySpec } from '../../src/types/index.js';
@@ -207,6 +208,29 @@ describe('association routes live under the owning entity', () => {
     const cap = makeCap({ name: 'link_things', entities: ['post_tag', 'post', 'tag'] });
     expect(resolveAssociation(cap, { entities })).toEqual({ owner: 'post', link: 'post_tag' });
     expect(resolveCapability(cap, { entities }).route.path).toBe('/posts/:id/link');
+  });
+
+  it('resolves the same way with a precomputed entity index', () => {
+    const members = [entity('workspace'), entity('workspace_member', ['workspace_id', 'user_id'])];
+    const cap = makeCap({ name: 'invite_member', entities: ['workspace_member', 'workspace'] });
+    const index = indexEntities({ entities: members });
+    expect(resolveAssociation(cap, { entities: members }, index)).toEqual({ owner: 'workspace', link: 'workspace_member' });
+    expect(resolveCapability(cap, { entities: members }, index)).toEqual(resolveCapability(cap, { entities: members }));
+    // The index is authoritative when given: `*_id` fields are read from it, not from `specs`
+    const byField = makeCap({ name: 'link_things', entities: ['membership', 'team', 'person'] });
+    const withFields = { entities: [entity('membership', ['team_id', 'person_id']), entity('team'), entity('person')] };
+    expect(resolveAssociation(byField, withFields)).toEqual({ owner: 'team', link: 'membership' });
+    expect(resolveAssociation(byField, withFields, indexEntities({ entities: [] }))).toEqual({
+      owner: 'membership',
+      link: 'team',
+    });
+  });
+
+  it('indexEntities keeps the first declaration of a duplicated name', () => {
+    const first = entity('post', ['a_id']);
+    const index = indexEntities({ entities: [first, entity('post', ['b_id'])] });
+    expect(index.get('post')).toBe(first);
+    expect(index.size).toBe(1);
   });
 
   it('detects join entities by name alone when specs are not given', () => {

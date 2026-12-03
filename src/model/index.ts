@@ -21,12 +21,14 @@ export {
   hasTransitionTarget,
   routeKey,
   normalizeRoutePath,
+  indexEntities,
 } from './capability-semantics.js';
 export type {
   ResolvedCapability,
   CapabilityAssociation,
   RouteShape,
   VerbRule,
+  EntityIndex,
 } from './capability-semantics.js';
 
 export {

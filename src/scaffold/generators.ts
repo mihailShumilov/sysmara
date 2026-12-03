@@ -218,9 +218,9 @@ export function validate${pascal}(entity: ${entityPascal}): InvariantViolation |
 export function generateServiceStub(
   mod: ModuleSpec,
   specs: SystemSpecs,
+  capabilityMap: ReadonlyMap<string, CapabilitySpec> = new Map(specs.capabilities.map((c) => [c.name, c])),
 ): string {
   const pascal = toPascalCase(mod.name);
-  const capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
 
   const methodStubs = mod.capabilities
     .map((capName) => {

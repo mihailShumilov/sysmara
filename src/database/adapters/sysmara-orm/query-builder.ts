@@ -110,15 +110,15 @@ function validateFieldAccess(entity: EntitySpec, fields: string[]): void {
 }
 
 /**
- * Resolves an entity spec by name from the system specs.
+ * Resolves an entity spec by name from an entity index.
  *
- * @param specs - The complete system specifications
+ * @param entities - Entity specs by name
  * @param entityName - The entity name to resolve
  * @returns The resolved EntitySpec
  * @throws Error if the entity is not found in the specs
  */
-function resolveEntity(specs: SystemSpecs, entityName: string): EntitySpec {
-  const entity = specs.entities.find((e) => e.name === entityName);
+function resolveEntity(entities: ReadonlyMap<string, EntitySpec>, entityName: string): EntitySpec {
+  const entity = entities.get(entityName);
   if (!entity) {
     throw new Error(`Entity "${entityName}" not found in system specs.`);
   }
@@ -137,7 +137,25 @@ export class CapabilityQueryBuilder {
    *
    * @param specs - The complete system specifications for entity resolution
    */
-  constructor(private specs: SystemSpecs) {}
+  constructor(specs: SystemSpecs) {
+    for (const entity of specs.entities) {
+      // The first declaration wins, as a linear search would
+      if (!this.entities.has(entity.name)) this.entities.set(entity.name, entity);
+    }
+  }
+
+  /** Entity specs by name, indexed once so per-request lookups are O(1). */
+  private readonly entities = new Map<string, EntitySpec>();
+
+  /**
+   * The spec of an entity.
+   *
+   * @param entityName - The entity name
+   * @returns The entity spec, or `undefined` when the specs do not declare it
+   */
+  entitySpec(entityName: string): EntitySpec | undefined {
+    return this.entities.get(entityName);
+  }
 
   /**
    * Builds a SELECT query scoped to a capability's declared entities.
@@ -163,7 +181,7 @@ export class CapabilityQueryBuilder {
     } = {},
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
 
     const selectedFields = options.fields ?? entity.fields.map((f) => f.name);
     if (options.fields) {
@@ -224,7 +242,7 @@ export class CapabilityQueryBuilder {
    */
   selectById(capability: CapabilitySpec, entityName: string, id: string): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
     const fields = entity.fields.map((f) => f.name);
     const columns = fields.map((f) => `"${f}"`).join(', ');
 
@@ -252,7 +270,7 @@ export class CapabilityQueryBuilder {
     data: Record<string, unknown>,
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
     const fields = Object.keys(data);
     validateFieldAccess(entity, fields);
 
@@ -287,7 +305,7 @@ export class CapabilityQueryBuilder {
     data: Record<string, unknown>,
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
     const fields = Object.keys(data);
     if (fields.length === 0) {
       throw new ValidationError(`Update of "${entityName}" requires at least one field to set`, {

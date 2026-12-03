@@ -17,7 +17,13 @@ import { checkBoundaries } from './rules/boundaries.js';
 import { checkOrphans } from './rules/orphans.js';
 import { checkSafety } from './rules/safety.js';
 import { checkConsistency } from './rules/consistency.js';
-import { checkRoutes, checkPolicyEvaluability, checkCustomCapabilities, checkRecordRouteParams } from './rules/routes.js';
+import {
+  checkRoutes,
+  checkPolicyEvaluability,
+  checkCustomCapabilities,
+  checkRecordRouteParams,
+  resolveAllCapabilities,
+} from './rules/routes.js';
 
 /**
  * Options for {@link runDiagnostics}.
@@ -72,6 +78,8 @@ export function runDiagnostics(
   manifest?: GeneratedManifest,
   options: DiagnosticsOptions = {},
 ): DiagnosticsReport {
+  // Resolve every capability once; the AX7xx checks share the result.
+  const resolved = resolveAllCapabilities(specs);
   const diagnostics: Diagnostic[] = [
     ...checkDuplicates(specs),
     ...checkReferences(specs),
@@ -79,10 +87,10 @@ export function runDiagnostics(
     ...checkOrphans(specs),
     ...checkSafety(specs, manifest, options.generatedDir ?? DEFAULT_GENERATED_DIR),
     ...checkConsistency(specs),
-    ...checkRoutes(specs),
-    ...checkPolicyEvaluability(specs),
-    ...checkCustomCapabilities(specs),
-    ...checkRecordRouteParams(specs),
+    ...checkRoutes(specs, resolved),
+    ...checkPolicyEvaluability(specs, resolved),
+    ...checkCustomCapabilities(specs, resolved),
+    ...checkRecordRouteParams(specs, resolved),
   ];
 
   const totalErrors = diagnostics.filter((d) => d.severity === 'error').length;

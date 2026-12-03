@@ -316,6 +316,7 @@ export class SysmaraORM {
       this.operationLog,
       this.driver,
       invariantsChecked,
+      this.queryBuilder,
     );
   }
 

@@ -15,7 +15,8 @@ import type {
 } from '../types/index.js';
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../shared/naming.js';
-import { resolveCapability } from '../model/capability-semantics.js';
+import { indexEntities, resolveCapability } from '../model/capability-semantics.js';
+import type { EntityIndex } from '../model/capability-semantics.js';
 import { OPERATION_EMITTERS } from './capability-operations.js';
 import { tsLineCommentText } from '../shared/ts-literal.js';
 
@@ -107,6 +108,31 @@ ${validationLines}
 `;
 }
 
+/**
+ * Name indexes shared by every file of one `scaffoldSpecs` run, so scaffolding
+ * stays linear in the spec size.
+ *
+ * @property capabilities - Capabilities by name (the last declaration wins).
+ * @property entities - Entities by name, for capability resolution.
+ */
+export interface ScaffoldIndex {
+  capabilities: ReadonlyMap<string, CapabilitySpec>;
+  entities: EntityIndex;
+}
+
+/**
+ * Builds the {@link ScaffoldIndex} of a system.
+ *
+ * @param specs - The system specs.
+ * @returns The name indexes.
+ */
+export function indexScaffold(specs: Pick<SystemSpecs, 'capabilities' | 'entities'>): ScaffoldIndex {
+  return {
+    capabilities: new Map(specs.capabilities.map((c) => [c.name, c])),
+    entities: indexEntities(specs),
+  };
+}
+
 /** Import path (from `app/capabilities/` or `app/services/`) of a capability's generated wiring. */
 function wiringImportPath(capability: string): string {
   return `../generated/wiring/capabilities/${capability}.js`;
@@ -125,9 +151,10 @@ function wiringImportPath(capability: string): string {
 export function generateCapabilityImpl(
   capability: CapabilitySpec,
   specs: SystemSpecs,
+  index: ScaffoldIndex = indexScaffold(specs),
 ): string {
   const pascal = toPascalCase(capability.name);
-  const resolved = resolveCapability(capability, specs);
+  const resolved = resolveCapability(capability, specs, index.entities);
   // Custom capabilities have no generic behaviour: the emitter scaffolds a 501 TODO stub.
   const op = resolved.operation;
   // Associations target their owning entity (tag_post → post) and write rows of
@@ -369,9 +396,10 @@ const SERVICE_ID_CODE = `    const id = (input as Record<string, unknown> | null
 export function generateServiceImpl(
   mod: ModuleSpec,
   specs: SystemSpecs,
+  index: ScaffoldIndex = indexScaffold(specs),
 ): string {
   const pascal = toPascalCase(mod.name);
-  const capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
+  const capabilityMap = index.capabilities;
   const imports = new Set<string>(['SysmaraORM']);
   const wiringImports: string[] = [];
 
@@ -396,7 +424,7 @@ export function generateServiceImpl(
       }
       const w = `${camel}Wiring`;
       wiringImports.push(`import { wiring as ${w} } from ${tsStringLiteral(wiringImportPath(capName))};`);
-      const op = resolveCapability(cap, specs).operation;
+      const op = resolveCapability(cap, specs, index.entities).operation;
       const repo = (entity: 'entity' | 'linkEntity'): string =>
         `    const repo = this.orm.repository<Record<string, unknown>>(${w}.${entity}, ${w}.capability);`;
 
