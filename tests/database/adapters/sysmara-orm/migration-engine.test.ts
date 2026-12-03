@@ -162,7 +162,6 @@ describe('MigrationEngine.generateSQL', () => {
       "-- ============================================================
       -- SYSMARA ORM MIGRATION
       -- Provider: postgresql
-      -- Generated at: 2026-01-02T03:04:05.000Z
       -- Risk level: high
       -- Requires review: true
       -- Steps: 2

@@ -9,6 +9,7 @@
  * range) and are aggregated here into a single {@link DiagnosticsReport}.
  */
 
+import { buildTimestamp } from '../shared/build-time.js';
 import type { SystemSpecs, GeneratedManifest, Diagnostic, DiagnosticsReport } from '../types/index.js';
 import { checkDuplicates } from './rules/duplicates.js';
 import { checkReferences } from './rules/references.js';
@@ -84,7 +85,7 @@ export function runDiagnostics(
   const totalInfo = diagnostics.filter((d) => d.severity === 'info').length;
 
   return {
-    timestamp: new Date().toISOString(),
+    timestamp: buildTimestamp(),
     totalErrors,
     totalWarnings,
     totalInfo,

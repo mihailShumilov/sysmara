@@ -5,6 +5,7 @@
  * view of modules, capabilities, entities, and any unresolved references.
  */
 
+import { buildTimestamp } from '../shared/build-time.js';
 import type {
   SystemSpecs,
   RouteSpec,
@@ -159,7 +160,7 @@ export function buildSystemMap(specs: SystemSpecs, routes?: RouteSpec[]): System
 
   return {
     version: '0.1.0',
-    generatedAt: new Date().toISOString(),
+    generatedAt: buildTimestamp(),
     modules,
     capabilities,
     entities: entityNames,

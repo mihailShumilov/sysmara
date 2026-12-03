@@ -6,6 +6,7 @@
  * generated artifacts along with diagnostics for unresolved references.
  */
 
+import { buildTimestamp } from '../shared/build-time.js';
 import { createHash } from 'node:crypto';
 import type {
   SystemSpecs,
@@ -443,7 +444,7 @@ export function compileCapabilities(
   }));
 
   const manifest: GeneratedManifest = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: buildTimestamp(),
     files: manifestEntries,
   };
 

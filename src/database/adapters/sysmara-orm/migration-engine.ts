@@ -344,7 +344,6 @@ export class MigrationEngine {
       '-- ============================================================',
       '-- SYSMARA ORM MIGRATION',
       `-- Provider: ${this.provider}`,
-      `-- Generated at: ${new Date().toISOString()}`,
       `-- Risk level: ${plan.riskLevel}`,
       `-- Requires review: ${plan.requiresReview}`,
       `-- Steps: ${plan.steps.length}`,
