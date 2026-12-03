@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Router } from '../../src/runtime/router.js';
+import { scalingRatio, LINEAR_SCALING_BOUND } from '../helpers/scaling.js';
 import { BadRequestError } from '../../src/runtime/errors.js';
 import type { HandlerContext } from '../../src/types/index.js';
 
@@ -190,13 +191,16 @@ describe('Router', () => {
 
   it('registers and resolves many static routes in linear time', () => {
     // Regression guard: re-sorting on every add() and scanning every route per
-    // lookup took over a minute at this size; the bucketed router takes ~0.15 s.
-    const n = 30_000;
-    const router = new Router();
-    const start = performance.now();
-    for (let i = 0; i < n; i++) router.add('GET', `/r${i}`, `cap${i}`, dummyHandler);
-    for (let i = 0; i < n; i++) expect(router.match('GET', `/r${i}`)?.route.capability).toBe(`cap${i}`);
-    expect(performance.now() - start).toBeLessThan(1500);
+    // lookup was quadratic. Compare t(4n) with t(n) rather than an absolute time.
+    const registerAndMatch = (n: number): Router => {
+      const router = new Router();
+      for (let i = 0; i < n; i++) router.add('GET', `/r${i}`, `cap${i}`, dummyHandler);
+      for (let i = 0; i < n; i++) router.match('GET', `/r${i}`);
+      return router;
+    };
+    const router = registerAndMatch(500);
+    for (let i = 0; i < 500; i++) expect(router.match('GET', `/r${i}`)?.route.capability).toBe(`cap${i}`);
+    expect(scalingRatio((n) => () => registerAndMatch(n), 5000)).toBeLessThan(LINEAR_SCALING_BOUND);
   });
 });
 

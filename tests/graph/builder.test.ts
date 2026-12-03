@@ -1,4 +1,5 @@
 import { buildSystemGraph } from '../../src/graph/builder.js';
+import { scalingRatio, LINEAR_SCALING_BOUND } from '../helpers/scaling.js';
 import type { SystemSpecs, RouteSpec } from '../../src/types/index.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
@@ -376,18 +377,19 @@ describe('buildSystemGraph', () => {
     });
 
     it('stays linear in the number of invariants and capabilities', () => {
-      // Regression guard for the former invariants x capabilities scan (~4 s at
-      // this size); the indexed build takes ~0.1 s. Bound is deliberately generous.
-      const n = 30_000;
-      const specs = makeSpecs({
-        invariants: Array.from({ length: n }, (_, i) => inv(`inv${i}`)),
-        capabilities: Array.from({ length: n }, (_, i) => cap(`cap${i}`, [`inv${i}`])),
-      });
-      const start = performance.now();
-      const graph = buildSystemGraph(specs);
-      const elapsed = performance.now() - start;
-      expect(graph.edges.filter((e) => e.type === 'protects')).toHaveLength(n);
-      expect(elapsed).toBeLessThan(1500);
+      // Regression guard for the former invariants x capabilities scan: compare
+      // t(4n) with t(n) rather than an absolute time (see tests/helpers/scaling).
+      const specsOf = (n: number): ReturnType<typeof makeSpecs> =>
+        makeSpecs({
+          invariants: Array.from({ length: n }, (_, i) => inv(`inv${i}`)),
+          capabilities: Array.from({ length: n }, (_, i) => cap(`cap${i}`, [`inv${i}`])),
+        });
+      expect(buildSystemGraph(specsOf(1000)).edges.filter((e) => e.type === 'protects')).toHaveLength(1000);
+      const ratio = scalingRatio((n) => {
+        const specs = specsOf(n);
+        return () => buildSystemGraph(specs);
+      }, 3000);
+      expect(ratio).toBeLessThan(LINEAR_SCALING_BOUND);
     });
   });
 });

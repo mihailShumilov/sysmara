@@ -2,6 +2,7 @@ import { analyzeImpact } from '../../src/impact/analyzer.js';
 import { buildSystemGraph } from '../../src/graph/builder.js';
 import type { SystemSpecs, RouteSpec, SystemGraph, GraphNode, GraphEdge } from '../../src/types/index.js';
 import { must } from '../helpers/assert.js';
+import { scalingRatio, LINEAR_SCALING_BOUND } from '../helpers/scaling.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -242,18 +243,22 @@ describe('analyzeImpact on hand-built graphs', () => {
   });
 
   it('traverses a very wide neighbourhood in linear time', () => {
-    // Regression guard: dequeuing with Array.shift() made this quadratic (~20 s
-    // at this size); the cursor-based BFS takes ~0.3 s. Bound is deliberately generous.
-    const n = 300_000;
-    const nodes: GraphNode[] = [{ id: 'entity:hub', type: 'entity', name: 'hub', metadata: {} }];
-    const edges: GraphEdge[] = [];
-    for (let i = 0; i < n; i++) {
-      nodes.push({ id: `capability:c${i}`, type: 'capability', name: `c${i}`, metadata: {} });
-      edges.push({ source: `capability:c${i}`, target: 'entity:hub', type: 'uses_entity' });
-    }
-    const start = performance.now();
-    const impact = analyzeImpact(graphOf(nodes, edges), 'entity:hub');
-    expect(performance.now() - start).toBeLessThan(2500);
-    expect(impact?.affectedCapabilities).toHaveLength(n);
+    // Regression guard: dequeuing with Array.shift() made this quadratic. Compare
+    // t(4n) with t(n) rather than an absolute time (see tests/helpers/scaling).
+    const hubGraph = (n: number): SystemGraph => {
+      const nodes: GraphNode[] = [{ id: 'entity:hub', type: 'entity', name: 'hub', metadata: {} }];
+      const edges: GraphEdge[] = [];
+      for (let i = 0; i < n; i++) {
+        nodes.push({ id: `capability:c${i}`, type: 'capability', name: `c${i}`, metadata: {} });
+        edges.push({ source: `capability:c${i}`, target: 'entity:hub', type: 'uses_entity' });
+      }
+      return graphOf(nodes, edges);
+    };
+    expect(analyzeImpact(hubGraph(1000), 'entity:hub')?.affectedCapabilities).toHaveLength(1000);
+    const ratio = scalingRatio((n) => {
+      const graph = hubGraph(n);
+      return () => analyzeImpact(graph, 'entity:hub');
+    }, 20_000);
+    expect(ratio).toBeLessThan(LINEAR_SCALING_BOUND);
   });
 });

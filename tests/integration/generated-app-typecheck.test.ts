@@ -18,6 +18,7 @@ import { resolveConfig } from '../../src/runtime/config.js';
 import { scaffoldSpecs } from '../../src/scaffold/scaffolder.js';
 import { compileCapabilities } from '../../src/compiler/capability-compiler.js';
 import { generateServerEntry } from '../../src/generators/server-entry.js';
+import { generateTsconfig } from '../../src/generators/tsconfig.js';
 import type { CapabilitySpec, SystemSpecs } from '../../src/types/index.js';
 
 const CORE_ENTRY = resolve(__dirname, '../../src/index.ts');
@@ -34,6 +35,19 @@ async function listTsFiles(dir: string): Promise<string[]> {
 }
 
 /**
+ * The compiler options of the tsconfig `sysmara init` writes (generators/tsconfig.ts),
+ * read from the generator itself so this harness cannot drift from it.
+ */
+function generatedCompilerOptions(projectDir: string): ts.CompilerOptions {
+  const tsconfig = JSON.parse(generateTsconfig().content) as { compilerOptions: unknown };
+  const { options, errors } = ts.convertCompilerOptionsFromJson(tsconfig.compilerOptions, projectDir);
+  if (errors.length > 0) {
+    throw new Error(`generated tsconfig has invalid compiler options: ${errors.map((e) => ts.flattenDiagnosticMessageText(e.messageText, ' ')).join('; ')}`);
+  }
+  return options;
+}
+
+/**
  * Type-checks every `app/**\/*.ts` file except generated vitest scaffolds with the
  * compiler options from generators/tsconfig.ts, returning `file:line TScode` strings
  * for diagnostics inside the app.
@@ -42,14 +56,10 @@ async function typecheckApp(projectDir: string): Promise<string[]> {
   const appDir = join(projectDir, 'app');
   const files = (await listTsFiles(appDir)).filter((f) => !f.includes(`${join('generated', 'tests')}`));
   const program = ts.createProgram(files, {
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    esModuleInterop: true,
-    strict: true,
-    skipLibCheck: true,
-    resolveJsonModule: true,
-    forceConsistentCasingInFileNames: true,
+    ...generatedCompilerOptions(projectDir),
+    // `@sysmara/core` resolves to this repo's source (below), which lies outside the
+    // app's rootDir; a real app resolves it to node_modules declarations instead.
+    rootDir: undefined,
     noEmit: true,
     baseUrl: projectDir,
     paths: { '@sysmara/core': [CORE_ENTRY] },

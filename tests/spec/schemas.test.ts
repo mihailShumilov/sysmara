@@ -778,14 +778,12 @@ describe('GHSA-mrhx-c7xc-m3w5 — oversized constrained collections', () => {
     const bounded = z.array(entitySpecSchema).max(10);
     const oversized = Array.from({ length: 200_000 }, () => ({ name: 1 }));
 
-    const started = performance.now();
+    // One issue (not one per element) shows zod stopped at the size check; no wall-clock bound.
     const result = bounded.safeParse(oversized, { error: specErrorMap });
-    const elapsedMs = performance.now() - started;
 
     expect(result.success).toBe(false);
     expect(result.error?.issues).toHaveLength(1);
     expect(result.error?.issues[0]?.code).toBe('too_big');
     expect(result.error?.issues[0]?.message).toBe('Array must contain at most 10 element(s)');
-    expect(elapsedMs).toBeLessThan(1000);
   });
 });
