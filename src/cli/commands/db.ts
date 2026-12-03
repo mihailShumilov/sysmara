@@ -8,9 +8,9 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { SysmaraConfig } from '../../types/index.js';
-import { parseSpecDirectory } from '../../spec/index.js';
 import { getAdapter, listAdapters } from '../../database/index.js';
 import { header, success, error, info, bullet, section } from '../format.js';
+import { parseSpecsOrExit, printJson } from '../shared.js';
 
 /**
  * Resolves where generated database files should be written.
@@ -78,13 +78,8 @@ export async function commandDbGenerate(
     process.exit(1);
   }
 
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
-  const files = adapter.generateSchema(result.specs, dbConfig.provider);
+  const specs = await parseSpecsOrExit(cwd, config);
+  const files = adapter.generateSchema(specs, dbConfig.provider);
 
   // Materialise generated schema to disk under database.outputDir (preferred)
   // or generatedDir as a fallback. This is what users expect from a
@@ -101,12 +96,12 @@ export async function commandDbGenerate(
   }
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       adapter: adapter.name,
       outputDir,
       written: writtenPaths,
       files,
-    }, null, 2));
+    });
     return;
   }
 
@@ -150,13 +145,7 @@ export async function commandDbMigrate(
     process.exit(1);
   }
 
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
-  const specs = result.specs;
+  const specs = await parseSpecsOrExit(cwd, config);
 
   // Phase 1: generate migration from empty specs to current
   const emptySpecs = {
@@ -183,12 +172,12 @@ export async function commandDbMigrate(
   }
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       adapter: adapter.name,
       outputDir,
       written: writtenPaths,
       files,
-    }, null, 2));
+    });
     return;
   }
 
@@ -231,7 +220,7 @@ export async function commandDbStatus(
   };
 
   if (jsonMode) {
-    console.log(JSON.stringify(status, null, 2));
+    printJson(status);
     return;
   }
 

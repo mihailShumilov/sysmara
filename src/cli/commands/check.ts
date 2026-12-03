@@ -5,12 +5,11 @@
  * owning module's scope, and no dependency cycles exist.
  */
 
-import * as path from 'node:path';
 import * as process from 'node:process';
-import { parseSpecDirectory } from '../../spec/index.js';
 import { validateModuleBoundaries, validateCapabilityBoundaries, detectModuleCycles } from '../../boundaries/index.js';
 import type { SysmaraConfig, Diagnostic } from '../../types/index.js';
 import { header, success, error, warning, section } from '../format.js';
+import { parseSpecsOrExitListingDiagnostics, printJson } from '../shared.js';
 
 /**
  * Validates module boundary constraints for the project.
@@ -27,20 +26,7 @@ export async function commandCheckBoundaries(
   config: SysmaraConfig,
   jsonMode: boolean,
 ): Promise<void> {
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-
-  if (!result.specs) {
-    console.error(error('Failed to parse specs.'));
-    if (result.diagnostics.length > 0) {
-      for (const d of result.diagnostics) {
-        console.log(`  [${d.severity.toUpperCase()}] ${d.message}`);
-      }
-    }
-    process.exit(1);
-  }
-
-  const specs = result.specs;
+  const specs = await parseSpecsOrExitListingDiagnostics(cwd, config);
 
   const moduleDiags = validateModuleBoundaries(specs.modules);
   const capDiags = validateCapabilityBoundaries(specs.capabilities, specs.modules, specs.entities);
@@ -51,7 +37,7 @@ export async function commandCheckBoundaries(
   const warningCount = allDiags.filter((d) => d.severity === 'warning').length;
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       valid: errorCount === 0 && cycles.length === 0,
       errors: errorCount,
       warnings: warningCount,
@@ -59,7 +45,7 @@ export async function commandCheckBoundaries(
       moduleBoundaries: moduleDiags,
       capabilityBoundaries: capDiags,
       moduleCycles: cycles.map((cycle) => cycle),
-    }, null, 2));
+    });
   } else {
     console.log(header('Boundary Check'));
 

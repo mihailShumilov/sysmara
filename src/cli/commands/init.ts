@@ -5,9 +5,9 @@
  * Docker environment, and environment files.
  */
 
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { success } from '../format.js';
+import { ensureDir, writeTextFile } from '../shared.js';
 import type { DatabaseProvider } from '../../database/adapter.js';
 import {
   generateDockerCompose,
@@ -29,15 +29,6 @@ export interface InitOptions {
   db: DatabaseProvider;
   orm: 'sysmara-orm' | 'prisma' | 'drizzle' | 'typeorm';
   noImplement?: boolean;
-}
-
-async function ensureDir(dirPath: string): Promise<void> {
-  await fs.mkdir(dirPath, { recursive: true });
-}
-
-async function writeFile(filePath: string, content: string): Promise<void> {
-  await ensureDir(path.dirname(filePath));
-  await fs.writeFile(filePath, content, 'utf-8');
 }
 
 /**
@@ -256,7 +247,7 @@ export async function commandInit(
   ];
 
   for (const [filePath, content] of specFiles) {
-    await writeFile(path.join(cwd, filePath), content);
+    await writeTextFile(path.join(cwd, filePath), content);
     console.log(`  created ${filePath}`);
   }
 
@@ -278,50 +269,50 @@ database:
   connectionString: "${connStr}"
 `;
 
-  await writeFile(path.join(cwd, 'sysmara.config.yaml'), configYaml);
+  await writeTextFile(path.join(cwd, 'sysmara.config.yaml'), configYaml);
   console.log('  created sysmara.config.yaml');
 
   // 4. Generate environment files
   const envExample = generateEnvExample(db);
-  await writeFile(path.join(cwd, envExample.path), envExample.content);
+  await writeTextFile(path.join(cwd, envExample.path), envExample.content);
   console.log(`  created ${envExample.path}`);
 
   const envLocal = generateEnvLocal(db);
-  await writeFile(path.join(cwd, envLocal.path), envLocal.content);
+  await writeTextFile(path.join(cwd, envLocal.path), envLocal.content);
   console.log(`  created ${envLocal.path}`);
 
   // 5. Generate Docker files
   const compose = generateDockerCompose(db);
-  await writeFile(path.join(cwd, compose.path), compose.content);
+  await writeTextFile(path.join(cwd, compose.path), compose.content);
   console.log(`  created ${compose.path}`);
 
   const dockerfile = generateDockerfile();
-  await writeFile(path.join(cwd, dockerfile.path), dockerfile.content);
+  await writeTextFile(path.join(cwd, dockerfile.path), dockerfile.content);
   console.log(`  created ${dockerfile.path}`);
 
   const dockerignore = generateDockerignore();
-  await writeFile(path.join(cwd, dockerignore.path), dockerignore.content);
+  await writeTextFile(path.join(cwd, dockerignore.path), dockerignore.content);
   console.log(`  created ${dockerignore.path}`);
 
   // 6. Generate .gitignore
   const gitignore = generateGitignore(db);
-  await writeFile(path.join(cwd, gitignore.path), gitignore.content);
+  await writeTextFile(path.join(cwd, gitignore.path), gitignore.content);
   console.log(`  created ${gitignore.path}`);
 
   // 7. Generate package.json with npm scripts
   const projectName = path.basename(cwd);
   const packageJson = generatePackageJson(projectName, db);
-  await writeFile(path.join(cwd, packageJson.path), packageJson.content);
+  await writeTextFile(path.join(cwd, packageJson.path), packageJson.content);
   console.log(`  created ${packageJson.path}`);
 
   // 8. Generate README.md
   const readme = generateReadme(projectName, db, orm);
-  await writeFile(path.join(cwd, readme.path), readme.content);
+  await writeTextFile(path.join(cwd, readme.path), readme.content);
   console.log(`  created ${readme.path}`);
 
   // 9. Generate tsconfig.json
   const tsconfig = generateTsconfig();
-  await writeFile(path.join(cwd, tsconfig.path), tsconfig.content);
+  await writeTextFile(path.join(cwd, tsconfig.path), tsconfig.content);
   console.log(`  created ${tsconfig.path}`);
 
   // 10. Print next steps

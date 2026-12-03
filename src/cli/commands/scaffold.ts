@@ -11,6 +11,7 @@ import { parseSpecDirectory } from '../../spec/index.js';
 import { scaffoldSpecs } from '../../scaffold/index.js';
 import type { SysmaraConfig } from '../../types/index.js';
 import { header, success, error, info } from '../format.js';
+import { printJson, printDiagnosticLines } from '../shared.js';
 import { writeMissingFilesBatched } from '../fs-batch.js';
 
 /**
@@ -44,11 +45,9 @@ export async function commandScaffold(
 
   if (!result.specs) {
     if (jsonMode) {
-      console.log(JSON.stringify({ success: false, diagnostics: result.diagnostics }, null, 2));
+      printJson({ success: false, diagnostics: result.diagnostics });
     } else {
-      for (const d of result.diagnostics) {
-        console.log(`  [${d.severity.toUpperCase()}] ${d.message}`);
-      }
+      printDiagnosticLines(result.diagnostics);
       console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
     }
     process.exit(1);
@@ -66,7 +65,7 @@ export async function commandScaffold(
   files.forEach((file, i) => (results[i] ? written : skipped).push(file.path));
 
   if (jsonMode) {
-    console.log(JSON.stringify({ success: true, written, skipped }, null, 2));
+    printJson({ success: true, written, skipped });
     return { written, skipped };
   }
 

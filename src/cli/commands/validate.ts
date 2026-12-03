@@ -10,6 +10,7 @@ import * as process from 'node:process';
 import { parseSpecDirectory, crossValidate } from '../../spec/index.js';
 import type { SysmaraConfig, Diagnostic } from '../../types/index.js';
 import { header, success, error, warning, info, table } from '../format.js';
+import { printJson } from '../shared.js';
 
 /**
  * Prints a categorized list of diagnostics to standard output, grouping them
@@ -72,7 +73,7 @@ export async function commandValidate(cwd: string, config: SysmaraConfig, jsonMo
 
   if (!result.specs) {
     if (jsonMode) {
-      console.log(JSON.stringify({ valid: false, parseErrors: result.diagnostics }, null, 2));
+      printJson({ valid: false, parseErrors: result.diagnostics });
     } else {
       console.error(error('Failed to parse specs. Fix the errors above and try again.'));
     }
@@ -85,7 +86,7 @@ export async function commandValidate(cwd: string, config: SysmaraConfig, jsonMo
   const warningCount = allDiags.filter((d) => d.severity === 'warning').length;
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       valid: errorCount === 0,
       errors: errorCount,
       warnings: warningCount,
@@ -98,7 +99,7 @@ export async function commandValidate(cwd: string, config: SysmaraConfig, jsonMo
         modules: result.specs.modules.length,
         flows: result.specs.flows.length,
       },
-    }, null, 2));
+    });
   } else {
     console.log(header('Validation Results'));
     console.log('');

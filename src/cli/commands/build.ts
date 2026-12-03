@@ -7,7 +7,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as process from 'node:process';
-import { parseSpecDirectory, crossValidate } from '../../spec/index.js';
+import { crossValidate } from '../../spec/index.js';
 import { buildSystemGraph, buildSystemMap } from '../../graph/index.js';
 import { compileCapabilities } from '../../compiler/index.js';
 import { runDiagnostics, formatDiagnosticsTerminal } from '../../diagnostics/index.js';
@@ -15,28 +15,9 @@ import type { SysmaraConfig } from '../../types/index.js';
 import { scaffoldSpecs } from '../../scaffold/index.js';
 import { getAdapter } from '../../database/index.js';
 import { header, success, error, info } from '../format.js';
+import { ensureDir, writeTextFile, parseSpecsEchoingDiagnostics, printJson, printDiagnosticLines } from '../shared.js';
 import { generateServerEntry } from '../../generators/server-entry.js';
 import { writeFilesBatched, writeMissingFilesBatched } from '../fs-batch.js';
-
-/**
- * Creates a directory (and any missing parent directories) if it does not already exist.
- *
- * @param dirPath - Absolute path of the directory to create.
- */
-async function ensureDir(dirPath: string): Promise<void> {
-  await fs.mkdir(dirPath, { recursive: true });
-}
-
-/**
- * Writes a UTF-8 text file, creating any missing parent directories first.
- *
- * @param filePath - Absolute path of the file to write.
- * @param content - String content to write to the file.
- */
-async function writeFile(filePath: string, content: string): Promise<void> {
-  await ensureDir(path.dirname(filePath));
-  await fs.writeFile(filePath, content, 'utf-8');
-}
 
 /**
  * Executes the full SysMARA build pipeline:
@@ -54,7 +35,6 @@ async function writeFile(filePath: string, content: string): Promise<void> {
  * @throws Exits the process with code 1 if parsing fails or diagnostics contain errors.
  */
 export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode: boolean, options?: { implement?: boolean }): Promise<void> {
-  const specDir = path.resolve(cwd, config.specDir);
   const frameworkDir = path.resolve(cwd, config.frameworkDir);
   const generatedDir = path.resolve(cwd, config.generatedDir);
 
@@ -64,24 +44,10 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
 
   // 1. Parse specs
   if (!jsonMode) console.log('\n  Parsing specs...');
-  const result = await parseSpecDirectory(specDir);
-
-  if (result.diagnostics.length > 0 && !jsonMode) {
-    for (const d of result.diagnostics) {
-      console.log(`    [${d.severity.toUpperCase()}] ${d.message}`);
-    }
-  }
-
-  if (!result.specs) {
-    if (jsonMode) {
-      console.log(JSON.stringify({ success: false, stage: 'parse', diagnostics: result.diagnostics }, null, 2));
-    } else {
-      console.error(error('Failed to parse specs. Fix the errors above and try again.'));
-    }
-    process.exit(1);
-  }
-
-  const specs = result.specs;
+  const specs = await parseSpecsEchoingDiagnostics(cwd, config, jsonMode, {
+    indent: '    ',
+    failureJson: (diagnostics) => ({ success: false, stage: 'parse', diagnostics }),
+  });
   if (!jsonMode) {
     console.log(info(
       `Found ${specs.entities.length} entities, ${specs.capabilities.length} capabilities, ` +
@@ -95,9 +61,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   const validationDiags = crossValidate(specs);
   if (validationDiags.length > 0 && !jsonMode) {
     console.log(`    ${validationDiags.length} validation issue(s):`);
-    for (const d of validationDiags) {
-      console.log(`      [${d.severity.toUpperCase()}] ${d.message}`);
-    }
+    printDiagnosticLines(validationDiags, '      ');
   } else if (!jsonMode) {
     console.log(info('No cross-validation issues.'));
   }
@@ -106,7 +70,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   if (!jsonMode) console.log('\n  Building system graph...');
   const graph = buildSystemGraph(specs);
   await ensureDir(frameworkDir);
-  await writeFile(
+  await writeTextFile(
     path.join(frameworkDir, 'system-graph.json'),
     JSON.stringify(graph, null, 2),
   );
@@ -114,7 +78,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
 
   if (!jsonMode) console.log('  Building system map...');
   const map = buildSystemMap(specs);
-  await writeFile(
+  await writeTextFile(
     path.join(frameworkDir, 'system-map.json'),
     JSON.stringify(map, null, 2),
   );
@@ -130,7 +94,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
     compiled.files.map((file) => ({ path: path.join(generatedDir, file.path), content: file.content })),
   );
 
-  await writeFile(
+  await writeTextFile(
     path.join(frameworkDir, 'generated-manifest.json'),
     JSON.stringify(compiled.manifest, null, 2),
   );
@@ -169,7 +133,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
       connectionString: config.database?.connectionString,
       port: config.port,
     });
-    await writeFile(serverEntryPath, serverEntry.content);
+    await writeTextFile(serverEntryPath, serverEntry.content);
     if (!jsonMode) console.log(info('Generated app/server.ts (entry point)'));
   } else if (!jsonMode) {
     console.log(info('app/server.ts already exists — skipped'));
@@ -197,7 +161,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
     generatedDir: path.relative(cwd, generatedDir),
   });
 
-  await writeFile(
+  await writeTextFile(
     path.join(frameworkDir, 'diagnostics.json'),
     JSON.stringify(report, null, 2),
   );
@@ -205,7 +169,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
   const hasErrors = report.diagnostics.some((d) => d.severity === 'error');
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       success: !hasErrors,
       specs: {
         entities: specs.entities.length,
@@ -219,7 +183,7 @@ export async function commandBuild(cwd: string, config: SysmaraConfig, jsonMode:
       compiled: { files: compiled.files.length },
       diagnostics: report,
       validationIssues: validationDiags,
-    }, null, 2));
+    });
   } else {
     const formatted = formatDiagnosticsTerminal(report);
     console.log(formatted);

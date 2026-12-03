@@ -3,11 +3,10 @@
  * CLI handlers for the `sysmara flow` subcommands: list, validate, run, and log.
  */
 
-import * as path from 'node:path';
 import type { SysmaraConfig } from '../../types/index.js';
-import { parseSpecDirectory } from '../../spec/index.js';
 import { FlowExecutor } from '../../flow/index.js';
 import { header, success, error, info, warning, table, section, bullet } from '../format.js';
+import { parseSpecsOrExit, printJson } from '../shared.js';
 
 /**
  * Handles `sysmara flow list` — lists all flows with step counts.
@@ -21,24 +20,19 @@ export async function commandFlowList(
   config: SysmaraConfig,
   jsonMode: boolean,
 ): Promise<void> {
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
+  const specs = await parseSpecsOrExit(cwd, config);
 
-  const executor = new FlowExecutor(result.specs);
+  const executor = new FlowExecutor(specs);
   const flows = executor.listFlows();
 
   if (jsonMode) {
-    console.log(JSON.stringify(flows.map((f) => ({
+    printJson(flows.map((f) => ({
       name: f.name,
       description: f.description,
       trigger: f.trigger,
       module: f.module,
       stepCount: f.steps.length,
-    })), null, 2));
+    })));
     return;
   }
 
@@ -75,18 +69,13 @@ export async function commandFlowValidate(
   config: SysmaraConfig,
   jsonMode: boolean,
 ): Promise<void> {
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
+  const specs = await parseSpecsOrExit(cwd, config);
 
-  const executor = new FlowExecutor(result.specs);
+  const executor = new FlowExecutor(specs);
   const validation = executor.validate(flowName);
 
   if (jsonMode) {
-    console.log(JSON.stringify(validation, null, 2));
+    printJson(validation);
     return;
   }
 
@@ -129,12 +118,7 @@ export async function commandFlowRun(
   config: SysmaraConfig,
   jsonMode: boolean,
 ): Promise<void> {
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
+  const specs = await parseSpecsOrExit(cwd, config);
 
   let input: Record<string, unknown>;
   try {
@@ -144,11 +128,11 @@ export async function commandFlowRun(
     process.exit(1);
   }
 
-  const executor = new FlowExecutor(result.specs);
+  const executor = new FlowExecutor(specs);
   const record = await executor.execute(flowName, input);
 
   if (jsonMode) {
-    console.log(JSON.stringify(record, null, 2));
+    printJson(record);
     return;
   }
 
@@ -209,7 +193,7 @@ export async function commandFlowLog(
   };
 
   if (jsonMode) {
-    console.log(JSON.stringify(summary, null, 2));
+    printJson(summary);
     return;
   }
 

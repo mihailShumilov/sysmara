@@ -14,6 +14,7 @@ import { validateInvariantSpecs } from '../../invariants/index.js';
 import { runDiagnostics } from '../../diagnostics/index.js';
 import type { SysmaraConfig } from '../../types/index.js';
 import { header, success, error } from '../format.js';
+import { printJson, diagnosticLine } from '../shared.js';
 
 /**
  * Represents the result of a single diagnostic section in the doctor report.
@@ -96,7 +97,7 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
     message: result.specs
       ? `Parsed successfully: ${result.specs.entities.length} entities, ${result.specs.capabilities.length} capabilities, ${result.specs.policies.length} policies, ${result.specs.invariants.length} invariants, ${result.specs.modules.length} modules, ${result.specs.flows.length} flows`
       : 'Failed to parse specs',
-    details: result.diagnostics.map((d) => `[${d.severity.toUpperCase()}] ${d.message}`),
+    details: result.diagnostics.map(diagnosticLine),
   });
   if (!result.specs) {
     overallHealthy = false;
@@ -114,7 +115,7 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
     name: 'Cross-Validation',
     status: crossErrors.length === 0 ? (crossDiags.length === 0 ? 'pass' : 'warn') : 'fail',
     message: crossDiags.length === 0 ? 'No cross-validation issues' : `${crossDiags.length} issue(s) found`,
-    details: crossDiags.map((d) => `[${d.severity.toUpperCase()}] ${d.message}`),
+    details: crossDiags.map(diagnosticLine),
   });
   if (crossErrors.length > 0) overallHealthy = false;
 
@@ -127,7 +128,7 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
     name: 'Module Boundaries',
     status: boundaryErrors.length === 0 ? (boundaryDiags.length === 0 ? 'pass' : 'warn') : 'fail',
     message: boundaryDiags.length === 0 ? 'All boundaries valid' : `${boundaryDiags.length} boundary issue(s)`,
-    details: boundaryDiags.map((d) => `[${d.severity.toUpperCase()}] ${d.message}`),
+    details: boundaryDiags.map(diagnosticLine),
   });
   if (boundaryErrors.length > 0) overallHealthy = false;
 
@@ -138,7 +139,7 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
     name: 'Invariant Specs',
     status: invariantErrors.length === 0 ? (invariantDiags.length === 0 ? 'pass' : 'warn') : 'fail',
     message: invariantDiags.length === 0 ? 'All invariant specs valid' : `${invariantDiags.length} invariant issue(s)`,
-    details: invariantDiags.map((d) => `[${d.severity.toUpperCase()}] ${d.message}`),
+    details: invariantDiags.map(diagnosticLine),
   });
   if (invariantErrors.length > 0) overallHealthy = false;
 
@@ -149,7 +150,7 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
     name: 'Diagnostics',
     status: diagErrors.length === 0 ? (report.diagnostics.length === 0 ? 'pass' : 'warn') : 'fail',
     message: `${report.totalErrors} error(s), ${report.totalWarnings} warning(s), ${report.totalInfo} info`,
-    details: report.diagnostics.map((d) => `[${d.severity.toUpperCase()}] ${d.message}`),
+    details: report.diagnostics.map(diagnosticLine),
   });
   if (diagErrors.length > 0) overallHealthy = false;
 
@@ -200,7 +201,7 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
  */
 function outputResults(sections: DoctorSection[], overallHealthy: boolean, jsonMode: boolean): void {
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       healthy: overallHealthy,
       sections: sections.map((s) => ({
         name: s.name,
@@ -208,7 +209,7 @@ function outputResults(sections: DoctorSection[], overallHealthy: boolean, jsonM
         message: s.message,
         details: s.details,
       })),
-    }, null, 2));
+    });
     return;
   }
 

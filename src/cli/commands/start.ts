@@ -6,14 +6,13 @@
  * enforce capability policies) and starts the server.
  */
 
-import * as path from 'node:path';
 import type { SysmaraConfig } from '../../types/index.js';
-import { parseSpecDirectory } from '../../spec/index.js';
 import { SysmaraServer } from '../../runtime/server.js';
 import { headerActorExtractor, registerCapabilityRoutes } from '../../runtime/auto-handlers.js';
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
 import type { DatabaseAdapterConfig } from '../../database/adapter.js';
-import { header, success, error, info } from '../format.js';
+import { header, success, info } from '../format.js';
+import { parseSpecsOrExit } from '../shared.js';
 import { parsePortFlag } from '../args.js';
 
 /**
@@ -29,19 +28,11 @@ export async function commandStart(
   config: SysmaraConfig,
   flags: Record<string, string> = {},
 ): Promise<SysmaraServer> {
-  const specDir = path.resolve(cwd, config.specDir);
   console.log(header('SysMARA Server'));
 
   // 1. Parse specs
   console.log('\n  Parsing specs...');
-  const result = await parseSpecDirectory(specDir);
-
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
-
-  const specs = result.specs;
+  const specs = await parseSpecsOrExit(cwd, config);
   console.log(info(
     `Found ${specs.entities.length} entities, ${specs.capabilities.length} capabilities`
   ));
