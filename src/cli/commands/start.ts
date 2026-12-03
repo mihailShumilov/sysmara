@@ -18,6 +18,10 @@ import { header, success, info, error, warning } from '../format.js';
 import { parseSpecsOrExit, printDiagnosticLines } from '../shared.js';
 import { parsePortFlag } from '../args.js';
 
+/** Printed at startup: `sysmara start` identifies actors with {@link headerActorExtractor}. */
+export const HEADER_ACTOR_WARNING =
+  'Actor identity is read from client-supplied X-Actor-Id / X-Actor-Roles headers; use sysmara start only in development or behind an authenticating proxy';
+
 /**
  * Starts the SysMARA server with auto-wired routes from specs.
  *
@@ -82,6 +86,8 @@ export async function commandStart(
   const port = parsePortFlag(flags.port, config.port);
   const host = flags.host ?? config.host;
   const server = new SysmaraServer({ port, host, actorExtractor: headerActorExtractor });
+  // ADR-011: the default extractor trusts whatever the client sends
+  console.log(warning(HEADER_ACTOR_WARNING));
 
   // 5. Auto-wire capability routes (handlers enforce capability policies)
   console.log('\n  Registering routes...');

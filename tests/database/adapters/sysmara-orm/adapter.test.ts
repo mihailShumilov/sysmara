@@ -90,6 +90,17 @@ describe('sysmaraOrmAdapter.generateMigration', () => {
     expect(plan.plan.requiresReview).toBe(false);
     expect(plan.generatedAt).toBe('2026-01-02T03:04:05.000Z');
   });
+
+  it('records SOURCE_DATE_EPOCH as the plan generation time; the file name keeps the wall clock', () => {
+    vi.stubEnv('SOURCE_DATE_EPOCH', '1700000000');
+    try {
+      const files = sysmaraOrmAdapter.generateMigration(makeSpecs({ entities: [] }), makeSpecs());
+      expect(files[1]?.path).toBe('sysmara-orm/migrations/20260102030405_migration.plan.json');
+      expect((JSON.parse(files[1]?.content ?? '{}') as { generatedAt: string }).generatedAt).toBe('2023-11-14T22:13:20.000Z');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('sysmaraOrmAdapter.generateRepository', () => {

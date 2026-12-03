@@ -11,6 +11,7 @@ import type { SystemSpecs, CapabilitySpec } from '../../../types/index.js';
 import { generateSchema } from './schema-generator.js';
 import { MigrationEngine } from './migration-engine.js';
 import { toPascalCase, toCamelCase } from '../../../shared/naming.js';
+import { buildTimestamp } from '../../../shared/build-time.js';
 
 /**
  * Maps a SysMARA field type to a TypeScript type string.
@@ -179,7 +180,8 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
               requiresReview: plan.requiresReview,
             },
             impact,
-            generatedAt: new Date().toISOString(),
+            // SOURCE_DATE_EPOCH when set (ADR-014); the file name keeps the wall clock
+            generatedAt: buildTimestamp(),
           },
           null,
           2,

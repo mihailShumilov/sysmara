@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { commandStart } from '../../../src/cli/commands/start.js';
+import { commandStart, HEADER_ACTOR_WARNING } from '../../../src/cli/commands/start.js';
 import { SysmaraServer } from '../../../src/runtime/server.js';
 import type { CapabilitySpec, SysmaraConfig } from '../../../src/types/index.js';
 
@@ -75,6 +75,17 @@ describe('sysmara start and diagnostics', () => {
     const server = await commandStart(dir, config);
     expect(listen).toHaveBeenCalledTimes(1);
     expect(logs.join('\n')).toContain('AX703');
+    await server.stop();
+  });
+
+  it('warns once that actor identity comes from client-supplied headers', async () => {
+    await writeSpecs([cap('get_post')]);
+    vi.spyOn(SysmaraServer.prototype, 'start').mockResolvedValue(undefined);
+    const server = await commandStart(dir, config);
+    const lines = logs.filter((l) => l.includes(HEADER_ACTOR_WARNING));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('X-Actor-Id / X-Actor-Roles');
+    expect(lines[0]).toMatch(/development or behind an authenticating proxy/);
     await server.stop();
   });
 });
