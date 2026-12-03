@@ -12,6 +12,7 @@
 import type { SystemSpecs, EntitySpec, EntityField, ImpactSurface } from '../../../types/index.js';
 import type { DatabaseProvider } from '../../adapter.js';
 import { generateCreateTable, mapColumnType, timestampDefault } from './schema-generator.js';
+import { isUnique } from '../../field-helpers.js';
 
 /**
  * A single step in a migration plan.
@@ -195,11 +196,11 @@ function addColumnSQL(table: string, field: EntityField, provider: DatabaseProvi
     if (notNull) parts.push('NOT NULL');
   }
 
-  const isUnique = field.constraints?.some((c) => c.type === 'unique') ?? false;
+  const unique = isUnique(field);
   const statements: string[] = [];
-  if (isUnique && provider !== 'sqlite') parts.push('UNIQUE');
+  if (unique && provider !== 'sqlite') parts.push('UNIQUE');
   statements.push(`${parts.join(' ')};`);
-  if (isUnique && provider === 'sqlite') {
+  if (unique && provider === 'sqlite') {
     statements.push(`CREATE UNIQUE INDEX IF NOT EXISTS "uq_${table}_${field.name}" ON "${table}" ("${field.name}");`);
   }
   return statements.join('\n');

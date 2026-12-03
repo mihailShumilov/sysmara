@@ -9,6 +9,7 @@ import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 import { toPascalCase, toCamelCase } from '../../shared/naming.js';
+import { isUnique, enumValues, referencedEntity } from '../field-helpers.js';
 
 /**
  * Maps a SysMARA field type to a Drizzle column builder call for PostgreSQL.
@@ -149,27 +150,6 @@ function getProviderConfig(provider: string): DrizzleProviderConfig {
 }
 
 /**
- * Checks whether a field has a "unique" constraint.
- *
- * @param field - The entity field to inspect
- * @returns True if the field has a unique constraint
- */
-function isUnique(field: EntityField): boolean {
-  return field.constraints?.some((c) => c.type === 'unique') ?? false;
-}
-
-/**
- * Returns the allowed values of a field's `enum` constraint, if it has one.
- *
- * @param field - The entity field to inspect
- * @returns The enum values, or undefined
- */
-function enumValues(field: EntityField): string[] | undefined {
-  const c = field.constraints?.find((x) => x.type === 'enum');
-  return c && Array.isArray(c.value) && c.value.length > 0 ? c.value : undefined;
-}
-
-/**
  * Renders a value as a single-quoted TypeScript string literal.
  *
  * @param value - The raw string
@@ -188,20 +168,6 @@ function tsString(value: string): string {
  */
 function pgEnumVarName(entity: EntitySpec, field: EntityField): string {
   return `${toCamelCase(entity.name)}${toPascalCase(field.name)}Enum`;
-}
-
-/**
- * Returns the referenced entity name for an `<entity>_id` field, if that
- * entity is declared.
- *
- * @param field - The field to inspect
- * @param entityNames - All declared entity names
- * @returns The referenced entity name, or undefined
- */
-function referencedEntity(field: EntityField, entityNames: Set<string>): string | undefined {
-  if (!field.name.endsWith('_id')) return undefined;
-  const ref = field.name.slice(0, -'_id'.length);
-  return entityNames.has(ref) ? ref : undefined;
 }
 
 /**

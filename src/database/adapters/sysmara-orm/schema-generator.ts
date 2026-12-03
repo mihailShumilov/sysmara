@@ -8,6 +8,7 @@
 
 import type { SystemSpecs, EntitySpec, EntityField, FieldConstraint } from '../../../types/index.js';
 import type { DatabaseProvider } from '../../adapter.js';
+import { isUnique, referencedEntity } from '../../field-helpers.js';
 
 // ── Field-name and description heuristics ────────────────────
 
@@ -386,14 +387,13 @@ export function generateCreateTable(
         parts.push('NOT NULL');
       }
 
-      const isUnique = field.constraints?.some((c) => c.type === 'unique') ?? false;
-      if (isUnique) {
+      if (isUnique(field)) {
         parts.push('UNIQUE');
       }
 
       // Foreign key detection: field named <entity>_id where <entity> exists
-      const refName = field.name.replace(/_id$/, '');
-      if (field.name.endsWith('_id') && entityNames.has(refName)) {
+      const refName = referencedEntity(field, entityNames);
+      if (refName) {
         foreignKeys.push(
           `  CONSTRAINT fk_${tableName}_${refName} FOREIGN KEY ("${field.name}") REFERENCES "${refName}" ("id")`,
         );

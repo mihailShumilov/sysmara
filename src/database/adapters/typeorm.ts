@@ -9,6 +9,7 @@ import type { DatabaseAdapter } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 import { toPascalCase, toCamelCase } from '../../shared/naming.js';
+import { isUnique, referencedEntity } from '../field-helpers.js';
 
 /**
  * Maps a SysMARA field type to a TypeORM column type string.
@@ -70,16 +71,6 @@ function mapTsType(field: EntityField): string {
 }
 
 /**
- * Checks whether a field has a "unique" constraint.
- *
- * @param field - The entity field to inspect
- * @returns True if the field has a unique constraint
- */
-function isUnique(field: EntityField): boolean {
-  return field.constraints?.some((c) => c.type === 'unique') ?? false;
-}
-
-/**
  * Generates a TypeORM entity class for a single entity.
  *
  * @param entity - The entity specification
@@ -92,7 +83,7 @@ function generateTypeOrmEntity(entity: EntitySpec, allEntities: EntitySpec[]): s
   const lines: string[] = [];
   const decoratorImports = new Set<string>(['Entity', 'Column']);
   const hasRelations = entity.fields.some(
-    (f) => f.name.endsWith('_id') && entityNames.has(f.name.replace(/_id$/, '')),
+    (f) => referencedEntity(f, entityNames) !== undefined,
   );
 
   if (hasRelations) {
@@ -118,12 +109,10 @@ function generateTypeOrmEntity(entity: EntitySpec, allEntities: EntitySpec[]): s
 
   // Import related entities
   for (const field of entity.fields) {
-    if (field.name.endsWith('_id')) {
-      const refName = field.name.replace(/_id$/, '');
-      if (entityNames.has(refName)) {
-        const refClass = toPascalCase(refName);
-        lines.push(`import { ${refClass} } from './${refName}.entity.js';`);
-      }
+    const refName = referencedEntity(field, entityNames);
+    if (refName) {
+      const refClass = toPascalCase(refName);
+      lines.push(`import { ${refClass} } from './${refName}.entity.js';`);
     }
   }
 
@@ -163,8 +152,8 @@ function generateTypeOrmEntity(entity: EntitySpec, allEntities: EntitySpec[]): s
       lines.push(`  ${propName}!: ${tsType}${nullable};`);
 
       // Add relation decorator
-      const refName = field.name.replace(/_id$/, '');
-      if (field.name.endsWith('_id') && entityNames.has(refName)) {
+      const refName = referencedEntity(field, entityNames);
+      if (refName) {
         const refClass = toPascalCase(refName);
         const relPropName = toCamelCase(refName);
         lines.push('');

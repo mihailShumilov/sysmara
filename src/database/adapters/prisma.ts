@@ -9,6 +9,7 @@ import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 import { toPascalCase, toCamelCase, pluralize } from '../../shared/naming.js';
+import { isUnique, enumValues, referencedEntity } from '../field-helpers.js';
 
 /**
  * Maps a SysMARA field type to a Prisma scalar type.
@@ -38,27 +39,6 @@ function mapPrismaType(field: EntityField): string {
     default:
       return 'String';
   }
-}
-
-/**
- * Checks whether a field has a "unique" constraint.
- *
- * @param field - The entity field to inspect
- * @returns True if the field has a unique constraint
- */
-function isUnique(field: EntityField): boolean {
-  return field.constraints?.some((c) => c.type === 'unique') ?? false;
-}
-
-/**
- * Returns the allowed values of a field's `enum` constraint, if it has one.
- *
- * @param field - The entity field to inspect
- * @returns The enum values, or undefined
- */
-function enumValues(field: EntityField): string[] | undefined {
-  const c = field.constraints?.find((x) => x.type === 'enum');
-  return c && Array.isArray(c.value) && c.value.length > 0 ? c.value : undefined;
 }
 
 /**
@@ -139,8 +119,8 @@ function collectRelations(allEntities: EntitySpec[]): PrismaRelation[] {
   const relations: PrismaRelation[] = [];
   for (const entity of allEntities) {
     for (const field of entity.fields) {
-      const to = field.name.replace(/_id$/, '');
-      if (field.name.endsWith('_id') && entityNames.has(to)) {
+      const to = referencedEntity(field, entityNames);
+      if (to) {
         relations.push({ from: entity, field, to });
       }
     }
