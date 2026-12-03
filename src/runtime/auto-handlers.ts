@@ -10,7 +10,7 @@ import type { IncomingMessage } from 'node:http';
 import type { HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorContext } from '../types/index.js';
 import type { SysmaraORM } from '../database/adapters/sysmara-orm/orm.js';
 import { resolveCapability } from '../model/capability-semantics.js';
-import type { CapabilityRoute } from '../model/capability-semantics.js';
+import type { CapabilityRoute } from '../types/index.js';
 import { ValidationError } from './errors.js';
 import {
   associationRecordId,

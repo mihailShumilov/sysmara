@@ -18,10 +18,6 @@ export {
   routeKey,
 } from './capability-semantics.js';
 export type {
-  CapabilityOperation,
-  CapabilityHttpMethod,
-  CapabilityRoute,
-  CapabilityTransition,
   ResolvedCapability,
   CapabilityAssociation,
   RouteShape,

@@ -34,7 +34,7 @@ export type { CompilerOutput, GeneratedFile } from './compiler/index.js';
 
 // Scaffold — spec-driven implementation stub generator
 export { scaffoldSpecs } from './scaffold/index.js';
-export type { ScaffoldOutput, ScaffoldFile } from './scaffold/index.js';
+export type { ScaffoldOutput, ScaffoldFile, ScaffoldOptions } from './scaffold/index.js';
 
 // Diagnostics — system-wide health reporting
 export { runDiagnostics, formatDiagnosticsTerminal, formatDiagnosticsJSON } from './diagnostics/index.js';
@@ -47,7 +47,13 @@ export { formatImpactTerminal, formatImpactJSON } from './impact/index.js';
 // Change Plan Protocol — structured change planning
 export { generateChangePlan, createEmptyPlan } from './plan/index.js';
 export { renderChangePlanMarkdown, renderChangePlanJSON, renderChangePlanTerminal } from './plan/index.js';
-export { changePlanSchema } from './plan/index.js';
+export {
+  changePlanSchema,
+  capabilityChangeSchema,
+  affectedItemSchema,
+  changePlanSummarySchema,
+  riskLevelSchema,
+} from './plan/index.js';
 export type { PlanRequest } from './plan/index.js';
 
 // Runtime — HTTP server, router, config, errors, and logger
@@ -164,6 +170,9 @@ export {
   DEFAULT_OPERATION_LOG_MAX_ENTRIES,
   MigrationEngine,
   generateSysmaraSchema,
+  prismaAdapter,
+  drizzleAdapter,
+  typeormAdapter,
   sysmaraOrmAdapter,
   createSysmaraOrmAdapter,
   createDriver,

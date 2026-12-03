@@ -14,21 +14,6 @@ import type {
 } from '../types/index.js';
 
 /**
- * Represents the result of checking a single invariant against an entity.
- *
- * @property invariant - The name of the invariant that was checked.
- * @property entity - The name of the entity the invariant was checked against.
- * @property passed - Whether the invariant check passed.
- * @property message - A human-readable message describing the check result.
- */
-export interface InvariantCheck {
-  invariant: string;
-  entity: string;
-  passed: boolean;
-  message: string;
-}
-
-/**
  * Validates invariant specifications for correctness and consistency.
  *
  * Checks for:

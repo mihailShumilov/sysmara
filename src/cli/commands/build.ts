@@ -16,7 +16,7 @@ import { scaffoldSpecs } from '../../scaffold/index.js';
 import { getAdapter } from '../../database/index.js';
 import { header, success, error, info } from '../format.js';
 import { ensureDir, writeTextFile, parseSpecsEchoingDiagnostics, printJson, printDiagnosticLines } from '../shared.js';
-import { generateServerEntry } from '../../generators/server-entry.js';
+import { generateServerEntry } from '../../generators/index.js';
 import { writeFilesBatched, writeMissingFilesBatched } from '../fs-batch.js';
 
 /**

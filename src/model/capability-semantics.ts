@@ -23,8 +23,6 @@ import type {
   SystemSpecs,
 } from '../types/index.js';
 
-export type { CapabilityOperation, CapabilityHttpMethod, CapabilityRoute, CapabilityTransition };
-
 /** All operation kinds, in a stable order. */
 export const CAPABILITY_OPERATIONS: readonly CapabilityOperation[] = [
   'create',
