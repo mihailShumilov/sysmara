@@ -347,14 +347,26 @@ flows:
 sysmara validate
 ```
 
-This parses all YAML specs, validates with Zod schemas, and checks cross-references. Fix all errors before proceeding. Common errors:
+This parses all YAML specs, validates them with the Zod schemas, and runs **cross-validation** (`crossValidate`). It does not run the AX diagnostics engine; `sysmara build` and `sysmara doctor` do (Step 10). Fix all errors before proceeding. Codes `sysmara validate` reports:
 
-| Error Code | Meaning | Fix |
-|-----------|---------|-----|
-| AX101-AX106 | Duplicate name | Rename the duplicate |
-| AX201-AX209 | Unresolved reference | Check that referenced entity/capability/policy/invariant/module exists |
-| AX301-AX304 | Boundary violation | Fix module dependencies or move capability to correct module |
-| AX401-AX404 | Orphan | Add the entity/capability to a module |
+| Code | Severity | Meaning | Fix |
+|------|----------|---------|-----|
+| `SPEC_YAML_PARSE_ERROR` | error | A spec file is not valid YAML | Fix the YAML syntax at the reported line |
+| `SPEC_VALIDATION_ERROR` | error | A spec item does not match the schema (missing/wrongly typed field, invalid enum value) | Add or fix the field named in the message |
+| `SPEC_EMPTY_FILE`, `SPEC_FILE_READ_ERROR` | warning/error | A spec file is empty or unreadable | Fill in or fix the file |
+| `SPEC_DIR_NOT_FOUND`, `SPEC_DIR_NOT_DIRECTORY` | error | `specDir` in `sysmara.config.yaml` does not point at a directory | Fix `specDir` or create `system/` |
+| `DUPLICATE_NAME` | error | Two entities/capabilities/policies/invariants/modules/flows share a name | Rename the duplicate |
+| `UNRESOLVED_ENTITY_REF` | error | A capability, invariant or module names an undefined entity | Define the entity or fix the name |
+| `UNRESOLVED_CAPABILITY_REF` | error | A policy, module or flow trigger names an undefined capability | Define the capability or fix the name |
+| `UNRESOLVED_POLICY_REF` / `UNRESOLVED_INVARIANT_REF` | error | A capability (or entity) lists an undefined policy/invariant | Define it or remove the reference |
+| `UNRESOLVED_MODULE_REF` | error (warning in `forbiddenDependencies`) | An entity, capability, flow or module dependency names an undefined module | Define the module or fix the name |
+| `UNRESOLVED_STEP_ACTION` / `UNRESOLVED_COMPENSATION_REF` | error | A flow step's `action` / `compensation` is not a declared capability | Declare the capability or fix the name |
+| `FORBIDDEN_DEPENDENCY_VIOLATION` | error | A module lists the same module as allowed and forbidden | Remove it from one list |
+| `MODULE_DEPENDENCY_CYCLE` | error | Modules depend on each other in a cycle | Break the cycle |
+| `INCONSISTENT_CAPABILITY_OPERATION` | error | `transition` declared on a non-`transition` operation | Remove `transition` or set `operation: transition` |
+| `MISSING_TRANSITION_TARGET` | error | `operation: transition` with no declared or inferable target | Declare `transition: { field, to }` |
+| `UNRESOLVED_TRANSITION_FIELD` | error | `transition.field` is not a field of the primary entity | Fix the field name or add the field |
+| `ORPHAN_ENTITY` / `ORPHAN_CAPABILITY` | warning | Not listed in any module | Add it to a module's `entities` / `capabilities` |
 
 ### Step 10: Build
 
@@ -372,6 +384,32 @@ This runs the full pipeline:
 7. Run diagnostics
 
 The database schema is auto-generated from your entity specs — no separate `sysmara db generate` call needed during bootstrap.
+
+By default `sysmara build` scaffolds **working** handlers; `sysmara build --no-implement` (or a project created with `sysmara init --no-implement`) scaffolds TODO stubs instead. `sysmara scaffold` on its own always writes TODO stubs. Existing files in `app/` are never overwritten.
+
+Diagnostics run by `sysmara build` and `sysmara doctor` (`--json` for machine-readable output). Errors fail the build:
+
+| Code | Severity | Meaning | Fix |
+|------|----------|---------|-----|
+| AX101–AX106 | error | Duplicate entity / capability / policy / invariant / module / flow name | Rename the duplicate |
+| AX201, AX202, AX203 | error | Capability references an undefined entity / policy / invariant | Define it or fix the reference |
+| AX204 | error | Policy references an undefined capability | Define the capability or fix the reference |
+| AX205 | error | Invariant references an undefined entity | Define the entity or fix the reference |
+| AX206, AX207 | error | Flow trigger / step `action` is not a declared capability | Declare the capability or fix the name |
+| AX208, AX209 | error | Module lists an undefined entity / capability | Define it or remove it from the module |
+| AX210 | error | Flow step `compensation` is not a declared capability (the step could never be compensated) | Declare the capability or fix the name |
+| AX301 | error | Module lists the same dependency as allowed and forbidden | Remove it from one list |
+| AX302 | error | Circular module dependency | Break the cycle |
+| AX303 | error | Module depends on an undefined module | Define the module or remove the dependency |
+| AX304 | error | Capability uses an entity outside its module boundary | Add the entity's module to `allowedDependencies`, or move the entity |
+| AX401, AX402 | warning | Entity / capability not assigned to any module | Add it to a module |
+| AX403 | warning | Policy does not govern any valid capability | Point its `capabilities` at existing capabilities, or remove the policy |
+| AX404 | warning | Invariant references a non-existent entity | Define the entity or fix the invariant's `entity` |
+| AX501 | warning | A `generated` safe-edit zone has no file in the generated manifest | Rebuild, or fix the zone `path` |
+| AX502 | warning | Safe-edit zone and generated manifest disagree on a file's zone | Align the zone declaration with the manifest |
+| AX602 | error | Module lists itself in `allowedDependencies` | Remove the self-reference |
+| AX701 | error | Two capabilities resolve to the same method and path, or one shadows `GET /health` / `GET /_sysmara/routes` | Give one an explicit `route` |
+| AX702 | warning | A policy condition reads `resource.*` where no record is loaded (create/list, no `:id`, relation path) | Use `input.*`/`query.*`/`actor.*`, add `:id` to the route, or store the value on the entity |
 
 ### Step 11: Implement Capability Logic
 
@@ -439,13 +477,14 @@ Either way, every capability is served at the route from the verb → route tabl
 npx sysmara start            # --port <n>, --host <h>, --no-schema
 ```
 
-**Option B — the generated app: `app/server.ts`.** `sysmara build` writes `app/server.ts`. It registers your handlers from `app/capabilities/` at the same routes:
+**Option B — the generated app: `app/server.ts`.** `sysmara build` writes `app/server.ts`. It registers your handlers from `app/capabilities/` at the same routes. The generated project compiles it with `tsc` and runs the output:
 
 ```bash
-npx tsx app/server.ts
+npm run build    # sysmara build && tsc -p tsconfig.json → dist/app/server.js
+npm start        # NODE_ENV=production node dist/app/server.js
 ```
 
-Both identify the caller from the `X-Actor-Id` and `X-Actor-Roles` (comma-separated) headers, via `headerActorExtractor` from `@sysmara/core`. Without them the caller is `anonymous` with no roles. These headers are trusted as sent, so for production pass your own `actorExtractor` to `SysmaraServer` (e.g. one that verifies a JWT).
+Both identify the caller from the `X-Actor-Id` and `X-Actor-Roles` (comma-separated) headers, via `headerActorExtractor` from `@sysmara/core`. Without them the caller is `anonymous` with no roles. These headers are client-supplied and trusted as sent: any caller can claim any id and role. Use `sysmara start` for development or behind a trusted network; for production put an authenticating proxy in front (which sets the headers and strips client-sent ones) or pass your own `actorExtractor` to `SysmaraServer` (e.g. one that verifies a JWT).
 
 Verify:
 
@@ -513,26 +552,36 @@ Capability input/output fields: `string`, `number`, `boolean`, `date`, `object`,
 ## Quick Reference: All CLI Commands
 
 ```bash
-sysmara init [--db postgresql|mysql|sqlite] [--orm sysmara-orm|prisma|drizzle|typeorm]
-                                     # Create project with DB, Docker, and env files
-sysmara validate                      # Validate all specs
-sysmara build                         # Full build pipeline
+sysmara init [--db postgresql|mysql|sqlite] [--orm sysmara-orm|prisma|drizzle|typeorm] [--no-implement]
+                                      # Create project with DB, Docker, and env files
+                                      # (--db also accepts pg and postgres for postgresql;
+                                      #  --no-implement: TODO stubs now and in npm build scripts)
+sysmara validate                      # Parse + cross-validate all specs
+sysmara build [--no-implement]        # Full build pipeline (working handlers by default)
+sysmara scaffold                      # Write missing app/ files as TODO stubs
 sysmara start [--port n] [--host h] [--no-schema]
                                       # Serve all capabilities (auto-wired, policies enforced)
 sysmara compile                       # Compile capabilities only
 sysmara graph                         # Generate system graph + map
 sysmara doctor                        # Comprehensive health check (includes diagnostics)
-sysmara add <type> <name>             # Add a spec stub
-sysmara explain <type> <name>         # Deep-dive explanation
-sysmara impact <type> <name>          # Impact analysis
+sysmara add <type> <name>             # Add a spec stub (entity|capability|policy|invariant|module|flow)
+sysmara explain <type> <name>         # Deep-dive explanation (capability|invariant|module)
+sysmara impact <type> <name>          # Impact analysis (capability|entity)
 sysmara check boundaries              # Module boundary check
+sysmara plan create <title>           # Create a change plan skeleton
+sysmara plan show <file>              # Display a change plan
 sysmara flow list                     # List all flows
 sysmara flow validate <name>          # Validate a flow
 sysmara flow run <name> --input <json> # Execute a flow
-sysmara db generate                   # Generate DB schema
-sysmara db migrate                    # Create migration
-sysmara db status                     # Show DB status
+sysmara flow log                      # Show the flow execution log summary
+sysmara db generate                   # Generate DB schema files
+sysmara db migrate                    # Write a baseline migration (SQL + impact plan)
+sysmara db status                     # Show configured adapter/provider and registered adapters
+sysmara help                          # Show help (--help / -h after any command also shows it)
+sysmara --version                     # Show the CLI version (-v)
 ```
+
+Add `--json` to most commands for machine-readable output. Flags a command does not accept are reported as a warning and ignored.
 
 ## Example: Full Bootstrap from One Prompt
 
