@@ -5,6 +5,8 @@ import {
   normalizeOrmAdapter,
   parseFlags,
   parsePortFlag,
+  resolveInvocation,
+  unknownFlags,
 } from '../../src/cli/args.js';
 
 describe('normalizeDbProvider', () => {
@@ -75,6 +77,56 @@ describe('parseFlags', () => {
   });
 });
 
+describe('resolveInvocation (--help / --version / unknown flags)', () => {
+  it.each([
+    [[]],
+    [['help']],
+    [['--help']],
+    [['-h']],
+    [['build', '--help']],
+    [['build', '-h']],
+    [['init', '--db', 'sqlite', '--help']],
+    [['--json', 'start', '--port', '3000', '-h']],
+    [['flow', 'run', 'x', '--help', '--input', '{}']],
+  ])('%j prints help and never runs the command', (args) => {
+    expect(resolveInvocation(args)).toEqual({ kind: 'help' });
+  });
+
+  it.each([[['--version']], [['-v']], [['build', '--version']]])('%j prints the version', (args) => {
+    expect(resolveInvocation(args)).toEqual({ kind: 'version' });
+  });
+
+  it('dispatches a command with its parsed args and no warnings for known flags', () => {
+    expect(resolveInvocation(['init', '--db', 'pg', '--no-implement', '--json'])).toEqual({
+      kind: 'command',
+      parsed: { positional: ['init'], json: true, flags: { db: 'pg', 'no-implement': 'true' } },
+      warnings: [],
+    });
+    for (const args of [['start', '--port=0', '--host', 'h', '--no-schema'], ['flow', 'run', 'f', '--input', '{"a":1}']]) {
+      expect(resolveInvocation(args)).toMatchObject({ kind: 'command', warnings: [] });
+    }
+  });
+
+  it('warns about unknown flags (they are ignored, documented legacy usage keeps working)', () => {
+    const inv = resolveInvocation(['validate', '--spec-dir', 'x/system', '--verbose']);
+    expect(inv.kind).toBe('command');
+    expect(inv.kind === 'command' ? inv.warnings : []).toEqual([
+      'Unknown option --spec-dir for "validate" (ignored). Run "sysmara help" for usage.',
+      'Unknown option --verbose for "validate" (ignored). Run "sysmara help" for usage.',
+    ]);
+  });
+
+  it('unknownFlags lists flags a command does not accept', () => {
+    expect(unknownFlags('build', { 'no-implement': 'true', db: 'pg' })).toEqual(['db']);
+    expect(unknownFlags('init', { db: 'pg', orm: 'prisma', 'no-implement': 'true' })).toEqual([]);
+    expect(unknownFlags(undefined, { x: '1' })).toEqual(['x']);
+  });
+
+  it('keeps a trailing valueless flag instead of dropping it silently', () => {
+    expect(parseFlags(['build', '--verbose']).flags).toEqual({ verbose: 'true' });
+  });
+});
+
 describe('formatHelp', () => {
   const help = formatHelp('1.2.3');
 
@@ -85,6 +137,10 @@ describe('formatHelp', () => {
   it('documents the accepted --db values', () => {
     expect(help).toContain('init [--db <postgresql|mysql|sqlite>]');
     expect(help).not.toContain('<pg|mysql|sqlite>');
+  });
+
+  it('mentions that --help works after any command', () => {
+    expect(help).toMatch(/--help, -h\s+Show this help \(also after any command; the command is not run\)/);
   });
 
   it('documents build --no-implement', () => {

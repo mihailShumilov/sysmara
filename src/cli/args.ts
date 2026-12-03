@@ -41,12 +41,69 @@ export function parseFlags(args: string[]): ParsedArgs {
     } else if (arg.startsWith('--') && next !== undefined && !next.startsWith('--')) {
       flags[arg.slice(2)] = next;
       i++;
-    } else if (!arg.startsWith('--')) {
+    } else if (arg.startsWith('--')) {
+      // A valueless flag (last argument, or followed by another flag)
+      flags[arg.slice(2)] = 'true';
+    } else {
       positional.push(arg);
     }
   }
 
   return { positional, json, flags };
+}
+
+/** Flags each command reads (besides the global `--json`). */
+const COMMAND_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  init: ['db', 'orm', 'no-implement'],
+  build: ['no-implement'],
+  start: ['port', 'host', 'no-schema'],
+  flow: ['input'],
+};
+
+/**
+ * Lists the flags in `flags` that `command` does not accept.
+ *
+ * @param command - The command name (first positional), if any.
+ * @param flags - Parsed flags (without `--json`).
+ * @returns Unknown flag names, in the order given.
+ */
+export function unknownFlags(command: string | undefined, flags: Record<string, string>): string[] {
+  const accepted = new Set(command === undefined ? [] : (COMMAND_FLAGS[command] ?? []));
+  return Object.keys(flags).filter((flag) => !accepted.has(flag));
+}
+
+/** What the CLI entry point should do with its raw arguments. */
+export type Invocation =
+  | { kind: 'help' }
+  | { kind: 'version' }
+  | { kind: 'command'; parsed: ParsedArgs; warnings: string[] };
+
+/**
+ * Decides what a raw argument list asks for, before any command runs.
+ *
+ * `--help`/`-h` anywhere (or no arguments, or `help`) prints help and never
+ * runs a command; `--version`/`-v` anywhere prints the version. Otherwise the
+ * arguments are parsed and every flag the command does not accept yields a
+ * warning — unknown flags are ignored rather than rejected so older scripts
+ * (e.g. `--spec-dir`, `--config`) keep running.
+ *
+ * @param rawArgs - Arguments after the node/script prefix.
+ * @returns The invocation to perform.
+ */
+export function resolveInvocation(rawArgs: string[]): Invocation {
+  const first = rawArgs.find((arg) => arg !== '--json');
+  if (first === undefined || first === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    return { kind: 'help' };
+  }
+  if (rawArgs.includes('--version') || rawArgs.includes('-v')) {
+    return { kind: 'version' };
+  }
+  const parsed = parseFlags(rawArgs);
+  const command = parsed.positional[0];
+  const warnings = unknownFlags(command, parsed.flags).map(
+    (flag) => `Unknown option --${flag} for "${command ?? ''}" (ignored). Run "sysmara help" for usage.`,
+  );
+  return { kind: 'command', parsed, warnings };
 }
 
 /** Accepted `--db` spellings mapped to their canonical provider. */
@@ -155,6 +212,7 @@ Commands:
 
 Options:
   --json                       Output in JSON format (where supported)
+  --help, -h                   Show this help (also after any command; the command is not run)
   --version, -v                Show version`;
   return help.trim();
 }

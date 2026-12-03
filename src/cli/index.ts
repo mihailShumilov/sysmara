@@ -3,7 +3,12 @@
  * @module cli
  * Entry point for the `sysmara` CLI. Parses command-line arguments, resolves
  * project configuration, and dispatches to the appropriate sub-command handler
- * (init, add, validate, build, graph, compile, doctor, check, explain, impact, plan).
+ * (init, add, validate, build, graph, compile, doctor, check, explain, impact,
+ * plan, db, scaffold, start, flow).
+ *
+ * `--help`/`-h` anywhere prints help without running the command;
+ * `--version`/`-v` anywhere prints the version. Flags a command does not
+ * accept are reported as warnings on stderr and ignored.
  *
  * Command modules and the config loader are imported on demand, so `--version`
  * and `--help` load only this file and its argument helpers.
@@ -12,7 +17,7 @@
 import * as path from 'node:path';
 import * as process from 'node:process';
 import type { SysmaraConfig } from '../types/index.js';
-import { formatHelp, normalizeDbProvider, normalizeOrmAdapter, parseFlags } from './args.js';
+import { formatHelp, normalizeDbProvider, normalizeOrmAdapter, resolveInvocation } from './args.js';
 import { readPackageVersion } from './version.js';
 
 /** Current CLI version string (read from package.json), displayed by `--version`. */
@@ -38,21 +43,23 @@ async function loadConfig(cwd: string): Promise<SysmaraConfig> {
  * appropriate sub-command handler. Exits with code 1 on unknown commands or errors.
  */
 async function main(): Promise<void> {
-  const rawArgs = process.argv.slice(2);
-  const command = rawArgs[0];
+  const invocation = resolveInvocation(process.argv.slice(2));
 
-  if (!command || command === 'help' || command === '--help' || command === '-h') {
+  if (invocation.kind === 'help') {
     printHelp();
     process.exit(0);
   }
 
-  if (command === '--version' || command === '-v') {
+  if (invocation.kind === 'version') {
     console.log(`sysmara v${VERSION}`);
     process.exit(0);
   }
 
   const cwd = process.cwd();
-  const { positional, json: jsonMode, flags } = parseFlags(rawArgs);
+  const { positional, json: jsonMode, flags } = invocation.parsed;
+  for (const warning of invocation.warnings) {
+    console.error(`Warning: ${warning}`);
+  }
 
   try {
     switch (positional[0]) {
@@ -220,8 +227,7 @@ async function main(): Promise<void> {
           await (await import('./commands/flow.js')).commandFlowValidate(cwd, name, config, jsonMode);
         } else if (subcommand === 'run') {
           const name = positional[2];
-          const inputIdx = rawArgs.indexOf('--input');
-          const inputJson = inputIdx !== -1 ? rawArgs[inputIdx + 1] : undefined;
+          const inputJson = flags.input;
           if (!name || !inputJson) {
             console.error('Usage: sysmara flow run <name> --input <json>');
             process.exit(1);
