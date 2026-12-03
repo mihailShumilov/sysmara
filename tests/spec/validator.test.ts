@@ -1,5 +1,6 @@
 import type { SystemSpecs } from '../../src/types/index.js';
 import { crossValidate } from '../../src/spec/validator.js';
+import { must } from '../helpers/assert.js';
 
 // ── Helpers ──
 
@@ -92,117 +93,117 @@ describe('crossValidate', () => {
 
   it('reports error when capability references undefined entity', () => {
     const specs = minimalValidSpecs();
-    specs.capabilities[0]!.entities = ['NonExistentEntity'];
+    must(specs.capabilities[0]).entities = ['NonExistentEntity'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_ENTITY_REF' && d.source === 'capability:CreateUser',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('NonExistentEntity');
-    expect(errors[0]!.severity).toBe('error');
+    expect(errors[0]?.message).toContain('NonExistentEntity');
+    expect(errors[0]?.severity).toBe('error');
   });
 
   // ── Capability referencing undefined policy ──
 
   it('reports error when capability references undefined policy', () => {
     const specs = minimalValidSpecs();
-    specs.capabilities[0]!.policies = ['GhostPolicy'];
+    must(specs.capabilities[0]).policies = ['GhostPolicy'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_POLICY_REF' && d.source === 'capability:CreateUser',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostPolicy');
-    expect(errors[0]!.severity).toBe('error');
+    expect(errors[0]?.message).toContain('GhostPolicy');
+    expect(errors[0]?.severity).toBe('error');
   });
 
   // ── Capability referencing undefined invariant ──
 
   it('reports error when capability references undefined invariant', () => {
     const specs = minimalValidSpecs();
-    specs.capabilities[0]!.invariants = ['GhostInvariant'];
+    must(specs.capabilities[0]).invariants = ['GhostInvariant'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_INVARIANT_REF' && d.source === 'capability:CreateUser',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostInvariant');
-    expect(errors[0]!.severity).toBe('error');
+    expect(errors[0]?.message).toContain('GhostInvariant');
+    expect(errors[0]?.severity).toBe('error');
   });
 
   // ── Capability referencing undefined module ──
 
   it('reports error when capability references undefined module', () => {
     const specs = minimalValidSpecs();
-    specs.capabilities[0]!.module = 'nonexistent-module';
+    must(specs.capabilities[0]).module = 'nonexistent-module';
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_MODULE_REF' && d.source === 'capability:CreateUser',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('nonexistent-module');
+    expect(errors[0]?.message).toContain('nonexistent-module');
   });
 
   // ── Policy referencing undefined capability ──
 
   it('reports error when policy references undefined capability', () => {
     const specs = minimalValidSpecs();
-    specs.policies[0]!.capabilities = ['GhostCapability'];
+    must(specs.policies[0]).capabilities = ['GhostCapability'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_CAPABILITY_REF' && d.source === 'policy:AdminOnly',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostCapability');
-    expect(errors[0]!.severity).toBe('error');
+    expect(errors[0]?.message).toContain('GhostCapability');
+    expect(errors[0]?.severity).toBe('error');
   });
 
   // ── Invariant referencing undefined entity ──
 
   it('reports error when invariant references undefined entity', () => {
     const specs = minimalValidSpecs();
-    specs.invariants[0]!.entity = 'GhostEntity';
+    must(specs.invariants[0]).entity = 'GhostEntity';
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_ENTITY_REF' && d.source === 'invariant:UniqueEmail',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostEntity');
-    expect(errors[0]!.severity).toBe('error');
+    expect(errors[0]?.message).toContain('GhostEntity');
+    expect(errors[0]?.severity).toBe('error');
   });
 
   // ── Module referencing undefined entity ──
 
   it('reports error when module references undefined entity', () => {
     const specs = minimalValidSpecs();
-    specs.modules[0]!.entities = ['User', 'GhostEntity'];
+    must(specs.modules[0]).entities = ['User', 'GhostEntity'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_ENTITY_REF' && d.source === 'module:auth',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostEntity');
+    expect(errors[0]?.message).toContain('GhostEntity');
   });
 
   // ── Module referencing undefined capability ──
 
   it('reports error when module references undefined capability', () => {
     const specs = minimalValidSpecs();
-    specs.modules[0]!.capabilities = ['CreateUser', 'GhostCapability'];
+    must(specs.modules[0]).capabilities = ['CreateUser', 'GhostCapability'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_CAPABILITY_REF' && d.source === 'module:auth',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostCapability');
+    expect(errors[0]?.message).toContain('GhostCapability');
   });
 
   // ── Module dependency cycle detection ──
@@ -239,8 +240,8 @@ describe('crossValidate', () => {
     const diagnostics = crossValidate(specs);
     const cycleErrors = diagnostics.filter((d) => d.code === 'MODULE_DEPENDENCY_CYCLE');
     expect(cycleErrors.length).toBeGreaterThanOrEqual(1);
-    expect(cycleErrors[0]!.severity).toBe('error');
-    expect(cycleErrors[0]!.message).toContain('cycle');
+    expect(cycleErrors[0]?.severity).toBe('error');
+    expect(cycleErrors[0]?.message).toContain('cycle');
   });
 
   it('does not report cycles for acyclic dependencies', () => {
@@ -312,7 +313,7 @@ describe('crossValidate', () => {
       (d) => d.code === 'ORPHAN_ENTITY' && d.message.includes('OrphanEntity'),
     );
     expect(orphans.length).toBeGreaterThanOrEqual(1);
-    expect(orphans[0]!.severity).toBe('warning');
+    expect(orphans[0]?.severity).toBe('warning');
   });
 
   it('does not warn about entities that are listed in a module', () => {
@@ -345,7 +346,7 @@ describe('crossValidate', () => {
       (d) => d.code === 'ORPHAN_CAPABILITY' && d.message.includes('OrphanCap'),
     );
     expect(orphans.length).toBeGreaterThanOrEqual(1);
-    expect(orphans[0]!.severity).toBe('warning');
+    expect(orphans[0]?.severity).toBe('warning');
   });
 
   it('does not warn about capabilities listed in a module', () => {
@@ -361,32 +362,32 @@ describe('crossValidate', () => {
 
   it('reports error for duplicate entity names', () => {
     const specs = minimalValidSpecs();
-    specs.entities.push({ ...specs.entities[0]! });
+    specs.entities.push({ ...must(specs.entities[0]) });
 
     const diagnostics = crossValidate(specs);
     const dupes = diagnostics.filter(
       (d) => d.code === 'DUPLICATE_NAME' && d.message.includes('entity'),
     );
     expect(dupes.length).toBeGreaterThanOrEqual(1);
-    expect(dupes[0]!.severity).toBe('error');
-    expect(dupes[0]!.message).toContain('User');
+    expect(dupes[0]?.severity).toBe('error');
+    expect(dupes[0]?.message).toContain('User');
   });
 
   it('reports error for duplicate capability names', () => {
     const specs = minimalValidSpecs();
-    specs.capabilities.push({ ...specs.capabilities[0]! });
+    specs.capabilities.push({ ...must(specs.capabilities[0]) });
 
     const diagnostics = crossValidate(specs);
     const dupes = diagnostics.filter(
       (d) => d.code === 'DUPLICATE_NAME' && d.message.includes('capability'),
     );
     expect(dupes.length).toBeGreaterThanOrEqual(1);
-    expect(dupes[0]!.severity).toBe('error');
+    expect(dupes[0]?.severity).toBe('error');
   });
 
   it('reports error for duplicate policy names', () => {
     const specs = minimalValidSpecs();
-    specs.policies.push({ ...specs.policies[0]! });
+    specs.policies.push({ ...must(specs.policies[0]) });
 
     const diagnostics = crossValidate(specs);
     const dupes = diagnostics.filter(
@@ -397,7 +398,7 @@ describe('crossValidate', () => {
 
   it('reports error for duplicate invariant names', () => {
     const specs = minimalValidSpecs();
-    specs.invariants.push({ ...specs.invariants[0]! });
+    specs.invariants.push({ ...must(specs.invariants[0]) });
 
     const diagnostics = crossValidate(specs);
     const dupes = diagnostics.filter(
@@ -408,7 +409,7 @@ describe('crossValidate', () => {
 
   it('reports error for duplicate module names', () => {
     const specs = minimalValidSpecs();
-    specs.modules.push({ ...specs.modules[0]! });
+    specs.modules.push({ ...must(specs.modules[0]) });
 
     const diagnostics = crossValidate(specs);
     const dupes = diagnostics.filter(
@@ -447,28 +448,28 @@ describe('crossValidate', () => {
 
   it('reports error when entity references undefined module', () => {
     const specs = minimalValidSpecs();
-    specs.entities[0]!.module = 'nonexistent';
+    must(specs.entities[0]).module = 'nonexistent';
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_MODULE_REF' && d.source === 'entity:User',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('nonexistent');
+    expect(errors[0]?.message).toContain('nonexistent');
   });
 
   // ── Entity invariant reference ──
 
   it('reports error when entity references undefined invariant', () => {
     const specs = minimalValidSpecs();
-    specs.entities[0]!.invariants = ['GhostInvariant'];
+    must(specs.entities[0]).invariants = ['GhostInvariant'];
 
     const diagnostics = crossValidate(specs);
     const errors = diagnostics.filter(
       (d) => d.code === 'UNRESOLVED_INVARIANT_REF' && d.source === 'entity:User',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('GhostInvariant');
+    expect(errors[0]?.message).toContain('GhostInvariant');
   });
 
   // ── Flow reference checks ──
@@ -490,7 +491,7 @@ describe('crossValidate', () => {
       (d) => d.code === 'UNRESOLVED_CAPABILITY_REF' && d.source === 'flow:TestFlow',
     );
     expect(errors.length).toBeGreaterThanOrEqual(1);
-    expect(errors[0]!.message).toContain('NonExistentCapability');
+    expect(errors[0]?.message).toContain('NonExistentCapability');
   });
 
   it('reports error when flow references undefined module', () => {
@@ -538,9 +539,9 @@ describe('crossValidate', () => {
     const diagnostics = crossValidate(specs);
     const violations = diagnostics.filter((d) => d.code === 'FORBIDDEN_DEPENDENCY_VIOLATION');
     expect(violations.length).toBeGreaterThanOrEqual(1);
-    expect(violations[0]!.severity).toBe('error');
-    expect(violations[0]!.message).toContain('allowedDependencies');
-    expect(violations[0]!.message).toContain('forbiddenDependencies');
+    expect(violations[0]?.severity).toBe('error');
+    expect(violations[0]?.message).toContain('allowedDependencies');
+    expect(violations[0]?.message).toContain('forbiddenDependencies');
   });
 
   // ── Module allowed dependency referencing undefined module ──

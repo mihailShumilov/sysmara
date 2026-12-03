@@ -137,8 +137,8 @@ describe('parseSpecFile', () => {
     const { data, diagnostics } = await parseSpecFile(filePath, entitySpecSchema);
     expect(diagnostics).toHaveLength(0);
     expect(data).not.toBeNull();
-    expect(data!.name).toBe('User');
-    expect(data!.fields).toHaveLength(2);
+    expect(data?.name).toBe('User');
+    expect(data?.fields).toHaveLength(2);
   });
 
   it('returns error diagnostic for nonexistent file', async () => {
@@ -147,8 +147,8 @@ describe('parseSpecFile', () => {
 
     expect(data).toBeNull();
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]!.code).toBe('SPEC_FILE_READ_ERROR');
-    expect(diagnostics[0]!.severity).toBe('error');
+    expect(diagnostics[0]?.code).toBe('SPEC_FILE_READ_ERROR');
+    expect(diagnostics[0]?.severity).toBe('error');
   });
 
   it('returns error diagnostic for invalid YAML syntax', async () => {
@@ -172,8 +172,8 @@ describe('parseSpecFile', () => {
     const { data, diagnostics } = await parseSpecFile(filePath, entitySpecSchema);
     expect(data).toBeNull();
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]!.code).toBe('SPEC_EMPTY_FILE');
-    expect(diagnostics[0]!.severity).toBe('warning');
+    expect(diagnostics[0]?.code).toBe('SPEC_EMPTY_FILE');
+    expect(diagnostics[0]?.severity).toBe('warning');
   });
 
   it('returns validation error for YAML that does not match schema', async () => {
@@ -183,8 +183,8 @@ describe('parseSpecFile', () => {
     const { data, diagnostics } = await parseSpecFile(filePath, entitySpecSchema);
     expect(data).toBeNull();
     expect(diagnostics.length).toBeGreaterThan(0);
-    expect(diagnostics[0]!.code).toBe('SPEC_VALIDATION_ERROR');
-    expect(diagnostics[0]!.severity).toBe('error');
+    expect(diagnostics[0]?.code).toBe('SPEC_VALIDATION_ERROR');
+    expect(diagnostics[0]?.severity).toBe('error');
   });
 
   it('includes path info in validation error diagnostics', async () => {
@@ -229,14 +229,14 @@ describe('parseSpecDirectory', () => {
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors).toHaveLength(0);
     expect(specs).not.toBeNull();
-    expect(specs!.entities).toHaveLength(1);
-    expect(specs!.capabilities).toHaveLength(1);
-    expect(specs!.policies).toHaveLength(1);
-    expect(specs!.invariants).toHaveLength(1);
-    expect(specs!.modules).toHaveLength(1);
-    expect(specs!.flows).toHaveLength(1);
-    expect(specs!.safeEditZones).toHaveLength(1);
-    expect(specs!.glossary).toHaveLength(1);
+    expect(specs?.entities).toHaveLength(1);
+    expect(specs?.capabilities).toHaveLength(1);
+    expect(specs?.policies).toHaveLength(1);
+    expect(specs?.invariants).toHaveLength(1);
+    expect(specs?.modules).toHaveLength(1);
+    expect(specs?.flows).toHaveLength(1);
+    expect(specs?.safeEditZones).toHaveLength(1);
+    expect(specs?.glossary).toHaveLength(1);
   });
 
   it('handles missing spec files gracefully (returns empty arrays)', async () => {
@@ -246,14 +246,14 @@ describe('parseSpecDirectory', () => {
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors).toHaveLength(0);
     expect(specs).not.toBeNull();
-    expect(specs!.entities).toHaveLength(0);
-    expect(specs!.capabilities).toHaveLength(0);
-    expect(specs!.policies).toHaveLength(0);
-    expect(specs!.invariants).toHaveLength(0);
-    expect(specs!.modules).toHaveLength(0);
-    expect(specs!.flows).toHaveLength(0);
-    expect(specs!.safeEditZones).toHaveLength(0);
-    expect(specs!.glossary).toHaveLength(0);
+    expect(specs?.entities).toHaveLength(0);
+    expect(specs?.capabilities).toHaveLength(0);
+    expect(specs?.policies).toHaveLength(0);
+    expect(specs?.invariants).toHaveLength(0);
+    expect(specs?.modules).toHaveLength(0);
+    expect(specs?.flows).toHaveLength(0);
+    expect(specs?.safeEditZones).toHaveLength(0);
+    expect(specs?.glossary).toHaveLength(0);
   });
 
   it('returns error when spec directory does not exist', async () => {
@@ -261,7 +261,7 @@ describe('parseSpecDirectory', () => {
 
     expect(specs).toBeNull();
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]!.code).toBe('SPEC_DIR_NOT_FOUND');
+    expect(diagnostics[0]?.code).toBe('SPEC_DIR_NOT_FOUND');
   });
 
   it('returns error when path is a file not a directory', async () => {
@@ -272,7 +272,7 @@ describe('parseSpecDirectory', () => {
 
     expect(specs).toBeNull();
     expect(diagnostics).toHaveLength(1);
-    expect(diagnostics[0]!.code).toBe('SPEC_DIR_NOT_DIRECTORY');
+    expect(diagnostics[0]?.code).toBe('SPEC_DIR_NOT_DIRECTORY');
   });
 
   it('returns null specs when a spec file has invalid YAML', async () => {
@@ -309,8 +309,8 @@ describe('parseSpecDirectory', () => {
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors).toHaveLength(0);
     expect(specs).not.toBeNull();
-    expect(specs!.entities).toHaveLength(2);
-    expect(specs!.entities.map((e) => e.name).sort()).toEqual(['Account', 'User']);
+    expect(specs?.entities).toHaveLength(2);
+    expect(specs?.entities.map((e) => e.name).sort()).toEqual(['Account', 'User']);
   });
 
   it('skips non-YAML files in spec directories', async () => {
@@ -325,7 +325,7 @@ describe('parseSpecDirectory', () => {
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors).toHaveLength(0);
     expect(specs).not.toBeNull();
-    expect(specs!.entities).toHaveLength(1);
+    expect(specs?.entities).toHaveLength(1);
   });
 
   it('prefers single file over directory when both exist', async () => {
@@ -342,8 +342,8 @@ describe('parseSpecDirectory', () => {
     expect(errors).toHaveLength(0);
     expect(specs).not.toBeNull();
     // Single file should be preferred
-    expect(specs!.entities).toHaveLength(1);
-    expect(specs!.entities[0]!.name).toBe('FromFile');
+    expect(specs?.entities).toHaveLength(1);
+    expect(specs?.entities[0]?.name).toBe('FromFile');
   });
 
   it('unwraps a single file whose items sit under a top-level key', async () => {
@@ -402,6 +402,6 @@ describe('parseSpecDirectory', () => {
     const errors = diagnostics.filter((d) => d.severity === 'error');
     expect(errors).toHaveLength(0);
     expect(specs).not.toBeNull();
-    expect(specs!.entities).toHaveLength(1);
+    expect(specs?.entities).toHaveLength(1);
   });
 });

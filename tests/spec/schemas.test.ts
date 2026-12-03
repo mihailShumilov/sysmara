@@ -13,7 +13,7 @@ import {
   safeEditZoneSpecSchema,
   glossaryTermSchema,
 } from '../../src/spec/schemas.js';
-import { omit } from '../helpers/assert.js';
+import { must, omit } from '../helpers/assert.js';
 
 // ── Helpers ──
 
@@ -208,7 +208,7 @@ describe('entitySpecSchema', () => {
 
   it('accepts entity with field constraints', () => {
     const entity = validEntity();
-    entity.fields[0]!.constraints = [{ type: 'minLength', value: 1 }];
+    must(entity.fields[0]).constraints = [{ type: 'minLength', value: 1 }];
     const result = entitySpecSchema.safeParse(entity);
     expect(result.success).toBe(true);
   });

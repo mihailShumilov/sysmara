@@ -16,7 +16,5 @@ export function must<T>(value: T | null | undefined, what = 'value'): T {
 
 /** Returns a shallow copy of `obj` without `key`. */
 export function omit<T extends object, K extends keyof T>(obj: T, key: K): Omit<T, K> {
-  const copy: Partial<T> = { ...obj };
-  delete copy[key];
-  return copy as Omit<T, K>;
+  return Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key)) as Omit<T, K>;
 }
