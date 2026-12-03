@@ -562,7 +562,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeOptionalRecord, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord, associationRecordId, ValidationError } from '@sysmara/core';",
         "import type { UntagPostInput, UntagPostOutput } from '../generated/routes/untag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
@@ -579,10 +579,9 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Remove association record from post_tag
         const repo = orm.repository<PostTag>('post_tag', 'untag_post');
-        const fields = (ctx.body ?? {}) as Record<string, unknown>;
-        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+        const id = associationRecordId(ctx, false);
         if (!id) {
-          throw new ValidationError('Missing required field: id');
+          throw new ValidationError('Missing required field: id', { field: 'id' });
         }
         await repo.delete(id);
 

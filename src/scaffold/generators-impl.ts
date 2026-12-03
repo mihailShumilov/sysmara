@@ -128,12 +128,11 @@ export function generateCapabilityImpl(
     .map((e) => `import type { ${toPascalCase(e)} } from '../entities/${e}.js';\n`)
     .join('');
 
-  // Resolve the record id from the body or the route params; reject a missing id
-  // with ValidationError (HTTP 400) instead of crashing on an absent body.
-  const resolveIdCode = `  const fields = (ctx.body ?? {}) as Record<string, unknown>;
-  const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
+  // The association row to delete is named by the body id (the route :id names the
+  // owning target), exactly as in the auto-wired handler; a missing id is a 400.
+  const resolveIdCode = `  const id = associationRecordId(ctx, ${String(associationEntity === primaryEntity)});
   if (!id) {
-    throw new ValidationError('Missing required field: id');
+    throw new ValidationError('Missing required field: id', { field: 'id' });
   }
 `;
 
@@ -277,6 +276,9 @@ ${resolveIdCode}  await repo.delete(id);
     coreImports.push(authorizeImport);
   } else if (capability.policies.length > 0) {
     coreImports.push('enforcePolicies', 'policyContextFor');
+  }
+  if (op === 'dissociate') {
+    coreImports.push('associationRecordId');
   }
   if (op === 'list' || op === 'dissociate') {
     coreImports.push('ValidationError');

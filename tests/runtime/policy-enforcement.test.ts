@@ -8,6 +8,7 @@ import {
   authorizeRecord,
   authorizeOptionalRecord,
   targetRecordId,
+  associationRecordId,
   targetsExistingRecord,
 } from '../../src/runtime/policy-enforcement.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../src/runtime/errors.js';
@@ -335,6 +336,26 @@ describe('root exports', () => {
     expect(root.policyPermits).toBe(policyPermits);
     expect(root.policyContextFor).toBe(policyContextFor);
     expect(root.authorizeRecord).toBe(authorizeRecord);
+    expect(root.associationRecordId).toBe(associationRecordId);
     expect(root.authorizeOptionalRecord).toBe(authorizeOptionalRecord);
+  });
+});
+
+describe('associationRecordId', () => {
+  function ctxWith(params: Record<string, string>, body: unknown): HandlerContext {
+    return { params, query: {}, body, actor: actor(), capability: 'untag_post' };
+  }
+
+  it('uses the body id, never the :id target, when the association is a separate entity', () => {
+    expect(associationRecordId(ctxWith({ id: 'p1' }, { id: 'pt1' }))).toBe('pt1');
+    expect(associationRecordId(ctxWith({ id: 'p1' }, {}))).toBeUndefined();
+    expect(associationRecordId(ctxWith({ id: 'p1' }, { id: '' }))).toBeUndefined();
+    expect(associationRecordId(ctxWith({ id: 'p1' }, null))).toBeUndefined();
+  });
+
+  it('falls back to :id when the association entity is the target itself', () => {
+    expect(associationRecordId(ctxWith({ id: 'pt1' }, {}), true)).toBe('pt1');
+    expect(associationRecordId(ctxWith({ id: 'pt1' }, { id: 'pt2' }), true)).toBe('pt2');
+    expect(associationRecordId(ctxWith({}, {}), true)).toBeUndefined();
   });
 });

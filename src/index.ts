@@ -73,6 +73,7 @@ export {
   authorizeRecord,
   authorizeOptionalRecord,
   targetRecordId,
+  associationRecordId,
   targetsExistingRecord,
   conditionResourcePaths,
   createCapabilityHandler,

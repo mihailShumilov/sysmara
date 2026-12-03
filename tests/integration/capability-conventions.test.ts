@@ -187,7 +187,8 @@ async function handlerCalls(cap: CapabilitySpec, specs: SystemSpecs): Promise<st
   const ctx: HandlerContext = {
     params: { id: '1' },
     query: {},
-    body: {},
+    // `id` in the body names the association row a dissociate removes.
+    body: { id: '1' },
     actor: { id: 'tester', roles: [], attributes: {} },
     capability: cap.name,
   };

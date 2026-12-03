@@ -13,6 +13,7 @@ import { resolveCapability } from '../model/capability-semantics.js';
 import type { CapabilityRoute } from '../model/capability-semantics.js';
 import { ValidationError } from './errors.js';
 import {
+  associationRecordId,
   authorizeOptionalRecord,
   authorizeRecord,
   enforcePolicies,
@@ -203,10 +204,9 @@ export function createCapabilityHandler(
       }
       case 'transition': {
         const { id } = await authorizeRecord(policies, ctx, find, target);
+        // A transition sets only its field; other body fields are ignored (use an update capability for edits).
         const transition = resolved.transition ?? { field: 'status', to: 'updated' };
-        const extraData: Record<string, unknown> = { ...(isRecord(ctx.body) ? ctx.body : {}) };
-        delete extraData.id;
-        const result = await repo.update(id, { ...extraData, [transition.field]: transition.to });
+        const result = await repo.update(id, { [transition.field]: transition.to });
         return result;
       }
       case 'associate': {
@@ -221,8 +221,8 @@ export function createCapabilityHandler(
         await authorizeOptionalRecord(policies, ctx, find, target);
         const assocEntity = cap.entities[1] ?? primaryEntity;
         const assocRepo = orm.repository<Record<string, unknown>>(assocEntity, cap.name);
-        const bodyId = isRecord(ctx.body) && typeof ctx.body.id === 'string' && ctx.body.id !== '' ? ctx.body.id : undefined;
-        const id = ctx.params.id ?? bodyId;
+        // The body id names the association row; :id names the owning target.
+        const id = associationRecordId(ctx, assocEntity === primaryEntity);
         if (!id) {
           throw new ValidationError('Missing required field: id', { field: 'id' });
         }

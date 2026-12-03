@@ -350,6 +350,27 @@ export function targetRecordId(ctx: HandlerContext, operation: CapabilityOperati
   return undefined;
 }
 
+/**
+ * The id of the association record a `dissociate` capability removes: a
+ * non-empty string `id` in the body. The route `:id` names the owning target
+ * record (see {@link targetRecordId}), so it is used only when the association
+ * entity *is* the target entity (a single-entity capability).
+ *
+ * Shared by the auto-wired handlers and generated handlers so both delete the
+ * same row.
+ *
+ * @param ctx - The handler context.
+ * @param associationIsTarget - Whether the association entity is the capability's target entity.
+ * @returns The association record id, or `undefined` when none is given.
+ */
+export function associationRecordId(ctx: HandlerContext, associationIsTarget = false): string | undefined {
+  const body = ctx.body;
+  if (isRecord(body) && typeof body.id === 'string' && body.id !== '') return body.id;
+  if (!associationIsTarget) return undefined;
+  const fromParams = ctx.params.id;
+  return fromParams !== undefined && fromParams !== '' ? fromParams : undefined;
+}
+
 /** Options for {@link authorizeRecord} / {@link authorizeOptionalRecord}. */
 export interface AuthorizeRecordOptions {
   /** The capability operation (decides where the id comes from). */

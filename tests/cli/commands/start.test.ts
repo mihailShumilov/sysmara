@@ -30,6 +30,16 @@ function makeSpecs(): SystemSpecs {
           { name: 'author_id', type: 'string', required: false },
         ],
       },
+      {
+        name: 'post_tag',
+        description: 'A tag on a post',
+        module: 'content',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'post_id', type: 'string', required: false },
+          { name: 'tag_id', type: 'string', required: false },
+        ],
+      },
     ],
     capabilities: [
       { ...base, name: 'create_post', description: 'Create', entities: ['post'], policies: ['editors_can_write'] },
@@ -43,6 +53,9 @@ function makeSpecs(): SystemSpecs {
         ...base, name: 'view_post', description: 'Read unless hidden', entities: ['post'], policies: ['hidden_posts_invisible'],
         operation: 'read', route: { method: 'GET', path: '/posts/:id/view' },
       },
+      { ...base, name: 'tag_post', description: 'Tag', entities: ['post', 'post_tag'], policies: [] },
+      { ...base, name: 'untag_post', description: 'Untag', entities: ['post', 'post_tag'], policies: [] },
+      { ...base, name: 'get_post_tag', description: 'Read a tag link', entities: ['post_tag'], policies: [] },
     ],
     policies: [
       {
@@ -306,5 +319,82 @@ describe('sysmara start matches the generated implement-mode app', () => {
     const startStatus = await callStart(testCase);
     expect(startStatus).toBe(generatedStatus);
     expect(startStatus).toBe(testCase[4]);
+  });
+});
+
+describe('auto-wired and generated handlers agree on data effects', () => {
+  /** Runs one request against `sysmara start` (HTTP). */
+  async function viaStart(method: string, path: string, body: Record<string, unknown>): Promise<number> {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'x-actor-id': 'u1', 'x-actor-roles': 'editor', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return res.status;
+  }
+
+  /** Runs one request against the generated handler. */
+  async function viaGenerated(name: string, method: string, path: string, body: Record<string, unknown>): Promise<number> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    const id = /^\/\w+\/(\w+)/.exec(path)?.[1];
+    try {
+      await handler({
+        params: id ? { id } : {},
+        query: {},
+        body,
+        actor: { id: 'u1', roles: ['editor'], attributes: {} },
+        capability: name,
+        request: { method, path },
+      });
+      return 200;
+    } catch (err) {
+      if (err instanceof SysmaraError) return err.statusCode;
+      throw err;
+    }
+  }
+
+  async function startRecord(path: string): Promise<Record<string, unknown> | null> {
+    const res = await fetch(`${baseUrl}${path}`, { headers: { 'x-actor-roles': 'editor' } });
+    return res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null;
+  }
+
+  it('transitions set only the status field and ignore extra body fields', async () => {
+    await seed();
+    const body = { title: 'Sneaky', author_id: 'u9', status: 'draft' };
+    expect(await viaGenerated('publish_post', 'PATCH', '/posts/p4/publish', body)).toBe(200);
+    expect(await viaStart('PATCH', '/posts/p4/publish', body)).toBe(200);
+
+    const gen = await generatedOrm.repository<Record<string, unknown>>('post', 'get_post').findById('p4');
+    const started = await startRecord('/posts/p4');
+    for (const record of [gen, started]) {
+      expect(record).toMatchObject({ id: 'p4', title: 'Old', author_id: 'u1', status: 'published' });
+    }
+  });
+
+  it('dissociate deletes the association named by the body id, not the :id target', async () => {
+    await seed();
+    const link = { id: 'pt1', post_id: 'p1', tag_id: 't1' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p1/tag', link)).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/tag', link)).toBe(200);
+    // A post_tag row whose id equals the post id must survive: :id names the post.
+    const decoy = { id: 'p1', post_id: 'p1', tag_id: 't2' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p1/tag', decoy)).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/tag', decoy)).toBe(200);
+
+    expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', { id: 'pt1' })).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/untag', { id: 'pt1' })).toBe(200);
+
+    const tags = generatedOrm.repository<Record<string, unknown>>('post_tag', 'get_post_tag');
+    expect(await tags.findById('pt1')).toBeNull();
+    expect(await tags.findById('p1')).not.toBeNull();
+    expect(await startRecord('/post_tags/pt1')).toBeNull();
+    expect(await startRecord('/post_tags/p1')).not.toBeNull();
+  });
+
+  it('dissociate without a body id is a 400 in both', async () => {
+    await seed();
+    expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', {})).toBe(400);
+    expect(await viaStart('POST', '/posts/p1/untag', {})).toBe(400);
   });
 });

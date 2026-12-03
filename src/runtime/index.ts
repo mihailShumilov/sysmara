@@ -32,6 +32,7 @@ export {
   authorizeRecord,
   authorizeOptionalRecord,
   targetRecordId,
+  associationRecordId,
   targetsExistingRecord,
   conditionResourcePaths,
 } from './policy-enforcement.js';
