@@ -536,3 +536,76 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     expect(fromStart).toEqual(fromGenerated);
   });
 });
+
+describe('unknown query/body fields are 400 VALIDATION_ERROR in both apps', () => {
+  /** Runs a generated handler and returns the thrown error (or null on success). */
+  async function generatedError(
+    name: string,
+    query: Record<string, string>,
+    body: unknown,
+    params: Record<string, string> = {},
+  ): Promise<SysmaraError | null> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    try {
+      await handler({
+        params, query, body,
+        actor: { id: 'u1', roles: ['editor', 'admin'], attributes: {} },
+        capability: name,
+      });
+      return null;
+    } catch (err) {
+      if (err instanceof SysmaraError) return err;
+      throw err;
+    }
+  }
+
+  async function startError(method: string, path: string, body?: unknown): Promise<{ status: number; error: Record<string, unknown> }> {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'x-actor-id': 'u1', 'x-actor-roles': 'editor,admin', 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const json = (await res.json()) as { error: Record<string, unknown> };
+    return { status: res.status, error: json.error };
+  }
+
+  it('GET /posts?unknown=x', async () => {
+    const started = await startError('GET', '/posts?unknown=x');
+    expect(started.status).toBe(400);
+    expect(started.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { entity: 'post', fields: ['unknown'] } });
+    const gen = await generatedError('list_posts', { unknown: 'x' }, undefined);
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toEqual({ entity: 'post', fields: ['unknown'] });
+  });
+
+  it('GET /posts?order_by=nope', async () => {
+    const started = await startError('GET', '/posts?order_by=nope');
+    expect(started.status).toBe(400);
+    expect(started.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { entity: 'post', fields: ['nope'] } });
+    const gen = await generatedError('list_posts', { order_by: 'nope' }, undefined);
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toEqual({ entity: 'post', fields: ['nope'] });
+  });
+
+  it('create with a body key the entity does not define', async () => {
+    const body = { title: 'x', bogus: 1 };
+    const started = await startError('POST', '/posts', body);
+    expect(started.status).toBe(400);
+    expect(started.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { fields: ['bogus'] } });
+    const gen = await generatedError('create_post', {}, body);
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toMatchObject({ fields: ['bogus'] });
+  });
+
+  it('update with a body key the entity does not define', async () => {
+    await seed();
+    const body = { title: 'x', bogus: 1 };
+    const started = await startError('PUT', '/posts/p1', body);
+    expect(started.status).toBe(400);
+    expect(started.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { fields: ['bogus'] } });
+    const gen = await generatedError('update_post', {}, body, { id: 'p1' });
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toMatchObject({ fields: ['bogus'] });
+  });
+});

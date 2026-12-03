@@ -199,6 +199,42 @@ describe('CapabilityQueryBuilder.select composition', () => {
   });
 });
 
+describe('CapabilityQueryBuilder unknown fields are validation errors (HTTP 400)', () => {
+  const builder = new CapabilityQueryBuilder(makeSpecs());
+
+  function caught(fn: () => unknown): ValidationError {
+    try {
+      fn();
+    } catch (err) {
+      if (err instanceof ValidationError) return err;
+      throw err;
+    }
+    throw new Error('expected a ValidationError');
+  }
+
+  it('WHERE on an unknown field names the fields in details', () => {
+    const err = caught(() => builder.select(makeCapability(), 'todo', { where: { nope: 1, title: 'x' } }));
+    expect(err.statusCode).toBe(400);
+    expect(err.code).toBe('VALIDATION_ERROR');
+    expect(err.details).toEqual({ entity: 'todo', fields: ['nope'] });
+  });
+
+  it('ORDER BY an unknown column', () => {
+    const err = caught(() => builder.select(makeCapability(), 'todo', { orderBy: 'nope' }));
+    expect(err.details).toEqual({ entity: 'todo', fields: ['nope'] });
+  });
+
+  it('selected fields, INSERT and UPDATE keys', () => {
+    const cap = makeCapability({ name: 'create_todo' });
+    expect(caught(() => builder.select(makeCapability(), 'todo', { fields: ['secret'] })).details)
+      .toEqual({ entity: 'todo', fields: ['secret'] });
+    expect(caught(() => builder.insert(cap, 'todo', { title: 'a', bogus: 1, other: 2 })).details)
+      .toEqual({ entity: 'todo', fields: ['bogus', 'other'] });
+    expect(caught(() => builder.update(cap, 'todo', '1', { bogus: 1 })).details)
+      .toEqual({ entity: 'todo', fields: ['bogus'] });
+  });
+});
+
 describe('CapabilityQueryBuilder write queries', () => {
   const builder = new CapabilityQueryBuilder(makeSpecs());
   const cap = makeCapability({ name: 'create_todo' });

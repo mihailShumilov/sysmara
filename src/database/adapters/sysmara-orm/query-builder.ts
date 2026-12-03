@@ -89,17 +89,22 @@ function validateEntityAccess(capability: CapabilitySpec, entityName: string): v
 /**
  * Validates that all fields in a data object are defined on the target entity.
  *
+ * Field names usually come from the request (query filters, `order_by`,
+ * body keys), so an unknown name is the client's mistake: it is reported as a
+ * ValidationError (HTTP 400) whose `details.fields` lists the offending names.
+ *
  * @param entity - The entity spec to validate against
  * @param fields - The field names to check
- * @throws Error if any field is not declared on the entity
+ * @throws ValidationError (HTTP 400, `details: { entity, fields }`) if any field is not declared on the entity
  */
 function validateFieldAccess(entity: EntitySpec, fields: string[]): void {
   const entityFields = new Set(entity.fields.map((f) => f.name));
   const invalid = fields.filter((f) => !entityFields.has(f));
   if (invalid.length > 0) {
-    throw new Error(
+    throw new ValidationError(
       `Fields [${invalid.join(', ')}] are not defined on entity "${entity.name}". ` +
         `Valid fields: [${[...entityFields].join(', ')}]`,
+      { entity: entity.name, fields: invalid },
     );
   }
 }
