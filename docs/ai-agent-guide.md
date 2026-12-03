@@ -79,11 +79,26 @@ Every capability resolves to an **operation** (`create`, `read`, `list`, `update
 When a name does not describe what a capability does, declare it. These optional fields always override inference:
 
 ```yaml
-- name: list_workspace_members
-  operation: list
-  route: { method: GET, path: /workspaces/:id/members }
-- name: promote_user
-  transition: { field: tier, to: gold }   # implies operation: transition
+capabilities:
+  - name: list_workspace_members
+    description: Lists the members of a workspace
+    module: workspaces
+    entities: [workspace_member]
+    input: []
+    output: []
+    policies: []
+    invariants: []
+    operation: list
+    route: { method: GET, path: /workspaces/:id/members }
+  - name: promote_user
+    description: Moves a user to the gold tier
+    module: users
+    entities: [user]
+    input: []
+    output: []
+    policies: []
+    invariants: []
+    transition: { field: tier, to: gold }   # implies operation: transition
 ```
 
 Run `sysmara explain capability <name>` to see the resolved operation and route, and whether they were inferred or declared. **AX701** (error) reports two capabilities with the same method and path (parameter names are ignored), or a capability that shadows `GET /health` or `GET /_sysmara/routes`. Fix it with an explicit `route`.
@@ -98,6 +113,8 @@ The same runtime (`enforcePolicies` / `authorizeRecord` in `@sysmara/core`) auth
 - **Resource conditions**: capabilities that target an existing record (`read`, `update`, `delete`, `transition`, `associate`, `dissociate`, `custom`) load the record of their first entity (for associations, the owning entity, e.g. `post` for `tag_post`) by `:id` (or a body `id`, not for associations, whose body `id` names the link row) **before** policies run, and expose it as `resource.*`. `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403) → missing id (400) → missing record (404), so unauthorized callers cannot probe which ids exist. `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are not loaded. In both cases `allow` conditions on them never match and `deny` conditions on them never fire: a condition on an absent value is false for every operator except `exists: false`, including `neq` and `not_in`. **AX702** (warning) reports such conditions, and also `resource.*` on routes without `:id` (and no `id` input).
 - Enforcement follows each capability's own `policies` array.
 - A policy's `actor` field is a required, descriptive label; it is not evaluated. Put role and identity checks in `conditions`.
+- **The actor is client-supplied.** `sysmara start` and the generated server read it from the `X-Actor-Id` / `X-Actor-Roles` headers, which any client can set. Use `sysmara start` for development or trusted networks; in production put authentication in front, or pass your own `actorExtractor` to `SysmaraServer`.
+- **Only declared inputs are written.** Creates and updates persist only body fields declared in the capability's `input` that are entity columns (never `id` on update). Undeclared entity columns such as an owner field are dropped; keys unknown to the entity and the capability are a 400 `VALIDATION_ERROR`.
 
 Actors come from the `X-Actor-Id` / `X-Actor-Roles` headers (`headerActorExtractor`). Replace that extractor for production authentication.
 

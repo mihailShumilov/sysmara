@@ -38,18 +38,18 @@ From the prompt, SysMARA produced:
 From the `core/` directory:
 
 ```bash
-# Validate all spec files against SysMARA schemas
-npx sysmara validate --specDir ./examples/ai-prompts/saas-task-manager/system
+# The CLI uses the sysmara.config.yaml and system/ of the current directory
+cd examples/ai-prompts/saas-task-manager
 
-# Or use the config file
-npx sysmara validate --config ./examples/ai-prompts/saas-task-manager/sysmara.config.yaml
+# Validate all spec files against SysMARA schemas
+npx sysmara validate
 ```
 
 ## How to Build
 
 ```bash
-# Generate application scaffolding from the spec
-npx sysmara build --config ./examples/ai-prompts/saas-task-manager/sysmara.config.yaml
+# Generate application scaffolding from the spec (from examples/ai-prompts/saas-task-manager)
+npx sysmara build
 ```
 
 This produces the `app/` directory with generated types, route handlers, and module scaffolding based on the spec files.

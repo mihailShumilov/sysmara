@@ -28,26 +28,28 @@ An article publishing platform with authors, categories, and comments.
 
 ## Running an Example
 
-Each example is a standalone SysMARA project. From the framework root:
+Each example is a standalone SysMARA project with its own `sysmara.config.yaml`. The CLI reads the config and specs of the current directory, so run it from the example's folder:
 
 ```bash
+cd examples/saas-billing
+
 # Parse and validate specs
-npx sysmara validate --spec-dir examples/saas-billing/system
+npx sysmara validate
 
 # Build the system graph
-npx sysmara graph --spec-dir examples/saas-billing/system
+npx sysmara graph
 
 # Run diagnostics
-npx sysmara doctor --spec-dir examples/saas-billing/system
+npx sysmara doctor
 
 # Explain a capability
-npx sysmara explain capability create_subscription --spec-dir examples/saas-billing/system
+npx sysmara explain capability create_subscription
 
 # Analyze impact of a change
-npx sysmara impact entity subscription --spec-dir examples/saas-billing/system
+npx sysmara impact entity subscription
 
-# Show a change plan
-npx sysmara plan show examples/saas-billing/change-plans/add-team-billing.yaml
+# Create a change plan skeleton (then display it with `npx sysmara plan show <file>`)
+npx sysmara plan create "Add team billing"
 ```
 
 ## Why Three Examples?

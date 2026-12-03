@@ -93,7 +93,7 @@ npx @sysmara/core init --db postgresql --orm sysmara-orm
 
 This creates the full project structure: YAML specs, database config, Docker environment (`docker-compose.yml`, `Dockerfile`), environment files (`.env.example`, `.env.local`), and `.gitignore`.
 
-Options: `--db` (`postgresql`/`mysql`/`sqlite`; `pg` and `postgres` are accepted as aliases for `postgresql`), `--orm` (`sysmara-orm`/`prisma`/`drizzle`/`typeorm`), `--no-implement` (scaffold TODO stubs instead of working handlers). Unknown `--db` or `--orm` values are rejected with an error.
+Options: `--db` (`postgresql`/`mysql`/`sqlite`; `pg` and `postgres` are accepted as aliases for `postgresql`), `--orm` (`sysmara-orm`/`prisma`/`drizzle`/`typeorm`), `--no-implement` (scaffold TODO stubs instead of working handlers: init writes the stubs for the starter specs into `app/` right away and the generated npm `build` scripts run `sysmara build --no-implement`). Unknown `--db` or `--orm` values are rejected with an error.
 
 `sysmara.config.yaml` is validated on every command. A missing file means defaults are used; malformed YAML, an unknown `database.adapter` / `database.provider`, or a wrongly typed key (e.g. `port: "abc"`) stops the command with an error naming the file and the offending key.
 
@@ -142,7 +142,7 @@ SysMARA Server
 sysmara doctor
 ```
 
-Runs 20+ validation checks and outputs a detailed report of errors, warnings, and suggestions.
+Runs the diagnostics engine (29 AX diagnostic codes, AX101–AX702) and outputs a detailed report of errors, warnings, and suggestions.
 
 ### Generate the system graph
 
@@ -244,7 +244,7 @@ Drivers are optional peer dependencies — install only the one you need. The OR
 
 The in-memory store understands the SQL the ORM generates: `SELECT * | "col", ...` (only the listed columns are returned, missing ones as `null`), `WHERE "col" = $N [AND ...]`, `ORDER BY "col" [ASC|DESC]`, `LIMIT` and `OFFSET`, `INSERT`, and `UPDATE`/`DELETE` with or without a `WHERE` clause (without one, every row is affected). SQL it cannot interpret throws an error instead of returning wrong results. It also enforces the `FOREIGN KEY` constraints of the schema passed to `exec()` (e.g. by `applySchema()`) the way SQLite does: an insert or update must reference an existing row, and a referenced row cannot be deleted or have its key changed.
 
-MySQL has no `RETURNING` clause, so the MySQL driver runs `INSERT`/`UPDATE` without it and reads the row back: after an insert by the provided `id` (or MySQL's `insertId`), after an update with the statement's own `WHERE` clause.
+MySQL has no `RETURNING` clause, so the MySQL driver runs `INSERT`/`UPDATE` without it and reads the row back: after an insert by the provided `id` (or MySQL's `insertId`), after an update with the statement's own `WHERE` clause. `SysmaraRepository.create()` generates a missing `id` itself (`crypto.randomUUID()`) when the entity's `id` field is `string` or `uuid`, on every provider, so a create always returns the stored row with its id.
 
 The SQLite driver runs `RETURNING` natively (SQLite 3.35+, bundled with `better-sqlite3` 11 and later) and reuses prepared statements across calls (an LRU cache of 256 statements per connection, cleared by `exec()` and `disconnect()`).
 
@@ -268,10 +268,12 @@ The SQLite driver runs `RETURNING` natively (SQLite 3.35+, bundled with `better-
 ### CLI
 
 ```bash
-sysmara db generate    # generate schema from entity specs
-sysmara db migrate     # create migration file
-sysmara db status      # show migration status
+sysmara db generate    # generate schema files from entity specs
+sysmara db migrate     # write a migration (SQL + .plan.json) from an empty schema to the current specs
+sysmara db status      # show the configured adapter/provider and the registered adapters
 ```
+
+`db status` does not connect to the database or track applied migrations; it reports configuration only. `db migrate` always diffs an empty schema against the current specs (a full baseline migration), it does not diff against the previous migration.
 
 ## SysMARA ORM
 
@@ -302,16 +304,34 @@ SysMARA ORM is an AI-native ORM built from the ground up for agent workflows —
 
 AI agents can read this log to understand what the system is doing — not guess from opaque ORM internals. The in-memory log keeps the most recent 1000 entries (oldest dropped first); change the cap with `new SysmaraORM(dbConfig, specs, { operationLogMaxEntries: 5000 })`.
 
-**Impact-aware migrations.** Before applying a migration, the engine runs impact analysis and shows which capabilities and invariants are affected:
+**Impact-aware migrations.** The migration engine diffs two versions of the specs into a plan that lists the affected capabilities and invariants and a risk level. `sysmara db migrate` writes that plan next to the SQL:
 
-```bash
-sysmara db migrate
-# → Impact analysis: changing users.role affects:
-#     capability: create_user (input validation)
-#     policy: user_creation_policy (role check)
-#     invariant: role_must_be_valid
-#   Risk: medium
-# Proceed? [y/N]
+```
+$ sysmara db migrate
+════════════════════════════════════════════════════════════
+  Database Migration
+════════════════════════════════════════════════════════════
+[INFO] Adapter:    sysmara-orm
+[INFO] Output dir: app/database
+
+────────────────────────────────────────
+  Migration Files
+────────────────────────────────────────
+  - sysmara-orm/migrations/20261203093430_migration.sql
+  - sysmara-orm/migrations/20261203093430_migration.plan.json
+[OK] Generated 2 migration file(s).
+```
+
+The command does not prompt or apply anything. To inspect the impact of a change between two spec versions, use the API:
+
+```typescript
+import { MigrationEngine } from '@sysmara/core';
+
+const engine = new MigrationEngine('postgresql');
+const plan = engine.diff(previousSpecs, nextSpecs);
+console.log(plan.riskLevel, plan.requiresReview);          // e.g. "medium", true
+console.log(plan.affectedCapabilities, plan.affectedInvariants);
+const sql = engine.generateSQL(plan);
 ```
 
 ### Usage
@@ -431,17 +451,27 @@ entities:
     description: A registered user in the system
     module: users
     fields:
+      - name: id
+        type: string
+        required: true
       - name: email
         type: string
         required: true
         constraints:
-          format: email
+          - type: pattern
+            value: "^[^@\\s]+@[^@\\s]+$"
+            message: Must be an email address
+          - type: unique
+            value: email
       - name: role
         type: string
         required: true
         constraints:
-          enum: [admin, member, guest]
+          - type: enum
+            value: [admin, member, guest]
 ```
+
+Constraint `type` is one of `min`, `max`, `minLength`, `maxLength`, `pattern`, `enum`, `unique`; `value` is a number, a string or a list of strings; `message` is optional.
 
 ### Capability
 
@@ -450,21 +480,28 @@ capabilities:
   - name: create_user
     description: Creates a new user account
     module: users
-    type: command
-    entity: user
-    input_fields:
+    entities: [user]
+    input:
       - name: email
         type: string
         required: true
-    output_entity: user
+      - name: role
+        type: string
+        required: false
+    output:
+      - name: user
+        type: reference
+        required: true
     policies:
       - user_creation_policy
     invariants:
       - email_must_be_unique
-    steps:
-      - Validate input
-      - Create user record
+    sideEffects:             # optional
+      - Sends a welcome email
+    idempotent: false        # optional
 ```
+
+`name`, `description`, `module`, `entities`, `input`, `output`, `policies` and `invariants` are required (use `[]` for an empty list); `sideEffects`, `idempotent`, `operation`, `route` and `transition` are optional.
 
 ### Routes and operations
 
@@ -488,6 +525,8 @@ Association capabilities route under their **owning** entity, not under a join e
 
 A status transition sets only its field (`status` by default). Other body fields are ignored; use an update capability to edit them.
 
+**Creates and updates write only declared inputs.** A create or update writes only the body fields that are declared in the capability's `input` list **and** are columns of the entity (an update never writes `id`). Entity columns the capability does not declare are silently dropped, so a client cannot set, say, the `author_id` an `is_owner` policy reads by adding it to an update body. Body keys that are neither entity columns nor declared inputs are rejected with 400 `VALIDATION_ERROR` (`details: { entity, fields }`), and an update with nothing writable is a 400. Declare every field a client may set as an input, including a client-chosen `id` on create (otherwise one is generated). `sysmara start` and generated handlers share this through `capabilityWritePlan()` / `pickWritableInput()` from `@sysmara/core`. Unknown query filters and `order_by` columns on list routes are a 400 as well.
+
 A create rejects a request that omits a required capability input with 400 `VALIDATION_ERROR` (`Missing required field: <name>`), after policies are checked and before anything is written. Other required **entity** fields the request omits (including optional inputs) get a default from the spec: the first `enum` value, a value listed in the field description, or a default based on the field name or type. A required input is never defaulted. `sysmara start` and generated create handlers share this check through `validateRequiredInputs()` from `@sysmara/core`.
 
 When the name does not say what the capability does, declare it. Explicit fields always override inference:
@@ -495,15 +534,26 @@ When the name does not say what the capability does, declare it. Explicit fields
 ```yaml
 capabilities:
   - name: add_workspace_member
+    description: Adds a user to a workspace
     module: workspaces
     entities: [workspace, user]
+    input:
+      - { name: user_id, type: string, required: true }
+    output: []
+    policies: []
+    invariants: []
     operation: custom            # create | read | list | update | delete | transition | associate | dissociate | custom
     route:
       method: POST
       path: /workspaces/:id/members
   - name: promote_user
+    description: Moves a user to the gold tier
     module: users
     entities: [user]
+    input: []
+    output: []
+    policies: []
+    invariants: []
     transition:                  # implies operation: transition → PATCH /users/:id/promote
       field: tier
       to: gold
@@ -538,6 +588,8 @@ policies:
 
 A violation returns HTTP 403 with code `FORBIDDEN` and the message `Policy violation: <policy>`.
 
+> **The actor comes from client-supplied headers.** `sysmara start` and the generated `app/server.ts` build the actor from `X-Actor-Id` and `X-Actor-Roles` (`headerActorExtractor`). Any client can send any value, so policies are only as trustworthy as the network in front of the server. Use `sysmara start` for development or behind a trusted network. In production, put an authenticating proxy in front that sets (and strips client-sent) actor headers, or run the generated server with your own `actorExtractor` passed to `SysmaraServer`, which derives the actor from a verified token or session.
+
 The policy's `actor` field is a required, descriptive label (who the policy is about, e.g. `admin` or `authenticated_user`). It is not evaluated: only `conditions` and `effect` decide access, so put role and identity checks in conditions such as `actor.roles has_role admin`.
 
 Condition fields resolve as follows:
@@ -565,12 +617,10 @@ It checks condition fields, reference values and bare `is_owner` field names. To
 invariants:
   - name: email_must_be_unique
     description: Email addresses must be unique
-    module: users
     entity: user
-    field: email
-    type: unique
-    severity: error
-    message: A user with this email already exists
+    rule: No two users may share the same email address
+    severity: error          # error | warning
+    enforcement: runtime     # runtime | compile | both
 ```
 
 ## v0.8.3 Status
@@ -581,16 +631,17 @@ invariants:
 - Cross-reference validation engine
 - System graph generation (nodes + typed edges)
 - System map generation (AI-facing module index)
-- Diagnostics engine with 30+ validation checks (AX1xx–AX7xx)
+- Diagnostics engine with 29 AX codes (AX101–AX702)
 - Capability compiler with route handler and test scaffold generation
 - **Scaffold generator** — starter entity/capability/policy/invariant/service files from specs (with proper status-transition and association logic)
 - Module boundary enforcement
 - Invariant resolution engine
 - Safe edit zone validation
-- HTTP runtime with typed handlers and **header-based actor extraction** (`X-Actor-Id`, `X-Actor-Roles`)
+- HTTP runtime with typed handlers and **header-based actor extraction** (`X-Actor-Id`, `X-Actor-Roles`). These headers are client-supplied: use `sysmara start` for development or trusted networks, and in production put authentication in front or pass your own `actorExtractor` (see [Policy enforcement](#policy-enforcement))
 - Change Plan Protocol with risk classification and impact analysis
 - CLI commands: init, add, validate, build, graph, compile, scaffold, start, doctor, explain, impact, plan, check boundaries, db, flow
 - **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server, and **enforces capability policies** (403 on violation), with the same semantics as generated handlers
+- **Mass-assignment guard** — creates and updates write only the capability's declared inputs; unknown body keys, query filters and `order_by` columns are a 400
 - **Single source of capability semantics** — `resolveCapability()` drives the routes and operations of `sysmara start`, the generated server, the scaffolding and the ORM. Optional explicit `operation`, `route` and `transition` spec fields override name inference, AX701 catches route collisions, and AX702 catches policy conditions that can never be evaluated
 - **Real database drivers** — PostgreSQL (`pg`), MySQL (`mysql2`), SQLite (`better-sqlite3`), in-memory fallback
 - **Server entry point generation** — `sysmara build` generates `app/server.ts` with all routes wired (including status-transition and association routes)
@@ -614,7 +665,7 @@ invariants:
 
 ### Planned for Later
 
-- Full codegen pipeline (API clients, migration scripts)
+- Full codegen pipeline (API clients)
 - Multi-agent coordination (lock-free concurrent spec editing)
 - Plugin system (custom diagnostics, compilers, and validators)
 - API client generation (TypeScript, Python, Go)
@@ -670,11 +721,12 @@ sysmara plan create <title>
 sysmara plan show <file>
 
 # Database commands
-sysmara db generate    # generate schema from entity specs
-sysmara db migrate     # create migration file
-sysmara db status      # show migration status
+sysmara db generate    # generate schema files from entity specs
+sysmara db migrate     # write a baseline migration (SQL + impact plan) for the current specs
+sysmara db status      # show the configured adapter/provider and registered adapters
 
-# Generate starter app/ implementation files from specs (skip existing)
+# Generate starter app/ files from specs (skip existing). Always writes TODO stubs;
+# `sysmara build` scaffolds working handlers unless --no-implement is given
 sysmara scaffold
 
 # Start the server with auto-wired routes
@@ -689,11 +741,11 @@ sysmara flow run <name> --input <json>   # execute a flow
 sysmara flow log                         # show execution log summary
 
 # Show help / version
-sysmara help
-sysmara --version
+sysmara help                 # also: --help / -h after any command (the command is not run)
+sysmara --version            # also: -v
 ```
 
-Most commands accept `--json` for machine-readable output.
+Most commands accept `--json` for machine-readable output. A flag a command does not accept is reported as a warning on stderr and ignored.
 
 ## API
 
@@ -729,10 +781,11 @@ import {
 } from '@sysmara/core';
 
 // Load and parse specs
-const config = resolveConfig();
-const specs = await parseSpecDirectory(config.specDir);
+const config = resolveConfig();                       // reads ./sysmara.config.yaml
+const { specs, diagnostics } = await parseSpecDirectory(config.specDir);
+if (!specs) throw new Error(diagnostics.map((d) => d.message).join('\n'));
 
-// Validate
+// Validate cross-references (returns Diagnostic[])
 const errors = crossValidate(specs);
 
 // Build the system graph
@@ -742,9 +795,10 @@ const map = buildSystemMap(specs);
 // Compile capabilities
 const output = compileCapabilities(specs);
 
-// Scaffold starter implementation files
-const scaffold = scaffoldSpecs(specs);
-// scaffold.files → entities/*.ts, capabilities/*.ts, policies/*.ts, etc.
+// Scaffold starter implementation files (ScaffoldOptions: { implement?: boolean })
+const stubs = scaffoldSpecs(specs);                       // TODO stubs (default, like `sysmara scaffold`)
+const scaffold = scaffoldSpecs(specs, { implement: true }); // working ORM handlers (like `sysmara build`)
+// scaffold.files → entities/*.ts, capabilities/*.ts, policies/*.ts, etc. (paths relative to app/)
 
 // Run diagnostics
 const report = runDiagnostics(specs);
@@ -758,7 +812,7 @@ const withSafety = runDiagnostics(specs, output.manifest, { generatedDir: 'app/g
 // editable generated files, and every manifest file must be covered by a zone
 const zoneViolations = validateEditZones(specs.safeEditZones, output.manifest, { generatedDir: 'app/generated' });
 
-// Analyze impact
+// Analyze impact (null when the target node does not exist)
 const impact = analyzeImpact(graph, 'entity:user');
 
 // Database — SysMARA ORM
@@ -778,6 +832,9 @@ import { SysmaraServer, NotFoundError } from '@sysmara/core';
 const server = new SysmaraServer({
   port: 3000,
   maxBodySize: 512 * 1024, // bytes; default 1 MiB, larger bodies get HTTP 413
+  // Derive the actor from verified credentials in production (the default actor is anonymous;
+  // headerActorExtractor trusts the client-supplied X-Actor-Id / X-Actor-Roles headers)
+  actorExtractor: async (req) => verifySession(req.headers.authorization),
 });
 
 server.get('/users/:id', 'get_user', async (ctx) => {

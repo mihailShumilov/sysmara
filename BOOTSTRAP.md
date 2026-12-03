@@ -73,24 +73,27 @@ File: `system/entities.yaml`
 
 ```yaml
 entities:
-  - name: <snake_case_singular>
-    description: <one sentence>
-    module: <module_name>
+  - name: task                    # <snake_case_singular>
+    description: A unit of work in a workspace   # <one sentence>
+    module: tasks                 # <module_name>
     fields:
       - name: id
         type: string
         required: true
         description: Unique identifier
-      - name: <field_name>
-        type: <string|number|boolean|date|datetime|integer|float|decimal|uuid|enum|text|json>
-        required: <true|false>
-        description: <what this field represents>
-        constraints:  # optional
-          - type: <min|max|minLength|maxLength|pattern|enum|unique>
-            value: <constraint_value>
-            message: <optional error message>
-    invariants:  # optional — list invariant names that apply
-      - <invariant_name>
+      - name: title               # <field_name>
+        type: string              # string | number | boolean | date | datetime | integer | float | decimal | uuid | enum | text | json
+        required: true            # true | false
+        description: Short summary of the task
+        constraints:              # optional
+          - type: maxLength       # min | max | minLength | maxLength | pattern | enum | unique
+            value: 200            # a number, a string, or a list of strings (for enum)
+            message: Title must be at most 200 characters   # optional
+      - name: created_at
+        type: datetime
+        required: true
+    invariants:                   # optional — invariant names that apply
+      - task_title_not_empty
 ```
 
 **Decision rules for entities:**
@@ -108,36 +111,55 @@ File: `system/capabilities.yaml`
 
 ```yaml
 capabilities:
-  - name: <verb_noun>
-    description: <what this capability does>
-    module: <module_name>
+  - name: create_task             # <verb_noun>
+    description: Creates a task in a workspace
+    module: tasks
     entities:
-      - <entity_name>
-    input:
-      - name: <field_name>
-        type: <string|number|boolean|date|object|json>
-        required: <true|false>
-        description: <what this input is>
+      - task                      # the first entity decides the route (/tasks)
+    input:                        # only declared inputs are written on create/update
+      - name: title
+        type: string              # string | number | boolean | date | object | json
+        required: true            # true | false
+        description: Short summary of the task
+      - name: workspace_id
+        type: string
+        required: true
     output:
-      - name: <field_name>
-        type: <string|number|boolean|reference>
-        required: <true|false>
-        description: <what this output is>
+      - name: task
+        type: reference           # string | number | boolean | reference
+        required: true
+        description: The created task
     policies:
-      - <policy_name>  # can be empty []
+      - members_can_create_tasks  # can be empty []
     invariants:
-      - <invariant_name>  # can be empty []
-    sideEffects:  # optional
-      - <human-readable side effect>
-    idempotent: <true|false>  # optional
-    # Optional explicit semantics — only when the name does not say what the capability does:
-    operation: <create|read|list|update|delete|transition|associate|dissociate|custom>
+      - task_title_not_empty      # can be empty []
+    sideEffects:                  # optional
+      - Notifies workspace members
+    idempotent: false             # optional: true | false
+  # Optional explicit semantics — only when the name does not say what the capability does:
+  - name: list_workspace_members
+    description: Lists the members of a workspace
+    module: workspaces
+    entities: [workspace_member]
+    input: []
+    output: []
+    policies: []
+    invariants: []
+    operation: list               # create | read | list | update | delete | transition | associate | dissociate | custom
     route:
-      method: <GET|POST|PUT|PATCH|DELETE>
-      path: </plural/:id/...>
-    transition:  # implies operation: transition
-      field: <field of the primary entity>
-      to: <target value>
+      method: GET                 # GET | POST | PUT | PATCH | DELETE
+      path: /workspaces/:id/members   # must start with /
+  - name: promote_user
+    description: Moves a user to the gold tier
+    module: users
+    entities: [user]
+    input: []
+    output: []
+    policies: []
+    invariants: []
+    transition:                   # implies operation: transition
+      field: tier                 # a field of the primary entity
+      to: gold                    # the target value
 ```
 
 **Decision rules for capabilities:**
@@ -147,7 +169,7 @@ capabilities:
 - Every capability must reference at least one entity
 - Every capability must belong to exactly one module
 - `policies` and `invariants` arrays are required (use `[]` if none apply)
-- Input fields are what the caller provides
+- Input fields are what the caller provides. Creates and updates write **only** declared inputs that are entity columns: undeclared columns in the request body (e.g. an `author_id` read by an `is_owner` policy) are dropped, and keys unknown to both the entity and the inputs are a 400. Declare every field a client may set, including `id` on create if clients choose ids (otherwise one is generated)
 - Output fields are what the capability returns
 
 **Routes and operations (verb → route conventions):**
@@ -192,16 +214,16 @@ File: `system/policies.yaml`
 
 ```yaml
 policies:
-  - name: <descriptive_policy_name>
-    description: <what this policy enforces>
-    actor: <actor_type>
+  - name: members_can_create_tasks    # <descriptive_policy_name>
+    description: Workspace members can create tasks
+    actor: workspace_member           # descriptive label, not evaluated
     capabilities:
-      - <capability_name>
+      - create_task
     conditions:
-      - field: <actor.role|actor.id|resource.owner_id|input.x|action>
-        operator: <eq|neq|in|not_in|exists|is_owner|has_role>
-        value: <string_or_string_array_or_reference>
-    effect: <allow|deny>
+      - field: actor.roles            # actor.role | actor.id | resource.owner_id | input.x | action
+        operator: has_role            # eq | neq | in | not_in | exists | is_owner | has_role
+        value: member                 # a string, a list of strings, or a reference such as actor.id
+    effect: allow                     # allow | deny
 ```
 
 **Decision rules for policies:**
@@ -239,12 +261,12 @@ File: `system/invariants.yaml`
 
 ```yaml
 invariants:
-  - name: <descriptive_invariant_name>
-    description: <what rule must always hold>
-    entity: <entity_name>
-    rule: <human-readable rule statement>
-    severity: <error|warning>
-    enforcement: <runtime|compile|both>
+  - name: task_title_not_empty        # <descriptive_invariant_name>
+    description: A task always has a title
+    entity: task
+    rule: title must not be empty     # human-readable rule statement
+    severity: error                   # error | warning
+    enforcement: runtime              # runtime | compile | both
 ```
 
 **Decision rules for invariants:**
@@ -292,16 +314,19 @@ File: `system/flows.yaml`
 
 ```yaml
 flows:
-  - name: <flow_name>
-    description: <what this workflow does>
-    trigger: <capability_name>
-    module: <module_name>
+  - name: onboard_workspace           # <flow_name>
+    description: Creates a workspace and its first member
+    trigger: create_workspace         # a capability name
+    module: workspaces
     steps:
-      - name: <step_name>
-        action: <capability_name>
-        onFailure: <abort|skip|retry|compensate>
-        compensation: <capability_name>  # optional: undoes THIS step if a LATER step fails with onFailure: compensate
-        condition: '<expression>'  # optional, e.g. 'context.input.role === "admin"'
+      - name: create_workspace
+        action: create_workspace      # a capability name
+        onFailure: abort              # abort | skip | retry | compensate
+        compensation: delete_workspace   # optional: undoes THIS step if a LATER step fails with onFailure: compensate
+      - name: add_owner
+        action: add_workspace_member
+        onFailure: compensate
+        condition: 'context.input.role === "admin"'   # optional
 ```
 
 **Decision rules for flows:**
