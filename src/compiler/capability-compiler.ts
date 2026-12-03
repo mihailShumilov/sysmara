@@ -269,32 +269,29 @@ function generateMetadata(
   const policyMap = new Map(specs.policies.map((p) => [p.name, p]));
   const invariantMap = new Map(specs.invariants.map((i) => [i.name, i]));
 
-  const resolvedEntities: ResolvedEntity[] = capability.entities
-    .filter((eName) => entityMap.has(eName))
-    .map((eName) => {
-      const e = entityMap.get(eName)!;
-      return { name: e.name, description: e.description, module: e.module };
-    });
+  const resolvedEntities: ResolvedEntity[] = capability.entities.flatMap((eName) => {
+    const e = entityMap.get(eName);
+    return e ? [{ name: e.name, description: e.description, module: e.module }] : [];
+  });
 
-  const resolvedPolicies: ResolvedPolicy[] = capability.policies
-    .filter((pName) => policyMap.has(pName))
-    .map((pName) => {
-      const p = policyMap.get(pName)!;
-      return { name: p.name, description: p.description, effect: p.effect };
-    });
+  const resolvedPolicies: ResolvedPolicy[] = capability.policies.flatMap((pName) => {
+    const p = policyMap.get(pName);
+    return p ? [{ name: p.name, description: p.description, effect: p.effect }] : [];
+  });
 
-  const resolvedInvariants: ResolvedInvariant[] = capability.invariants
-    .filter((iName) => invariantMap.has(iName))
-    .map((iName) => {
-      const inv = invariantMap.get(iName)!;
-      return {
+  const resolvedInvariants: ResolvedInvariant[] = capability.invariants.flatMap((iName) => {
+    const inv = invariantMap.get(iName);
+    if (!inv) return [];
+    return [
+      {
         name: inv.name,
         description: inv.description,
         entity: inv.entity,
         severity: inv.severity,
         enforcement: inv.enforcement,
-      };
-    });
+      },
+    ];
+  });
 
   const metadata: CapabilityMetadata = {
     name: capability.name,

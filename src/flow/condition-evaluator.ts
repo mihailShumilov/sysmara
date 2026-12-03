@@ -54,7 +54,7 @@ function tokenize(expr: string): Token[] {
   let i = 0;
 
   while (i < expr.length) {
-    const ch = expr[i]!;
+    const ch = expr.charAt(i);
 
     // Skip whitespace
     if (/\s/.test(ch)) {
@@ -104,10 +104,10 @@ function tokenize(expr: string): Token[] {
     }
 
     // Numbers
-    if (/[0-9]/.test(ch) || (ch === '-' && i + 1 < expr.length && /[0-9]/.test(expr[i + 1]!))) {
+    if (/[0-9]/.test(ch) || (ch === '-' && i + 1 < expr.length && /[0-9]/.test(expr.charAt(i + 1)))) {
       let num = ch;
       i++;
-      while (i < expr.length && /[0-9.]/.test(expr[i]!)) {
+      while (i < expr.length && /[0-9.]/.test(expr.charAt(i))) {
         num += expr[i];
         i++;
       }
@@ -142,7 +142,7 @@ function tokenize(expr: string): Token[] {
     if (/[a-zA-Z_$]/.test(ch)) {
       let ident = ch;
       i++;
-      while (i < expr.length && /[a-zA-Z0-9_$]/.test(expr[i]!)) {
+      while (i < expr.length && /[a-zA-Z0-9_$]/.test(expr.charAt(i))) {
         ident += expr[i];
         i++;
       }
@@ -211,12 +211,12 @@ function resolveProperty(path: string[], context: FlowContext): unknown {
   }
 
   let current: unknown = context;
-  for (let i = 1; i < path.length; i++) {
+  for (const key of path.slice(1)) {
     if (current === null || current === undefined) {
       return undefined;
     }
     if (typeof current === 'object') {
-      current = (current as Record<string, unknown>)[path[i]!];
+      current = (current as Record<string, unknown>)[key];
     } else {
       return undefined;
     }
@@ -283,8 +283,9 @@ class ConditionParser {
 
     const left = this.parsePrimary();
 
-    if (this.pos < this.tokens.length && this.tokens[this.pos]?.type === 'operator') {
-      const op = this.tokens[this.pos]!.value;
+    const opToken = this.tokens[this.pos];
+    if (opToken?.type === 'operator') {
+      const op = opToken.value;
       this.pos++;
       const right = this.parsePrimary();
       return this.compare(left, op, right);
@@ -343,15 +344,12 @@ class ConditionParser {
         // Build a dotted property path
         const path: string[] = [token.value];
         this.pos++;
-        while (
-          this.pos < this.tokens.length &&
-          this.tokens[this.pos]?.type === 'dot' &&
-          this.pos + 1 < this.tokens.length &&
-          this.tokens[this.pos + 1]?.type === 'identifier'
-        ) {
-          this.pos++; // skip dot
-          path.push(this.tokens[this.pos]!.value);
-          this.pos++;
+        for (;;) {
+          const dot = this.tokens[this.pos];
+          const segment = this.tokens[this.pos + 1];
+          if (dot?.type !== 'dot' || segment?.type !== 'identifier') break;
+          path.push(segment.value);
+          this.pos += 2; // skip dot and identifier
         }
         return resolveProperty(path, this.context);
       }
