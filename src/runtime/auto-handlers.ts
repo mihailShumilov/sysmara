@@ -143,7 +143,9 @@ export function createCapabilityHandler(
   const resolved = resolveCapability(cap, specs);
   // Custom capabilities have no generic behaviour; fall back to reading by id.
   const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
-  const primaryEntity = cap.entities[0] ?? 'unknown';
+  // Associations target their owning entity (`:id`) and write rows of their link entity.
+  const primaryEntity = resolved.association?.owner ?? cap.entities[0] ?? 'unknown';
+  const linkEntity = resolved.association?.link ?? primaryEntity;
   const entity = specs.entities.find((e: EntitySpec) => e.name === primaryEntity);
   const policies = policiesForCapability(cap, specs);
   const target = { operation: op, entity: primaryEntity };
@@ -211,18 +213,16 @@ export function createCapabilityHandler(
       }
       case 'associate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
-        const assocEntity = cap.entities[1] ?? primaryEntity;
-        const assocRepo = orm.repository<Record<string, unknown>>(assocEntity, cap.name);
+        const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
         const input = (ctx.body ?? {}) as Record<string, unknown>;
         const result = await assocRepo.create(input);
         return result;
       }
       case 'dissociate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
-        const assocEntity = cap.entities[1] ?? primaryEntity;
-        const assocRepo = orm.repository<Record<string, unknown>>(assocEntity, cap.name);
+        const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
         // The body id names the association row; :id names the owning target.
-        const id = associationRecordId(ctx, assocEntity === primaryEntity);
+        const id = associationRecordId(ctx, linkEntity === primaryEntity);
         if (!id) {
           throw new ValidationError('Missing required field: id', { field: 'id' });
         }

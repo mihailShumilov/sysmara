@@ -321,7 +321,7 @@ export function policyContextFor(ctx: HandlerContext): PolicyEvaluationContext {
   return context;
 }
 
-/** Operations that act on one existing record of the capability's primary entity. */
+/** Operations that act on one existing record of the capability's primary entity (for associations: the owning entity). */
 const RECORD_OPERATIONS: ReadonlySet<CapabilityOperation> = new Set<CapabilityOperation>([
   'read',
   'update',

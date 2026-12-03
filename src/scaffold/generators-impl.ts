@@ -113,11 +113,11 @@ export function generateCapabilityImpl(
   const resolved = resolveCapability(capability, specs);
   // Custom capabilities have no generic behaviour; scaffold a read by id as a starting point.
   const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
-  const primaryEntity = capability.entities[0] ?? 'unknown';
+  // Associations target their owning entity (tag_post → post) and write rows of
+  // their link entity (post_tag), as resolved by resolveCapability.
+  const primaryEntity = resolved.association?.owner ?? capability.entities[0] ?? 'unknown';
   const entityPascal = toPascalCase(primaryEntity);
-
-  // Association handlers operate on the second entity (e.g. post_tag for tag_post)
-  const associationEntity = (capability.entities.length > 1 ? capability.entities[1] : capability.entities[0]) ?? primaryEntity;
+  const associationEntity = resolved.association?.link ?? primaryEntity;
   const usesAssociation = op === 'associate' || op === 'dissociate';
 
   // Import every entity type the handler body references
@@ -499,7 +499,8 @@ export function generateServiceImpl(
         specs,
       );
       const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
-      const primaryEntity = cap?.entities[0] ?? 'unknown';
+      const primaryEntity = resolved.association?.owner ?? cap?.entities[0] ?? 'unknown';
+      const linkEntity = resolved.association?.link ?? primaryEntity;
 
       let body: string;
       switch (op) {
@@ -525,13 +526,11 @@ export function generateServiceImpl(
           break;
         }
         case 'associate': {
-          const assocEntity = cap?.entities[1] ?? primaryEntity;
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${assocEntity}', '${capName}');\n    return repo.create(input as Partial<Record<string, unknown>>);`;
+          body = `    const repo = this.orm.repository<Record<string, unknown>>('${linkEntity}', '${capName}');\n    return repo.create(input as Partial<Record<string, unknown>>);`;
           break;
         }
         case 'dissociate': {
-          const assocEntity = cap?.entities[1] ?? primaryEntity;
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${assocEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
+          body = `    const repo = this.orm.repository<Record<string, unknown>>('${linkEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
           break;
         }
       }

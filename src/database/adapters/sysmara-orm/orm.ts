@@ -192,9 +192,9 @@ export class SysmaraORM {
     const resolved = resolveCapability(cap, this.specs);
     const op = sqlOperationOf(resolved.operation);
     const repo = this.repository<Record<string, unknown>>(primaryEntity, name);
-    // Associations live in the capability's second entity (e.g. post_tag for tag_post)
+    // Associations live in the capability's link entity (e.g. post_tag for tag_post)
     const assocRepo = (): SysmaraRepository<Record<string, unknown>> =>
-      this.repository<Record<string, unknown>>(cap.entities[1] ?? primaryEntity, name);
+      this.repository<Record<string, unknown>>(resolved.association?.link ?? primaryEntity, name);
     let result: unknown;
 
     switch (resolved.operation) {

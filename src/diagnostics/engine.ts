@@ -863,7 +863,7 @@ function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
     const hasIdSource =
       ID_ROUTE_PARAM.test(resolved.route.path) ||
       (operation !== 'associate' && operation !== 'dissociate' && cap.input.some((f) => f.name === 'id'));
-    const entity = cap.entities[0] ?? 'the target entity';
+    const entity = resolved.association?.owner ?? cap.entities[0] ?? 'the target entity';
 
     for (const policyName of cap.policies) {
       const policy = policies.get(policyName);

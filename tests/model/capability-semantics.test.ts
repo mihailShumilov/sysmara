@@ -7,9 +7,10 @@ import {
   resourceBasePath,
   sqlOperationOf,
   CAPABILITY_OPERATIONS,
+  resolveAssociation,
 } from '../../src/model/capability-semantics.js';
 import * as root from '../../src/index.js';
-import type { CapabilitySpec } from '../../src/types/index.js';
+import type { CapabilitySpec, EntitySpec } from '../../src/types/index.js';
 
 function makeCap(overrides: Partial<CapabilitySpec> = {}): CapabilitySpec {
   return {
@@ -164,5 +165,72 @@ describe('helpers', () => {
   it('is exported from the package root', () => {
     expect(root.resolveCapability).toBe(resolveCapability);
     expect(root.VERB_RULES).toBe(VERB_RULES);
+  });
+});
+
+describe('association routes live under the owning entity', () => {
+  function entity(name: string, fields: string[] = []): EntitySpec {
+    return {
+      name,
+      description: name,
+      module: 'content',
+      fields: ['id', ...fields].map((f) => ({ name: f, type: 'string', required: f === 'id' })),
+    };
+  }
+  const entities = [entity('post'), entity('tag'), entity('post_tag', ['post_id', 'tag_id'])];
+
+  it.each([
+    // [name, entities, owner, link, path]
+    ['tag_post', ['post_tag', 'post', 'tag'], 'post', 'post_tag', '/posts/:id/tag'],
+    ['untag_post', ['post_tag', 'post', 'tag'], 'post', 'post_tag', '/posts/:id/untag'],
+    ['tag_post', ['post', 'tag', 'post_tag'], 'post', 'post_tag', '/posts/:id/tag'],
+    ['tag_post', ['post', 'post_tag'], 'post', 'post_tag', '/posts/:id/tag'],
+    ['tag_posts', ['post_tag', 'post'], 'post', 'post_tag', '/posts/:id/tag'],
+    ['link_tag', ['post_tag', 'post', 'tag'], 'tag', 'post_tag', '/tags/:id/link'],
+  ])('%s with %j → owner %s, link %s, %s', (name, capEntities, owner, link, path) => {
+    const cap = makeCap({ name, entities: capEntities });
+    expect(resolveAssociation(cap, { entities })).toEqual({ owner, link });
+    const resolved = resolveCapability(cap, { entities });
+    expect(resolved.route.path).toBe(path);
+    expect(resolved.association).toEqual({ owner, link });
+  });
+
+  it('without a name match, the owner is the entity the others refer to (invite_member)', () => {
+    const members = [entity('workspace'), entity('workspace_member', ['workspace_id', 'user_id'])];
+    const cap = makeCap({ name: 'invite_member', entities: ['workspace_member', 'workspace'] });
+    expect(resolveAssociation(cap, { entities: members })).toEqual({ owner: 'workspace', link: 'workspace_member' });
+    expect(resolveCapability(cap, { entities: members }).route.path).toBe('/workspaces/:id/invite');
+  });
+
+  it('without a name match, the owner is the first entity that refers to no other', () => {
+    const cap = makeCap({ name: 'link_things', entities: ['post_tag', 'post', 'tag'] });
+    expect(resolveAssociation(cap, { entities })).toEqual({ owner: 'post', link: 'post_tag' });
+    expect(resolveCapability(cap, { entities }).route.path).toBe('/posts/:id/link');
+  });
+
+  it('detects join entities by name alone when specs are not given', () => {
+    const cap = makeCap({ name: 'link_things', entities: ['post_tag', 'post', 'tag'] });
+    expect(resolveAssociation(cap)).toEqual({ owner: 'post', link: 'post_tag' });
+  });
+
+  it('a single-entity association owns and links the same entity', () => {
+    const cap = makeCap({ name: 'untag_post', entities: ['post_tag'] });
+    expect(resolveAssociation(cap)).toEqual({ owner: 'post_tag', link: 'post_tag' });
+    expect(resolveCapability(cap).route.path).toBe('/post_tags/:id/untag');
+  });
+
+  it('an explicit route still wins', () => {
+    const cap = makeCap({ name: 'tag_post', entities: ['post_tag', 'post'], route: { method: 'POST', path: '/tags' } });
+    expect(resolveCapability(cap, { entities }).route.path).toBe('/tags');
+    expect(resolveCapability(cap, { entities }).association).toEqual({ owner: 'post', link: 'post_tag' });
+  });
+
+  it('is only resolved for associate/dissociate operations', () => {
+    expect(resolveCapability(makeCap({ name: 'get_post' }), { entities }).association).toBeUndefined();
+    expect(resolveCapability(makeCap({ name: 'tag_post', operation: 'update' }), { entities }).association).toBeUndefined();
+  });
+
+  it('is exported from the package root', () => {
+    expect(root.resolveAssociation).toBe(resolveAssociation);
   });
 });

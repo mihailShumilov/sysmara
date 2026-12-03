@@ -49,7 +49,23 @@ export interface ResolvedCapability {
   operation: CapabilityOperation;
   route: CapabilityRoute;
   transition?: CapabilityTransition;
+  /** For associate/dissociate: the owning and link entities (see {@link resolveAssociation}). */
+  association?: CapabilityAssociation;
   origin: 'inferred' | 'spec';
+}
+
+/**
+ * The entities an associate/dissociate capability works with.
+ *
+ * - `owner`: the entity whose record the route `:id` names, which is loaded as
+ *   `resource` for policies and gives the route its base path (`tag_post` →
+ *   `/posts/:id/tag`).
+ * - `link`: the entity whose rows the capability creates or deletes (the
+ *   join entity, e.g. `post_tag`). Equal to `owner` for single-entity capabilities.
+ */
+export interface CapabilityAssociation {
+  owner: string;
+  link: string;
 }
 
 /**
@@ -158,6 +174,72 @@ export function pluralizeResource(entity: string): string {
   return entity.endsWith('s') ? entity : `${entity}s`;
 }
 
+/** Whether `name` embeds `other` as a whole `_`-separated part (`post_tag` embeds `post` and `tag`). */
+function embedsEntity(name: string, other: string): boolean {
+  return name.startsWith(`${other}_`) || name.endsWith(`_${other}`) || name.includes(`_${other}_`);
+}
+
+/** Whether entity `name` refers to `other`: by name (`post_tag` → `post`) or by a `<other>_id` field. */
+function refersTo(name: string, other: string, specs: Pick<SystemSpecs, 'entities'> | undefined): boolean {
+  if (embedsEntity(name, other)) return true;
+  const spec = specs?.entities.find((e) => e.name === name);
+  return spec !== undefined && spec.fields.some((f) => f.name === `${other}_id`);
+}
+
+/** A join entity refers to at least two of the capability's other entities. */
+function isJoinEntity(name: string, entities: readonly string[], specs: Pick<SystemSpecs, 'entities'> | undefined): boolean {
+  return entities.filter((other) => other !== name && refersTo(name, other, specs)).length >= 2;
+}
+
+/**
+ * Resolves the owning and link entities of an association capability.
+ *
+ * Owner, in order of preference:
+ * 1. the entity named by the capability's subject — the part after the verb
+ *    (`tag_post` → `post`, also `tag_posts`); the longest entity prefixing the
+ *    subject otherwise (`tag_post_with_label` → `post`);
+ * 2. the first entity that refers to none of the capability's other entities
+ *    (by name, `post_tag` → `post`, or by a `<entity>_id` field);
+ * 3. the first entity that is not a join entity (one referring to two or more
+ *    of the others);
+ * 4. the first entity.
+ *
+ * Link: a join entity among the others, else one referring to the owner, else
+ * the first other entity, else the owner itself.
+ *
+ * @param cap - The capability (normally an associate/dissociate one).
+ * @param specs - Entity specs, used to detect join entities by their `*_id` fields.
+ * @returns The owner and link entities, or `undefined` when the capability has no entities.
+ */
+export function resolveAssociation(
+  cap: Pick<CapabilitySpec, 'name' | 'entities'>,
+  specs?: Pick<SystemSpecs, 'entities'>,
+): CapabilityAssociation | undefined {
+  const entities = cap.entities;
+  const [first] = entities;
+  if (first === undefined) return undefined;
+
+  const lower = cap.name.toLowerCase();
+  const prefix = matchVerbRule(lower)?.prefixes.find((p) => lower.startsWith(p)) ?? `${verbOf(lower)}_`;
+  const subject = lower.slice(prefix.length);
+  const named =
+    entities.find((e) => e === subject || pluralizeResource(e) === subject) ??
+    [...entities].sort((a, b) => b.length - a.length).find((e) => subject.startsWith(`${e}_`));
+  const owner =
+    named ??
+    entities.find((e) => !entities.some((other) => other !== e && refersTo(e, other, specs))) ??
+    entities.find((e) => !isJoinEntity(e, entities, specs)) ??
+    first;
+
+  const others = entities.filter((e) => e !== owner);
+  const link =
+    others.find((e) => isJoinEntity(e, entities, specs)) ??
+    others.find((e) => refersTo(e, owner, specs)) ??
+    others[0] ??
+    owner;
+  return { owner, link };
+}
+
 /** The collection path for a capability: `/<plural of first entity>` (or `/resources`). */
 export function resourceBasePath(cap: Pick<CapabilitySpec, 'entities'>): string {
   return `/${pluralizeResource(cap.entities[0] ?? 'resource')}`;
@@ -173,8 +255,8 @@ function customPath(name: string): string {
   return `/${name.toLowerCase().replace(/_/g, '-')}`;
 }
 
-function buildPath(shape: RouteShape | 'custom', cap: CapabilitySpec, verb: string): string {
-  const base = resourceBasePath(cap);
+function buildPath(shape: RouteShape | 'custom', cap: CapabilitySpec, verb: string, owner?: string): string {
+  const base = owner === undefined ? resourceBasePath(cap) : `/${pluralizeResource(owner)}`;
   switch (shape) {
     case 'collection':
       return base;
@@ -203,28 +285,32 @@ function inferTransitionTarget(name: string, rule: VerbRule | undefined): string
  * from that operation's default shape instead.
  *
  * @param cap - The capability to resolve.
- * @param _specs - The surrounding system specs (reserved for entity-aware resolution).
+ * @param specs - The surrounding system specs (entity fields help detect join entities for associations).
  * @returns The resolved capability semantics.
  */
 export function resolveCapability(
   cap: CapabilitySpec,
-  _specs?: Pick<SystemSpecs, 'entities'>,
+  specs?: Pick<SystemSpecs, 'entities'>,
 ): ResolvedCapability {
   const matched = matchVerbRule(cap.name);
   const operation: CapabilityOperation =
     cap.operation ?? (cap.transition ? 'transition' : matched?.operation ?? 'custom');
   // Only use the verb rule when it agrees with the (possibly declared) operation.
   const rule = matched !== undefined && matched.operation === operation ? matched : undefined;
+  // Associations route under (and authorize against) their owning entity, not the join entity.
+  const association =
+    operation === 'associate' || operation === 'dissociate' ? resolveAssociation(cap, specs) : undefined;
 
   const route: CapabilityRoute = cap.route
     ? { method: cap.route.method, path: cap.route.path }
     : {
         method: rule?.method ?? OPERATION_DEFAULTS[operation].method,
-        path: buildPath(rule?.shape ?? OPERATION_DEFAULTS[operation].shape, cap, verbOf(cap.name)),
+        path: buildPath(rule?.shape ?? OPERATION_DEFAULTS[operation].shape, cap, verbOf(cap.name), association?.owner),
       };
 
   const explicit = cap.operation !== undefined || cap.route !== undefined || cap.transition !== undefined;
   const resolved: ResolvedCapability = { operation, route, origin: explicit ? 'spec' : 'inferred' };
+  if (association !== undefined) resolved.association = association;
   if (operation === 'transition') {
     resolved.transition = cap.transition
       ? { field: cap.transition.field, to: cap.transition.to }

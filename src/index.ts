@@ -102,11 +102,12 @@ export {
   matchVerbRule,
   pluralizeResource,
   resourceBasePath,
+  resolveAssociation,
   sqlOperationOf,
   hasTransitionTarget,
   routeKey,
 } from './model/index.js';
-export type { ResolvedCapability, RouteShape, VerbRule } from './model/index.js';
+export type { ResolvedCapability, CapabilityAssociation, RouteShape, VerbRule } from './model/index.js';
 
 // Database — adapter interface, registry, and shared types
 export { registerAdapter, getAdapter, listAdapters } from './database/index.js';

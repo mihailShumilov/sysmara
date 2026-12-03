@@ -4,6 +4,7 @@ import { buildSystemGraph, buildSystemMap } from '../../src/graph/index.js';
 import { runDiagnostics } from '../../src/diagnostics/index.js';
 import { compileCapabilities } from '../../src/compiler/index.js';
 import { enforcePolicies, policiesForCapability } from '../../src/runtime/policy-enforcement.js';
+import { resolveCapability } from '../../src/model/capability-semantics.js';
 import { ForbiddenError } from '../../src/runtime/errors.js';
 import type { ActorContext, SystemSpecs } from '../../src/types/index.js';
 import * as path from 'node:path';
@@ -287,5 +288,21 @@ describe('example policies evaluate as intended', () => {
     expect(() => enforce(specs, 'create_article', writer, { input: { author_id: 'u2' } })).toThrow(ForbiddenError);
     expect(() => enforce(specs, 'list_articles', anon, { query: { status: 'published' } })).not.toThrow();
     expect(() => enforce(specs, 'list_articles', anon, { query: {} })).toThrow(ForbiddenError);
+  });
+});
+
+describe('example association routes live under the owning entity', () => {
+  it.each([
+    ['ai-prompts/blog-platform', 'tag_post', 'POST /posts/:id/tag', 'post', 'post_tag'],
+    ['ai-prompts/blog-platform', 'untag_post', 'POST /posts/:id/untag', 'post', 'post_tag'],
+    ['ai-prompts/saas-task-manager', 'invite_member', 'POST /workspaces/:id/invite', 'workspace', 'workspace_member'],
+  ])('%s %s → %s (owner %s, link %s)', async (example, capName, route, owner, link) => {
+    const { specs } = await loadExampleSpecs(example);
+    if (!specs) throw new Error(`no specs parsed for ${example}`);
+    const cap = specs.capabilities.find((c) => c.name === capName);
+    if (!cap) throw new Error(`unknown capability ${capName}`);
+    const resolved = resolveCapability(cap, specs);
+    expect(`${resolved.route.method} ${resolved.route.path}`).toBe(route);
+    expect(resolved.association).toEqual({ owner, link });
   });
 });

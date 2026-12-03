@@ -440,6 +440,8 @@ capabilities:
     module: content
     entities:
       - post_tag
+      - post
+      - tag
     input:
       - name: post_id
         type: uuid

@@ -12,6 +12,7 @@ export {
   matchVerbRule,
   pluralizeResource,
   resourceBasePath,
+  resolveAssociation,
   sqlOperationOf,
   hasTransitionTarget,
   routeKey,
@@ -22,6 +23,7 @@ export type {
   CapabilityRoute,
   CapabilityTransition,
   ResolvedCapability,
+  CapabilityAssociation,
   RouteShape,
   VerbRule,
 } from './capability-semantics.js';
