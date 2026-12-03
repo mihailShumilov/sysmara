@@ -171,6 +171,7 @@ describe('commandDoctor --json', () => {
       ['Diagnostics', 'fail'],
       ['Orphan Detection', 'pass'],
       ['Module Cycles', 'pass'],
+      ['Scaffold Stamps', 'pass'],
     ]);
     expect(out.sections[6]?.details).toEqual([
       "[ERROR] Flow 'user_registration' step 'send_welcome_email' references undefined capability/action 'send_welcome_email'",

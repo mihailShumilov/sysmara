@@ -10,6 +10,18 @@
  * reproducible.
  */
 
+/**
+ * The release that introduced the current layout of scaffolded editable
+ * files (0.9.0: handlers, policies, services and server.ts read spec data
+ * from the generated wiring). Files stamped by an older release, or not
+ * stamped at all, predate it — AX505. Bump this only when a release changes
+ * what scaffolded files must look like, not on every release.
+ */
+export const SCAFFOLD_LAYOUT_VERSION = '0.9.0';
+
+/** Where AX505 sends users: how to bring editable files up to the current layout. */
+export const UPGRADE_GUIDE_URL = 'https://sysmara.com/docs/guides/upgrading/';
+
 /** The package whose version the stamp records. */
 const STAMP_PACKAGE = '@sysmara/core';
 
@@ -47,4 +59,32 @@ export function stampScaffold(content: string, version: string): string {
  */
 export function readScaffoldStamp(content: string): string | null {
   return STAMP_PATTERN.exec(content)?.[1] ?? null;
+}
+
+/** The numeric `major.minor.patch` of a version (`0.9.0-rc.1` → `[0, 9, 0]`), or `null` when it has none. */
+function versionCore(version: string): [number, number, number] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * Whether a stamped version predates a layout version, comparing
+ * `major.minor.patch` only — prereleases of a release share its layout
+ * (`0.9.0-0` is not older than `0.9.0`).
+ *
+ * @param stamped - The version in a file's stamp.
+ * @param layout - The layout version (default {@link SCAFFOLD_LAYOUT_VERSION}).
+ * @returns `true` when `stamped` is older; `false` when it is the same or newer,
+ *   or either version is not `x.y.z`.
+ */
+export function stampPredates(stamped: string, layout: string = SCAFFOLD_LAYOUT_VERSION): boolean {
+  const a = versionCore(stamped);
+  const b = versionCore(layout);
+  if (a === null || b === null) return false;
+  for (let i = 0; i < 3; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff < 0;
+  }
+  return false;
 }

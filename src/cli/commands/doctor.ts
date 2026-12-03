@@ -2,7 +2,8 @@
  * @module cli/commands/doctor
  * Comprehensive system health check for a SysMARA project. Validates the config
  * file, spec directory, parsing, cross-validation, module boundaries, invariant
- * specs, diagnostics, orphan detection, and dependency cycles.
+ * specs, diagnostics, orphan detection, dependency cycles, and the scaffold
+ * stamps of editable files (AX505).
  */
 
 import * as fs from 'node:fs/promises';
@@ -11,8 +12,10 @@ import * as process from 'node:process';
 import { parseSpecDirectory, crossValidate } from '../../spec/index.js';
 import { validateModuleBoundaries, validateCapabilityBoundaries, detectModuleCycles } from '../../boundaries/index.js';
 import { validateInvariantSpecs } from '../../invariants/index.js';
-import { runDiagnostics } from '../../diagnostics/index.js';
-import type { SysmaraConfig } from '../../types/index.js';
+import { runDiagnostics, checkScaffoldStamps } from '../../diagnostics/index.js';
+import type { ScaffoldedFile } from '../../diagnostics/index.js';
+import { scaffoldSpecs } from '../../scaffold/index.js';
+import type { SysmaraConfig, SystemSpecs } from '../../types/index.js';
 import { header, success, error } from '../format.js';
 import { printJson, diagnosticLine } from '../shared.js';
 
@@ -47,9 +50,10 @@ async function fileExists(filePath: string): Promise<boolean> {
 }
 
 /**
- * Runs a comprehensive health check across nine diagnostic sections:
+ * Runs a comprehensive health check across ten diagnostic sections:
  * configuration, spec directory, parsing, cross-validation, module boundaries,
- * invariant specs, full diagnostics, orphan detection, and dependency cycles.
+ * invariant specs, full diagnostics, orphan detection, dependency cycles, and
+ * scaffold stamps (AX505: editable files scaffolded for an older layout; a warning).
  * Each section reports pass/warn/fail status.
  *
  * @param cwd - Current working directory (project root).
@@ -186,8 +190,46 @@ export async function commandDoctor(cwd: string, config: SysmaraConfig, jsonMode
   });
   if (cycles.length > 0) overallHealthy = false;
 
+  // 10. Scaffolded editable files written for an older layout (AX505). A warning:
+  // the app still runs, but those files do not follow spec edits.
+  const stampDiags = checkScaffoldStamps(await readScaffoldedFiles(cwd, config, specs));
+  sections.push({
+    name: 'Scaffold Stamps',
+    status: stampDiags.length === 0 ? 'pass' : 'warn',
+    message: stampDiags.length === 0
+      ? 'Scaffolded files match the current layout'
+      : `${stampDiags.length} scaffolded file(s) predate the current layout`,
+    details: stampDiags.map((d) => `[${d.code}] ${d.message}. ${d.suggestion ?? ''}`.trimEnd()),
+  });
+
   outputResults(sections, overallHealthy, jsonMode);
   if (!overallHealthy) process.exit(1);
+}
+
+/**
+ * Reads the editable files `sysmara build` scaffolds for these specs (and
+ * `app/server.ts`) that exist on disk, with project-relative POSIX paths.
+ *
+ * @param cwd - Project root.
+ * @param config - Project configuration (`appDir`).
+ * @param specs - The parsed specs (decide which files are scaffolded).
+ * @returns The existing scaffolded files, in scaffold order then `server.ts`.
+ */
+async function readScaffoldedFiles(cwd: string, config: SysmaraConfig, specs: SystemSpecs): Promise<ScaffoldedFile[]> {
+  const appDir = path.resolve(cwd, config.appDir);
+  const relativePaths = [...scaffoldSpecs(specs).files.map((f) => f.path), 'server.ts'];
+  const files = await Promise.all(
+    relativePaths.map(async (relativePath): Promise<ScaffoldedFile | null> => {
+      const absolute = path.join(appDir, relativePath);
+      try {
+        const content = await fs.readFile(absolute, 'utf-8');
+        return { path: path.relative(cwd, absolute).split(path.sep).join('/'), content };
+      } catch {
+        return null; // not scaffolded yet: the next build writes the current layout
+      }
+    }),
+  );
+  return files.filter((f): f is ScaffoldedFile => f !== null);
 }
 
 /**

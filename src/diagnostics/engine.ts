@@ -47,6 +47,7 @@ const DEFAULT_GENERATED_DIR = 'app/generated';
  * - **AX3xx** - Module boundary violations including circular dependencies, forbidden dependency usage, and cross-boundary entity access.
  * - **AX4xx** - Orphan detection for entities and capabilities not assigned to modules, and policies without valid capability targets.
  * - **AX5xx** - Safety checks validating consistency between safe-edit-zone declarations and the generated manifest.
+ *   (AX505, outdated scaffolded editable files, needs file contents: see `checkScaffoldStamps`, run by `sysmara doctor`.)
  * - **AX6xx** - Consistency checks for self-referencing module dependency declarations (AX601 is retired; allowed/forbidden overlap is AX301).
  * - **AX7xx** - Route checks: capabilities resolving to the same HTTP method and path (AX701);
  *   policy conditions on `resource.*` paths that are never loaded (AX702); custom
