@@ -16,6 +16,7 @@ import type {
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
+import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
  * Generates an entity file with full type-checked validation logic.
@@ -157,7 +158,7 @@ export function generateCapabilityImpl(
     ? `  enforcePolicies(${policyList}, ctx.actor, policyContextFor(ctx));\n\n`
     : '';
   const targetOptions = `{ operation: '${op}', entity: '${entityPascal}' }`;
-  const authorizeCall = (fn: 'authorizeRecord' | 'authorizeOptionalRecord', repoVar: string): string =>
+  const authorizeCall = (fn: AuthorizeHelper, repoVar: string): string =>
     `${fn}(${policyList}, ctx, (recordId) => ${repoVar}.findById(recordId), ${targetOptions})`;
   const targetComment = `  // Load the target ${primaryEntity} and enforce policies against it (403 before 400/404)\n`;
 
@@ -168,122 +169,31 @@ export function generateCapabilityImpl(
         .join('\n') + '\n'
     : '';
 
-  // Generate operation-specific body
-  let body: string;
-  let authorizeImport: 'authorizeRecord' | 'authorizeOptionalRecord' | undefined;
-
-  switch (op) {
-    case 'create':
-      body = `${policyCode}  // Create ${primaryEntity} using ORM repository
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const result = await repo.create(input as unknown as Partial<${entityPascal}>);
-${invariantCode}
-  return result as unknown as ${pascal}Output;`;
-      break;
-    case 'read':
-      authorizeImport = 'authorizeRecord';
-      body = `  // Find ${primaryEntity} by ID; policies are enforced against the loaded record (403 before 400/404)
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { record: result } = await ${authorizeCall('authorizeRecord', 'repo')};
-
-  return result as unknown as ${pascal}Output;`;
-      break;
-    case 'list':
-      body = `${policyCode}  // List ${primaryEntity} records (use query params for GET requests)
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
-  const filters = filterParams as unknown as Partial<${entityPascal}>;
-  const hasFilters = Object.keys(filters).length > 0;
-  if (limitStr && !/^\\d+$/.test(limitStr)) {
-    throw new ValidationError('Invalid limit: must be a non-negative integer');
-  }
-  if (offsetStr && !/^\\d+$/.test(offsetStr)) {
-    throw new ValidationError('Invalid offset: must be a non-negative integer');
-  }
-  const limit = limitStr ? parseInt(limitStr, 10) : 50;
-  const offset = offsetStr ? parseInt(offsetStr, 10) : 0;
-  const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
-
-  return { items: results, count: results.length, limit, offset } as unknown as ${pascal}Output;`;
-      break;
-    case 'update':
-      authorizeImport = 'authorizeRecord';
-      body = `${targetComment}  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { id } = await ${authorizeCall('authorizeRecord', 'repo')};
-
-  // Update ${primaryEntity}
-  const data: Record<string, unknown> = { ...((ctx.body ?? {}) as Record<string, unknown>) };
-  delete data.id;
-  const result = await repo.update(id, data as Partial<${entityPascal}>);
-${invariantCode}
-  return result as unknown as ${pascal}Output;`;
-      break;
-    case 'delete':
-      authorizeImport = 'authorizeRecord';
-      body = `${targetComment}  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { id } = await ${authorizeCall('authorizeRecord', 'repo')};
-
-  // Delete ${primaryEntity}
-  await repo.delete(id);
-
-  return { success: true } as unknown as ${pascal}Output;`;
-      break;
-    case 'transition': {
-      authorizeImport = 'authorizeRecord';
-      const transitionField = resolved.transition?.field ?? 'status';
-      const targetStatus = resolved.transition?.to ?? 'updated';
-      body = `${targetComment}  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { id } = await ${authorizeCall('authorizeRecord', 'repo')};
-
-  // Status transition: set ${primaryEntity}.${transitionField} to '${targetStatus}'
-  const result = await repo.update(id, { ${transitionField}: '${targetStatus}' } as unknown as Partial<${entityPascal}>);
-${invariantCode}
-  return result as unknown as ${pascal}Output;`;
-      break;
-    }
-    case 'associate': {
-      // For operations like tag_post — create an association record
-      authorizeImport = 'authorizeOptionalRecord';
-      const assocPascal = toPascalCase(associationEntity);
-      body = `${targetComment}  const target = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  await ${authorizeCall('authorizeOptionalRecord', 'target')};
-
-  // Create association record in ${associationEntity}
-  const repo = orm.repository<${assocPascal}>('${associationEntity}', '${capability.name}');
-  const result = await repo.create(input as unknown as Partial<${assocPascal}>);
-
-  return result as unknown as ${pascal}Output;`;
-      break;
-    }
-    case 'dissociate': {
-      authorizeImport = 'authorizeOptionalRecord';
-      const assocPascal = toPascalCase(associationEntity);
-      body = `${targetComment}  const target = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  await ${authorizeCall('authorizeOptionalRecord', 'target')};
-
-  // Remove association record from ${associationEntity}
-  const repo = orm.repository<${assocPascal}>('${associationEntity}', '${capability.name}');
-${resolveIdCode}  await repo.delete(id);
-
-  return { success: true } as unknown as ${pascal}Output;`;
-      break;
-    }
-  }
+  // Operation-specific body (see ./capability-operations)
+  const emitter = OPERATION_EMITTERS[op];
+  const body = emitter.body({
+    capabilityName: capability.name,
+    pascal,
+    primaryEntity,
+    entityPascal,
+    associationEntity,
+    policyCode,
+    invariantCode,
+    targetComment,
+    resolveIdCode,
+    transition: resolved.transition,
+    authorizeCall,
+  });
 
   // Build core framework imports
   const coreImports = ['SysmaraORM'];
   const coreTypeImports = ['HandlerContext'];
-  if (authorizeImport) {
-    coreImports.push(authorizeImport);
+  if (emitter.authorize) {
+    coreImports.push(emitter.authorize);
   } else if (capability.policies.length > 0) {
     coreImports.push('enforcePolicies', 'policyContextFor');
   }
-  if (op === 'dissociate') {
-    coreImports.push('associationRecordId');
-  }
-  if (op === 'list' || op === 'dissociate') {
-    coreImports.push('ValidationError');
-  }
+  coreImports.push(...(emitter.imports ?? []));
 
   return `// ============================================================
 // SCAFFOLD: capability:${capability.name}
