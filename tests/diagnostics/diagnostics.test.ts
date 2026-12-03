@@ -30,6 +30,8 @@ describe('runDiagnostics', () => {
           name: 'create-user',
           description: 'Creates a user',
           module: 'auth',
+          // The hyphenated name matches no verb rule, so the operation is declared
+          operation: 'create',
           entities: ['User'],
           input: [],
           output: [],
@@ -413,6 +415,33 @@ describe('runDiagnostics route checks (AX7xx)', () => {
   });
 });
 
+describe('runDiagnostics custom capabilities (AX703)', () => {
+  function cap(name: string, extra: Partial<SystemSpecs['capabilities'][number]> = {}): SystemSpecs['capabilities'][number] {
+    return { name, description: name, module: 'content', entities: ['post'], input: [], output: [], policies: [], invariants: [], ...extra };
+  }
+
+  it('warns about a capability that matches no verb rule and declares no operation', () => {
+    const found = runDiagnostics(makeSpecs({ capabilities: [cap('reset_password')] })).diagnostics.filter((d) => d.code === 'AX703');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('warning');
+    expect(found[0]?.source).toBe('capability:reset_password');
+    expect(found[0]?.message).toContain("'reset_password'");
+    expect(found[0]?.message).toContain('501');
+    expect(found[0]?.suggestion).toContain('operation');
+  });
+
+  it('does not warn about inferred operations, declared operations or an explicit custom operation', () => {
+    const found = runDiagnostics(makeSpecs({
+      capabilities: [
+        cap('get_post'),
+        cap('show_post', { operation: 'read', route: { method: 'GET', path: '/posts/:id/show' } }),
+        cap('rebuild_index', { operation: 'custom' }),
+      ],
+    })).diagnostics.filter((d) => d.code === 'AX703');
+    expect(found).toEqual([]);
+  });
+});
+
 describe('runDiagnostics policy evaluability (AX702)', () => {
   type Cap = SystemSpecs['capabilities'][number];
   type Policy = SystemSpecs['policies'][number];
@@ -454,7 +483,7 @@ describe('runDiagnostics policy evaluability (AX702)', () => {
     expect(found[0]?.suggestion).toBeDefined();
   });
 
-  it('warns about resource.* on list capabilities but not on custom ones (served as reads by id)', () => {
+  it('warns about resource.* on list capabilities but not on custom ones (hand-written handlers)', () => {
     const found = ax702({
       capabilities: [
         cap('list_posts', ['live_only']),
@@ -467,13 +496,12 @@ describe('runDiagnostics policy evaluability (AX702)', () => {
     expect(found[0]?.message).toContain('list operation');
   });
 
-  it('warns about relation paths on custom capabilities', () => {
+  it('does not check custom capabilities (their handlers are hand-written; see AX703)', () => {
     const found = ax702({
       capabilities: [cap('reindex_post', ['ws'], { route: { method: 'POST', path: '/posts/:id/reindex' } })],
       policies: [policy('ws', [{ field: 'resource.workspace.owner_id', operator: 'eq', value: 'actor.id' }])],
     });
-    expect(found).toHaveLength(1);
-    expect(found[0]?.message).toContain('relation path');
+    expect(found).toEqual([]);
   });
 
   it('warns about relation paths (more than one segment after resource.) on any operation', () => {
@@ -493,8 +521,16 @@ describe('runDiagnostics policy evaluability (AX702)', () => {
   it('warns when a record-loading capability has no id source (no :id route, no id input)', () => {
     const found = ax702({
       capabilities: [
-        cap('export_post', ['live_only'], { input: [{ name: 'post_id', type: 'string', required: true }] }),
-        cap('archive_post_by_body', ['live_only'], { operation: 'custom', input: [{ name: 'id', type: 'string', required: true }] }),
+        cap('export_post', ['live_only'], {
+          operation: 'read',
+          route: { method: 'POST', path: '/posts/export' },
+          input: [{ name: 'post_id', type: 'string', required: true }],
+        }),
+        cap('archive_post_by_body', ['live_only'], {
+          operation: 'read',
+          route: { method: 'POST', path: '/posts/archive' },
+          input: [{ name: 'id', type: 'string', required: true }],
+        }),
         cap('reindex_post', ['live_only'], { route: { method: 'POST', path: '/posts/:id/reindex' } }),
       ],
       policies: [policy('live_only', [{ field: 'resource.status', operator: 'eq', value: 'live' }])],

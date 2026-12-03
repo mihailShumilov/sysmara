@@ -122,3 +122,23 @@ export class PayloadTooLargeError extends SysmaraError {
     super('PAYLOAD_TOO_LARGE', `Request body exceeds the ${limit}-byte limit`, 413, { limit });
   }
 }
+
+/**
+ * Error indicating that a capability has no implementation yet. Custom
+ * capabilities (no CRUD verb and no declared `operation`) have no generic
+ * behaviour: `sysmara start` and the scaffolded handler answer this until the
+ * handler is written. Maps to HTTP 501 with error code `NOT_IMPLEMENTED`.
+ */
+export class NotImplementedError extends SysmaraError {
+  /**
+   * @param capability - The capability that is not implemented.
+   */
+  constructor(capability: string) {
+    super(
+      'NOT_IMPLEMENTED',
+      `Capability "${capability}" is not implemented: it has no generic behaviour (declare an 'operation' or implement its handler)`,
+      501,
+      { capability },
+    );
+  }
+}

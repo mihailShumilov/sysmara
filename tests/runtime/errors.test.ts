@@ -6,6 +6,7 @@ import {
   ForbiddenError,
   BadRequestError,
   ConflictError,
+  NotImplementedError,
 } from '../../src/runtime/errors.js';
 
 describe('SysmaraError', () => {
@@ -61,5 +62,15 @@ describe('ConflictError', () => {
     expect(err.details).toEqual({ constraint: 'unique' });
     expect(err).toBeInstanceOf(SysmaraError);
     expect(new ConflictError().message).toBe('Conflict');
+  });
+});
+
+describe('NotImplementedError', () => {
+  it('has 501 status and names the capability', () => {
+    const err = new NotImplementedError('reset_password');
+    expect(err.statusCode).toBe(501);
+    expect(err.code).toBe('NOT_IMPLEMENTED');
+    expect(err.message).toContain('reset_password');
+    expect(err.details).toEqual({ capability: 'reset_password' });
   });
 });

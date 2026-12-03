@@ -33,8 +33,8 @@
  * existence is reported: an actor who is not permitted gets 403 whether or not
  * the record exists (a missing record has no fields, so `resource.*` allow
  * conditions cannot match), and only permitted actors learn about a missing
- * record (404). Custom capabilities are served as reads by id, so they load
- * their record too. For create/list capabilities there is no record and
+ * record (404). Custom capabilities are not auto-served (501 NOT_IMPLEMENTED
+ * until their handler is written). For create/list capabilities there is no record and
  * `resource.*` resolves to nothing. Only the primary entity's own row is
  * loaded: relation paths such as `resource.workspace.owner_id` resolve to
  * nothing as well. Diagnostic AX702 flags both cases.

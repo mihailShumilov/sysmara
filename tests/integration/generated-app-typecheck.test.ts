@@ -182,10 +182,23 @@ describe('implement-mode handlers for every operation kind', () => {
       cap('publish_post'),
       cap('tag_post', ['post', 'post_tag']),
       cap('untag_post', ['post', 'post_tag']),
+      // custom: a 501 TODO stub
+      cap('rebuild_post_index'),
     ],
     policies: [],
     invariants: [],
-    modules: [],
+    // A module so the implement-mode service class is generated (and type-checked) too
+    modules: [{
+      name: 'content',
+      description: 'content',
+      entities: ['post', 'post_tag'],
+      capabilities: [
+        'create_post', 'get_post', 'list_posts', 'update_post', 'delete_post',
+        'publish_post', 'tag_post', 'untag_post', 'rebuild_post_index',
+      ],
+      allowedDependencies: [],
+      forbiddenDependencies: [],
+    }],
     flows: [],
     safeEditZones: [],
     glossary: [],

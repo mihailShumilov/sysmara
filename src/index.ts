@@ -70,6 +70,7 @@ export {
   BadRequestError,
   ConflictError,
   PayloadTooLargeError,
+  NotImplementedError,
   constraintKind,
   constraintViolationError,
 } from './runtime/index.js';
@@ -100,8 +101,13 @@ export {
   pickAssociationInput,
   resolveDissociationId,
   requireObjectBody,
+  outputProjection,
+  projectOutput,
+  listQueryPlan,
+  parseListQuery,
+  DEFAULT_LIST_LIMIT,
 } from './runtime/index.js';
-export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, WritePlan, AssociationWritePlan } from './runtime/index.js';
+export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan, ListQuery } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

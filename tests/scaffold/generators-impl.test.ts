@@ -144,7 +144,7 @@ describe('generateCapabilityImpl', () => {
     expect(content).toContain('repo.findMany');
   });
 
-  it('validates pagination params in generated list handlers', () => {
+  it('parses list queries (filters, pagination, ordering) with the runtime parser', () => {
     const specs = makeSpecs();
     const cap = {
       name: 'list_users',
@@ -158,10 +158,9 @@ describe('generateCapabilityImpl', () => {
     };
 
     const content = generateCapabilityImpl(cap, specs);
-    // The runtime parser gives the same 400 (message and details.field) as sysmara start
-    expect(content).toMatch(/import \{[^}]*parsePaginationParam[^}]*\} from '@sysmara\/core';/);
-    expect(content).toContain("const limit = parsePaginationParam(limitStr, 'limit', 50);");
-    expect(content).toContain("const offset = parsePaginationParam(offsetStr, 'offset', 0);");
+    // The runtime parser gives the same 400 (message and details) as sysmara start
+    expect(content).toMatch(/import \{[^}]*parseListQuery[^}]*\} from '@sysmara\/core';/);
+    expect(content).toContain('const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, ');
     expect(content).not.toContain('ValidationError');
   });
 

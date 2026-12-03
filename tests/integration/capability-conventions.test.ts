@@ -21,6 +21,7 @@ import { commandStart } from '../../src/cli/commands/start.js';
 import { createCapabilityHandler } from '../../src/runtime/auto-handlers.js';
 import { SysmaraServer } from '../../src/runtime/server.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
+import { NotImplementedError } from '../../src/runtime/errors.js';
 import type {
   CapabilitySpec,
   EntitySpec,
@@ -87,11 +88,11 @@ const CONVENTIONS: Convention[] = [
   ['unlink_post', 'POST /posts/:id/unlink', 'POST /posts/:id/unlink', 'findById(post) + findById(post_tag) + delete(post_tag)', 'dissociate', 'delete'],
   ['invite_post', 'POST /posts/:id/invite', 'POST /posts/:id/invite', 'findById(post) + create(post_tag)', 'associate', 'insert'],
   ['kick_post', 'POST /posts/:id/kick', 'POST /posts/:id/kick', 'findById(post) + findById(post_tag) + delete(post_tag)', 'dissociate', 'delete'],
-  ['frobnicate_post', 'POST /frobnicate-post', 'POST /frobnicate-post', 'findById(post)', 'read', 'select'],
-  ['addendum_post', 'POST /addendum-post', 'POST /addendum-post', 'findById(post)', 'read', 'select'],
+  ['frobnicate_post', 'POST /frobnicate-post', 'POST /frobnicate-post', 'NOT_IMPLEMENTED', 'custom', 'select'],
+  ['addendum_post', 'POST /addendum-post', 'POST /addendum-post', 'NOT_IMPLEMENTED', 'custom', 'select'],
   ['create_status', 'POST /status', 'POST /status', 'create(status)', 'create', 'insert'],
   ['create_widget', 'POST /resources', 'POST /resources', 'create(unknown)', 'create', 'throws'],
-  ['ping', 'POST /ping', 'POST /ping', 'findById(unknown)', 'read', 'throws'],
+  ['ping', 'POST /ping', 'POST /ping', 'NOT_IMPLEMENTED', 'custom', 'throws'],
 ];
 
 function entitiesFor(name: string): string[] {
@@ -160,6 +161,7 @@ function makeConfig(overrides: Partial<SysmaraConfig> = {}): SysmaraConfig {
 function implOperation(source: string): string {
   const status = /Status transition: set \w+\.status to '(\w+)'/.exec(source);
   if (status) return `status:${status[1] ?? ''}`;
+  if (/throw new NotImplementedError/.test(source)) return 'custom';
   if (/\/\/ Create association record/.test(source)) return 'associate';
   if (/\/\/ Remove association record/.test(source)) return 'dissociate';
   if (/\/\/ Create \w+ using ORM/.test(source)) return 'create';
@@ -194,14 +196,21 @@ async function handlerCalls(cap: CapabilitySpec, specs: SystemSpecs): Promise<st
     actor: { id: 'tester', roles: [], attributes: {} },
     capability: cap.name,
   };
-  await createCapabilityHandler(cap, fakeOrm, specs)(ctx);
+  try {
+    await createCapabilityHandler(cap, fakeOrm, specs)(ctx);
+  } catch (err) {
+    // Custom capabilities are not auto-served: no repository call, 501 NOT_IMPLEMENTED
+    if (err instanceof NotImplementedError) return 'NOT_IMPLEMENTED';
+    throw err;
+  }
   return calls.join(' + ');
 }
 
 /** Maps a scaffold operation to the SQL operation it performs. */
 function sqlOperationFor(implOp: string): string {
   if (implOp === 'create' || implOp === 'associate') return 'insert';
-  if (implOp === 'read' || implOp === 'list') return 'select';
+  // SysmaraORM.capability() is a trusted path: it still runs a custom capability as a select
+  if (implOp === 'read' || implOp === 'list' || implOp === 'custom') return 'select';
   if (implOp === 'update' || implOp.startsWith('status:')) return 'update';
   if (implOp === 'delete' || implOp === 'dissociate') return 'delete';
   return implOp;
@@ -298,6 +307,7 @@ describe('capability conventions (per-module behaviour)', () => {
 
   it('start handler operation agrees with implement-mode scaffold operation', () => {
     const toImpl = (recorded: string): string => {
+      if (recorded === 'NOT_IMPLEMENTED') return 'custom';
       // Record-targeting handlers load the target record first (for resource.* policies).
       const calls = recorded.replace(/^findById\(\w+\) \+ /, '');
       const status = /update\(\w+,(\w+)\)/.exec(calls);

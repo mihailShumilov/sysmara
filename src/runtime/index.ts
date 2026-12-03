@@ -22,6 +22,7 @@ export {
   BadRequestError,
   ConflictError,
   PayloadTooLargeError,
+  NotImplementedError,
 } from './errors.js';
 
 export { constraintKind, constraintViolationError } from './constraint-errors.js';
@@ -56,8 +57,13 @@ export {
   pickAssociationInput,
   resolveDissociationId,
   requireObjectBody,
+  outputProjection,
+  projectOutput,
+  listQueryPlan,
+  parseListQuery,
+  DEFAULT_LIST_LIMIT,
 } from './auto-handlers.js';
-export type { CapabilityInputs, WritePlan, AssociationWritePlan } from './auto-handlers.js';
+export type { CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan, ListQuery } from './auto-handlers.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';

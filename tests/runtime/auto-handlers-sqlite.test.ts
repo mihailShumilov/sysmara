@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createCapabilityHandler, resolveDissociationId } from '../../src/runtime/auto-handlers.js';
 import type { AssociationWritePlan } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
-import { NotFoundError } from '../../src/runtime/errors.js';
+import { NotFoundError, NotImplementedError, ValidationError } from '../../src/runtime/errors.js';
 import type { CapabilitySpec, EntitySpec, HandlerContext, PolicySpec, SystemSpecs } from '../../src/types/index.js';
 
 function cap(overrides: Partial<CapabilitySpec> & { name: string }): CapabilitySpec {
@@ -72,6 +72,26 @@ const ws = ['workspace', 'workspace_member', 'user'];
 const capabilities: CapabilitySpec[] = [
   cap({ name: 'kick_workspace', entities: ws, input: [{ name: 'id', type: 'string', required: true }], policies: ['workspace_owner'] }),
   cap({ name: 'unlink_workspace', entities: ['workspace'], policies: ['workspace_owner'] }),
+  // A custom capability (no CRUD verb) with no policies of its own.
+  cap({ name: 'reset_password', entities: ['user'], input: [{ name: 'id', type: 'string', required: true }] }),
+  cap({
+    name: 'get_user',
+    entities: ['user'],
+    output: [{ name: 'id', type: 'string', required: true }, { name: 'name', type: 'string', required: true }],
+  }),
+  cap({ name: 'find_user', entities: ['user'], output: [{ name: 'user', type: 'user', required: true }] }),
+  cap({
+    name: 'list_users',
+    entities: ['user'],
+    input: [{ name: 'name', type: 'string', required: false }],
+    output: [{ name: 'id', type: 'string', required: true }, { name: 'name', type: 'string', required: true }],
+  }),
+  cap({
+    name: 'create_user',
+    entities: ['user'],
+    input: [{ name: 'name', type: 'string', required: true }, { name: 'password_hash', type: 'string', required: false }],
+    output: [{ name: 'id', type: 'string', required: true }, { name: 'name', type: 'string', required: true }],
+  }),
 ];
 
 const specs: SystemSpecs = {
@@ -157,6 +177,55 @@ describe('dissociate removes only links of the authorized owner', () => {
     const unlink = handler('unlink_workspace');
     await expect(unlink(ctx({ params: { id: 'wa' }, body: { id: 'wb' }, actor: alice }))).rejects.toBeInstanceOf(NotFoundError);
     expect(await orm.repository('workspace', 'unlink_workspace').findById('wb')).not.toBeNull();
+  });
+});
+
+describe('custom capabilities are not auto-served', () => {
+  it('reset_password answers 501 NOT_IMPLEMENTED and never returns the user record', async () => {
+    const reset = handler('reset_password');
+    const result = await reset(ctx({ body: { id: 'u1' } })).catch((e: unknown) => e);
+    expect(result).toBeInstanceOf(NotImplementedError);
+    expect(result).not.toMatchObject({ password_hash: 'bcrypt$secret' });
+  });
+});
+
+describe('responses follow the declared outputs', () => {
+  it('a read returns only the declared output fields', async () => {
+    await expect(handler('get_user')(ctx({ params: { id: 'u1' } }))).resolves.toEqual({ id: 'u1', name: 'Victim' });
+  });
+
+  it('an output naming the entity (no entity fields) returns the whole record', async () => {
+    await expect(handler('find_user')(ctx({ params: { id: 'u1' } }))).resolves.toMatchObject({ password_hash: 'bcrypt$secret' });
+  });
+
+  it('a create returns only the declared output fields', async () => {
+    const created = await handler('create_user')(ctx({ body: { name: 'New', password_hash: 'h' } }));
+    expect(Object.keys(created as object).sort()).toEqual(['id', 'name']);
+    expect(created).toMatchObject({ name: 'New' });
+  });
+
+  it('list items are projected to the declared output fields', async () => {
+    const listed = (await handler('list_users')(ctx({}))) as { items: unknown[] };
+    expect(listed.items).toEqual([{ id: 'u1', name: 'Victim' }]);
+  });
+});
+
+describe('list filters are restricted to declared inputs', () => {
+  it('filters on a declared input', async () => {
+    const listed = (await handler('list_users')(ctx({ query: { name: 'Nobody' } }))) as { items: unknown[] };
+    expect(listed.items).toEqual([]);
+  });
+
+  it('a filter on an entity field that is not a declared input is a 400 (no probing password_hash)', async () => {
+    const err = await handler('list_users')(ctx({ query: { password_hash: 'bcrypt$secret' } })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err).toMatchObject({ details: { entity: 'user', fields: ['password_hash'] } });
+  });
+
+  it('ordering by a field the response does not expose is a 400', async () => {
+    const err = await handler('list_users')(ctx({ query: { order_by: 'password_hash' } })).catch((e: unknown) => e);
+    expect(err).toMatchObject({ statusCode: 400, details: { entity: 'user', fields: ['password_hash'] } });
+    await expect(handler('list_users')(ctx({ query: { order_by: 'name', order_dir: 'desc' } }))).resolves.toMatchObject({ count: 1 });
   });
 });
 

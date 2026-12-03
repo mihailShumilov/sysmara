@@ -16,7 +16,14 @@ import type {
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
-import { associationWritePlan, capabilityWritePlan, createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
+import {
+  associationWritePlan,
+  capabilityWritePlan,
+  createDefaults,
+  listQueryPlan,
+  outputProjection,
+  requiredInputNames,
+} from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
@@ -115,8 +122,8 @@ export function generateCapabilityImpl(
 ): string {
   const pascal = toPascalCase(capability.name);
   const resolved = resolveCapability(capability, specs);
-  // Custom capabilities have no generic behaviour; scaffold a read by id as a starting point.
-  const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
+  // Custom capabilities have no generic behaviour: the emitter scaffolds a 501 TODO stub.
+  const op = resolved.operation;
   // Associations target their owning entity (tag_post → post) and write rows of
   // their link entity (post_tag), as resolved by resolveCapability.
   const primaryEntity = resolved.association?.owner ?? capability.entities[0] ?? 'unknown';
@@ -165,6 +172,7 @@ export function generateCapabilityImpl(
 
   // Operation-specific body (see ./capability-operations)
   const primaryEntitySpec = specs.entities.find((e) => e.name === primaryEntity);
+  const associationEntitySpec = specs.entities.find((e) => e.name === associationEntity);
   const emitter = OPERATION_EMITTERS[op];
   const bodyContext = {
     capabilityName: capability.name,
@@ -179,11 +187,10 @@ export function generateCapabilityImpl(
     requiredInputs: requiredInputNames(capability),
     createPlan: capabilityWritePlan(primaryEntitySpec, capability, 'create'),
     updatePlan: capabilityWritePlan(primaryEntitySpec, capability, 'update'),
-    associationPlan: associationWritePlan(
-      specs.entities.find((e) => e.name === associationEntity),
-      primaryEntity,
-      capability,
-    ),
+    associationPlan: associationWritePlan(associationEntitySpec, primaryEntity, capability),
+    listPlan: listQueryPlan(primaryEntitySpec, capability),
+    // Responses carry only the declared output fields (of the link entity for associate), as in sysmara start
+    outputFields: outputProjection(op === 'associate' ? associationEntitySpec : primaryEntitySpec, capability),
     transition: resolved.transition,
     authorizeCall,
   };
@@ -405,6 +412,7 @@ export function generateServiceImpl(
   const pascal = toPascalCase(mod.name);
   const capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
 
+  let usesCustom = false;
   const methodImpls = mod.capabilities
     .map((capName) => {
       const cap = capabilityMap.get(capName);
@@ -414,7 +422,7 @@ export function generateServiceImpl(
         cap ?? { name: capName, description: capName, module: mod.name, entities: [], input: [], output: [], policies: [], invariants: [] },
         specs,
       );
-      const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
+      const op = resolved.operation;
       const primaryEntity = resolved.association?.owner ?? cap?.entities[0] ?? 'unknown';
       const linkEntity = resolved.association?.link ?? primaryEntity;
 
@@ -449,6 +457,11 @@ export function generateServiceImpl(
           body = `    const repo = this.orm.repository<Record<string, unknown>>('${linkEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
           break;
         }
+        case 'custom': {
+          usesCustom = true;
+          body = `    // TODO: implement ${capName} (a custom capability has no generic behaviour)\n    void input;\n    throw new NotImplementedError('${capName}');`;
+          break;
+        }
       }
 
       return `
@@ -467,7 +480,7 @@ ${body}
 // Source: system/modules.yaml
 // ============================================================
 
-import { SysmaraORM } from '@sysmara/core';
+import { ${usesCustom ? 'NotImplementedError, ' : ''}SysmaraORM } from '@sysmara/core';
 
 /**
  * Service layer for the ${mod.name} module.

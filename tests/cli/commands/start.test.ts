@@ -67,7 +67,11 @@ function makeSpecs(): SystemSpecs {
         ],
       },
       { ...base, name: 'get_post', description: 'Read', entities: ['post'], policies: [] },
-      { ...base, name: 'list_posts', description: 'List', entities: ['post'], policies: ['members_read', 'editors_can_write'] },
+      {
+        ...base, name: 'list_posts', description: 'List', entities: ['post'], policies: ['members_read', 'editors_can_write'],
+        // Only status is a filter: other columns (author_id) cannot be probed through the query string
+        input: [{ name: 'status', type: 'string', required: false }],
+      },
       { ...base, name: 'publish_post', description: 'Publish', entities: ['post'], policies: ['editors_can_write', 'banned_blocked'] },
       { ...base, name: 'delete_post', description: 'Delete', entities: ['post'], policies: ['banned_blocked'] },
       {
@@ -104,6 +108,13 @@ function makeSpecs(): SystemSpecs {
         ],
       },
       { ...base, name: 'get_comment', description: 'Read a comment', entities: ['comment'], policies: [] },
+      // Custom: no verb rule and no declared operation → 501 until implemented
+      { ...base, name: 'rebuild_post_index', description: 'Custom', entities: ['post'], policies: [] },
+      {
+        ...base, name: 'get_post_title', description: 'Read a title', entities: ['post'], policies: [],
+        operation: 'read', route: { method: 'GET', path: '/posts/:id/title' },
+        output: [{ name: 'id', type: 'string', required: true }, { name: 'title', type: 'string', required: false }],
+      },
     ],
     policies: [
       {
@@ -781,5 +792,63 @@ describe('consistent validation between start and generated handlers', () => {
     const gen = await generatedFailure('tag_post', { params: { id: 'p1' }, body });
     expect(gen?.statusCode).toBe(400);
     expect(gen?.details).toEqual({ field: 'body' });
+  });
+});
+
+describe('custom capabilities, output projection and list filters agree in both apps', () => {
+  async function generatedCall(name: string, ctx: Partial<HandlerContext>): Promise<{ status: number; value: unknown }> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    try {
+      const value = await handler({
+        params: {}, query: {}, body: null,
+        actor: { id: 'u1', roles: ['editor'], attributes: {} },
+        capability: name,
+        ...ctx,
+      });
+      return { status: 200, value };
+    } catch (err) {
+      if (err instanceof SysmaraError) return { status: err.statusCode, value: { code: err.code, details: err.details } };
+      throw err;
+    }
+  }
+
+  async function startCall(method: string, path: string): Promise<{ status: number; value: unknown }> {
+    const res = await fetch(`${baseUrl}${path}`, { method, headers: { 'x-actor-id': 'u1', 'x-actor-roles': 'editor' } });
+    const json = (await res.json()) as { error?: { code: string; details?: unknown } };
+    return { status: res.status, value: json.error ? { code: json.error.code, details: json.error.details } : json };
+  }
+
+  it('a custom capability answers 501 NOT_IMPLEMENTED in both', async () => {
+    await seed();
+    const gen = await generatedCall('rebuild_post_index', { body: { id: 'p1' } });
+    const started = await startCall('POST', '/rebuild-post-index');
+    expect(gen.status).toBe(501);
+    expect(started).toEqual(gen);
+    expect(gen.value).toMatchObject({ code: 'NOT_IMPLEMENTED' });
+  });
+
+  it('a read with declared output fields returns only those fields in both', async () => {
+    await seed();
+    const gen = await generatedCall('get_post_title', { params: { id: 'p4' } });
+    const started = await startCall('GET', '/posts/p4/title');
+    expect(Object.keys(gen.value as object).sort()).toEqual(['id', 'title']);
+    expect(started).toEqual(gen);
+  });
+
+  it('list filters on a declared input in both', async () => {
+    await seed();
+    const gen = await generatedCall('list_posts', { query: { status: 'hidden' } });
+    const started = await startCall('GET', '/posts?status=hidden');
+    expect(gen.status).toBe(200);
+    expect((gen.value as { items: Array<{ id: string }> }).items.map((p) => p.id)).toEqual(['p3']);
+    expect(started).toEqual(gen);
+  });
+
+  it('a list filter on an undeclared column is a 400 in both', async () => {
+    const gen = await generatedCall('list_posts', { query: { author_id: 'u1' } });
+    const started = await startCall('GET', '/posts?author_id=u1');
+    expect(gen).toEqual({ status: 400, value: { code: 'VALIDATION_ERROR', details: { entity: 'post', fields: ['author_id'] } } });
+    expect(started).toEqual(gen);
   });
 });

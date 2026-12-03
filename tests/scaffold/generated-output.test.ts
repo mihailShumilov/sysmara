@@ -322,7 +322,7 @@ describe('scaffold implement mode: capability handlers', () => {
       // ============================================================
 
       import type { HandlerContext } from '@sysmara/core';
-      import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput } from '@sysmara/core';
+      import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput, projectOutput } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
       import type { Post } from '../entities/post.js';
 
@@ -376,7 +376,7 @@ describe('scaffold implement mode: capability handlers', () => {
           throw new Error(\`Invariant violation: \${postTitleNotEmptyViolation.message}\`);
         }
 
-        return result as unknown as CreatePostOutput;
+        return projectOutput(result, ["id"]) as unknown as CreatePostOutput;
       }
       "
     `);
@@ -387,7 +387,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord, projectOutput } from '@sysmara/core';",
         "import type { GetPostInput, GetPostOutput } from '../generated/routes/get_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -401,7 +401,7 @@ describe('scaffold implement mode: capability handlers', () => {
         const repo = orm.repository<Post>('post', 'get_post');
         const { record: result } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'read', entity: 'Post' });
 
-        return result as unknown as GetPostOutput;
+        return projectOutput(result, ["id"]) as unknown as GetPostOutput;
       }
       "
     `);
@@ -412,7 +412,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, parsePaginationParam } from '@sysmara/core';",
+        "import { SysmaraORM, parseListQuery, projectOutput } from '@sysmara/core';",
         "import type { ListPostsInput, ListPostsOutput } from '../generated/routes/list_posts.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -424,15 +424,11 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // List post records (use query params for GET requests)
         const repo = orm.repository<Post>('post', 'list_posts');
-        const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
-        const filters = filterParams as unknown as Partial<Post>;
-        const hasFilters = Object.keys(filters).length > 0;
-        // Same pagination parsing (and 400 details) as sysmara start
-        const limit = parsePaginationParam(limitStr, 'limit', 50);
-        const offset = parsePaginationParam(offsetStr, 'offset', 0);
-        const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
+        // Same query parsing (filters on declared inputs only, pagination, ordering, 400 details) as sysmara start
+        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, {"entity":"post","filterable":["title"],"sortable":["id"]});
+        const results = await repo.findMany(filters as Partial<Post> | undefined, { limit, offset, orderBy, orderDir });
 
-        return { items: results, count: results.length, limit, offset } as unknown as ListPostsOutput;
+        return { items: projectOutput(results, ["id"]), count: results.length, limit, offset } as unknown as ListPostsOutput;
       }
       "
     `);
@@ -443,7 +439,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeRecord, pickWritableInput } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord, pickWritableInput, projectOutput } from '@sysmara/core';",
         "import type { UpdatePostInput, UpdatePostOutput } from '../generated/routes/update_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';",
@@ -467,7 +463,7 @@ describe('scaffold implement mode: capability handlers', () => {
           throw new Error(\`Invariant violation: \${postTitleNotEmptyViolation.message}\`);
         }
 
-        return result as unknown as UpdatePostOutput;
+        return projectOutput(result, ["id"]) as unknown as UpdatePostOutput;
       }
       "
     `);
@@ -506,7 +502,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord, projectOutput } from '@sysmara/core';",
         "import type { PublishPostInput, PublishPostOutput } from '../generated/routes/publish_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -523,7 +519,7 @@ describe('scaffold implement mode: capability handlers', () => {
         // Status transition: set post.status to 'published'
         const result = await repo.update(id, { status: "published" } as unknown as Partial<Post>);
 
-        return result as unknown as PublishPostOutput;
+        return projectOutput(result, ["id"]) as unknown as PublishPostOutput;
       }
       "
     `);

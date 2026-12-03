@@ -1,7 +1,8 @@
 /**
  * @module diagnostics/rules/routes
  *
- * AX7xx — capability route collisions and unevaluable policy conditions.
+ * AX7xx — capability route collisions, unevaluable policy conditions and
+ * custom capabilities that are not auto-served.
  */
 
 import type { SystemSpecs, Diagnostic } from '../../types/index.js';
@@ -63,9 +64,9 @@ export function checkRoutes(specs: SystemSpecs): Diagnostic[] {
  *
  * Only the target record of the capability's primary entity is loaded as
  * `resource`, and only for operations that act on an existing record
- * (read/update/delete/transition/associate/dissociate, and custom capabilities,
- * which are served as reads by id). A `resource.*` path is therefore always
- * absent when:
+ * (read/update/delete/transition/associate/dissociate). Custom capabilities
+ * are skipped: their handlers are hand-written (see AX703). A `resource.*`
+ * path is therefore always absent when:
  * - the capability is a create or list operation (no record is loaded),
  * - the route has no `:id` parameter and the input has no `id` field (no
  *   target id, so nothing is loaded), or
@@ -85,8 +86,9 @@ export function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
 
   for (const cap of specs.capabilities) {
     const resolved = resolveCapability(cap, specs);
-    // Both handler kinds serve custom capabilities as reads by id (see runtime/auto-handlers.ts).
-    const operation = resolved.operation === 'custom' ? 'read' : resolved.operation;
+    // Custom capabilities are not auto-served (501); their hand-written handlers load what they need.
+    if (resolved.operation === 'custom') continue;
+    const operation = resolved.operation;
     const loadsRecord = targetsExistingRecord(operation);
     // The target id is the `:id` route parameter, else a body `id` (not for associate/dissociate).
     const hasIdSource =
@@ -123,6 +125,36 @@ export function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
     }
   }
 
+  return results;
+}
+
+/**
+ * Reports custom capabilities that are not auto-served (AX703, warning).
+ *
+ * A capability whose name matches no verb rule and that declares no
+ * `operation` resolves to `custom`: there is no generic behaviour to infer,
+ * so `sysmara start` answers 501 NOT_IMPLEMENTED for it and the scaffold
+ * generates a TODO handler that does the same. Declaring `operation: custom`
+ * acknowledges this and silences the warning.
+ *
+ * @param specs - The system specifications to validate.
+ * @returns Warning diagnostics, one per such capability, in capability order.
+ */
+export function checkCustomCapabilities(specs: SystemSpecs): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  for (const cap of specs.capabilities) {
+    if (cap.operation !== undefined || resolveCapability(cap, specs).operation !== 'custom') continue;
+    results.push(
+      diag(
+        'AX703',
+        'warning',
+        `Capability '${cap.name}' matches no verb rule and declares no 'operation', so it is a custom capability: sysmara start answers 501 NOT_IMPLEMENTED for it until its handler is implemented`,
+        `capability:${cap.name}`,
+        'operation',
+        `Declare 'operation' (create, read, list, update, delete, transition, associate or dissociate) on '${cap.name}' if it is one of these, or implement its handler and declare 'operation: custom'`,
+      ),
+    );
+  }
   return results;
 }
 

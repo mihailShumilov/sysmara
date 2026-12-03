@@ -6,7 +6,7 @@
  */
 
 import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
-import type { AssociationWritePlan, WritePlan } from '../runtime/auto-handlers.js';
+import type { AssociationWritePlan, ListQueryPlan, WritePlan } from '../runtime/auto-handlers.js';
 import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
 
 /** Runtime helpers that load the target record and enforce policies against it. */
@@ -36,6 +36,10 @@ export interface HandlerBodyContext {
   updatePlan: WritePlan;
   /** Fields an associate may write into the link entity (see `associationWritePlan`). */
   associationPlan: AssociationWritePlan;
+  /** Query parameters a list accepts (see `listQueryPlan`). */
+  listPlan: ListQueryPlan;
+  /** Fields responses are limited to (see `outputProjection`), or `null` for whole records. */
+  outputFields: string[] | null;
   /** Comment line preceding record-targeting bodies. */
   targetComment: string;
   transition?: CapabilityTransition;
@@ -57,8 +61,18 @@ export interface OperationEmitter {
   body(ctx: HandlerBodyContext): string;
 }
 
-/** Operations that have generated behaviour (`custom` is scaffolded as `read`). */
-export type EmittedOperation = Exclude<CapabilityOperation, 'custom'>;
+/** Operations with an emitter (all of them; `custom` emits a 501 TODO stub). */
+export type EmittedOperation = CapabilityOperation;
+
+/** `expr` limited to the declared output fields (as in sysmara start), or `expr` itself. */
+function projected(c: HandlerBodyContext, expr: string): string {
+  return c.outputFields === null ? expr : `projectOutput(${expr}, ${JSON.stringify(c.outputFields)})`;
+}
+
+/** `projectOutput` when the handler projects its response. */
+function projectionImports(c: HandlerBodyContext): string[] {
+  return c.outputFields === null ? [] : ['projectOutput'];
+}
 
 /**
  * The required-input check a create body starts with (after policies, so a
@@ -76,7 +90,10 @@ function requiredInputsCode(required: readonly string[]): string {
 /** Handler-body emitters keyed by operation. */
 export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmitter>> = {
   create: {
-    imports: (c) => (c.requiredInputs.length > 0 ? ['validateRequiredInputs', 'pickWritableInput'] : ['pickWritableInput']),
+    imports: (c) => [
+      ...(c.requiredInputs.length > 0 ? ['validateRequiredInputs', 'pickWritableInput'] : ['pickWritableInput']),
+      ...projectionImports(c),
+    ],
     body: (c) => `${c.policyCode}${requiredInputsCode(c.requiredInputs)}  // Other required ${c.primaryEntity} fields the request omits get their spec defaults (as in sysmara start)
   const defaults: Record<string, unknown> = ${JSON.stringify(c.createDefaults)};
   // Only declared capability inputs are written; keys unknown to the entity and the capability are a 400
@@ -86,36 +103,33 @@ export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmit
   const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   const result = await repo.create(data as unknown as Partial<${c.entityPascal}>);
 ${c.invariantCode}
-  return result as unknown as ${c.pascal}Output;`,
+  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
   },
 
   read: {
     authorize: 'authorizeRecord',
+    imports: projectionImports,
     body: (c) => `  // Find ${c.primaryEntity} by ID; policies are enforced against the loaded record (403 before 400/404)
   const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   const { record: result } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
-  return result as unknown as ${c.pascal}Output;`,
+  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
   },
 
   list: {
-    imports: ['parsePaginationParam'],
+    imports: (c) => ['parseListQuery', ...projectionImports(c)],
     body: (c) => `${c.policyCode}  // List ${c.primaryEntity} records (use query params for GET requests)
   const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
-  const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
-  const filters = filterParams as unknown as Partial<${c.entityPascal}>;
-  const hasFilters = Object.keys(filters).length > 0;
-  // Same pagination parsing (and 400 details) as sysmara start
-  const limit = parsePaginationParam(limitStr, 'limit', 50);
-  const offset = parsePaginationParam(offsetStr, 'offset', 0);
-  const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
+  // Same query parsing (filters on declared inputs only, pagination, ordering, 400 details) as sysmara start
+  const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, ${JSON.stringify(c.listPlan)});
+  const results = await repo.findMany(filters as Partial<${c.entityPascal}> | undefined, { limit, offset, orderBy, orderDir });
 
-  return { items: results, count: results.length, limit, offset } as unknown as ${c.pascal}Output;`,
+  return { items: ${projected(c, 'results')}, count: results.length, limit, offset } as unknown as ${c.pascal}Output;`,
   },
 
   update: {
     authorize: 'authorizeRecord',
-    imports: ['pickWritableInput'],
+    imports: (c) => ['pickWritableInput', ...projectionImports(c)],
     body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
@@ -123,7 +137,7 @@ ${c.invariantCode}
   const data = pickWritableInput(ctx.body, ${JSON.stringify(c.updatePlan)});
   const result = await repo.update(id, data as Partial<${c.entityPascal}>);
 ${c.invariantCode}
-  return result as unknown as ${c.pascal}Output;`,
+  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
   },
 
   delete: {
@@ -139,6 +153,7 @@ ${c.invariantCode}
 
   transition: {
     authorize: 'authorizeRecord',
+    imports: projectionImports,
     body: (c) => {
       const transitionField = c.transition?.field ?? 'status';
       const targetStatus = c.transition?.to ?? 'updated';
@@ -148,14 +163,14 @@ ${c.invariantCode}
   // Status transition: set ${c.primaryEntity}.${transitionField} to '${targetStatus}'
   const result = await repo.update(id, { ${tsPropertyKey(transitionField)}: ${JSON.stringify(targetStatus)} } as unknown as Partial<${c.entityPascal}>);
 ${c.invariantCode}
-  return result as unknown as ${c.pascal}Output;`;
+  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`;
     },
   },
 
   // For operations like tag_post — create an association record
   associate: {
     authorize: 'authorizeOptionalRecord',
-    imports: ['pickAssociationInput'],
+    imports: (c) => ['pickAssociationInput', ...projectionImports(c)],
     body: (c) => {
       const assocPascal = toPascalCase(c.associationEntity);
       return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
@@ -167,7 +182,7 @@ ${c.invariantCode}
   const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
   const result = await repo.create(data as unknown as Partial<${assocPascal}>);
 
-  return result as unknown as ${c.pascal}Output;`;
+  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`;
     },
   },
 
@@ -187,5 +202,16 @@ ${c.invariantCode}
 
   return { success: true, deleted: id } as unknown as ${c.pascal}Output;`;
     },
+  },
+
+  // No verb rule and no declared operation: no generic behaviour to generate
+  custom: {
+    imports: ['NotImplementedError'],
+    body: (c) => `  // TODO: implement ${c.capabilityName}. A custom capability has no generic behaviour, so until
+  // this handler is written it answers 501 NOT_IMPLEMENTED, exactly as sysmara start does.
+  // Enforce its policies (enforcePolicies) and limit the response to its declared outputs.
+  void input;
+  void orm;
+  throw new NotImplementedError(${JSON.stringify(c.capabilityName)});`,
   },
 };

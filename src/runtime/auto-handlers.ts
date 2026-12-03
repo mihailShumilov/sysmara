@@ -11,7 +11,9 @@ import type { HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorCont
 import type { SysmaraORM } from '../database/adapters/sysmara-orm/orm.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import type { CapabilityRoute } from '../types/index.js';
-import { NotFoundError, ValidationError } from './errors.js';
+import { NotFoundError, NotImplementedError, ValidationError } from './errors.js';
+import { normalizeOrderDirection } from '../database/adapters/sysmara-orm/query-builder.js';
+import type { OrderDirection } from '../database/adapters/sysmara-orm/query-builder.js';
 import {
   associationRecordId,
   authorizeOptionalRecord,
@@ -397,6 +399,139 @@ export function parsePaginationParam(raw: string | undefined, name: string, fall
   return value;
 }
 
+/** The part of a capability {@link outputProjection} reads. */
+export interface CapabilityOutputs {
+  output: ReadonlyArray<{ name: string }>;
+}
+
+/**
+ * The entity fields a capability's responses are limited to: its declared
+ * `output` fields that are columns of `entity`, in declaration order.
+ *
+ * `null` means "the whole record" — when the capability declares no outputs,
+ * or its outputs name no entity column (e.g. `output: [{ name: user, type: user }]`
+ * or a `{ name: items, type: list }` wrapper). Shared by the auto-wired and the
+ * scaffolded handlers (which inline the result), so both return the same fields.
+ *
+ * @param entity - The entity whose records the capability returns, if known.
+ * @param capability - The capability (or just its `output` list).
+ * @returns The fields to keep, or `null` to return records unchanged.
+ */
+export function outputProjection(entity: EntitySpec | undefined, capability: CapabilityOutputs): string[] | null {
+  const columns = new Set((entity?.fields ?? []).map((field) => field.name));
+  const fields = capability.output.map((field) => field.name).filter((name) => columns.has(name));
+  return fields.length > 0 ? [...new Set(fields)] : null;
+}
+
+/**
+ * Limits a record (or each record of an array) to the given fields; other
+ * values pass through unchanged. With `fields === null` the value is returned as is.
+ *
+ * @param value - A record, an array of records, or anything else.
+ * @param fields - The fields to keep (see {@link outputProjection}).
+ * @returns The projected value.
+ */
+export function projectOutput<T>(value: T, fields: readonly string[] | null): T {
+  if (fields === null) return value;
+  const project = (item: unknown): unknown => {
+    if (!isRecord(item)) return item;
+    const picked: Record<string, unknown> = {};
+    for (const name of fields) {
+      if (Object.hasOwn(item, name)) picked[name] = item[name];
+    }
+    return picked;
+  };
+  return (Array.isArray(value) ? value.map(project) : project(value)) as T;
+}
+
+/**
+ * What a list capability accepts in its query string, computed by
+ * {@link listQueryPlan} and applied by {@link parseListQuery}.
+ *
+ * @property entity - The listed entity (`'unknown'` when unresolved).
+ * @property filterable - Query keys that filter: declared capability inputs that are entity columns.
+ * @property sortable - Fields `order_by` may name: the declared output fields, else every entity column.
+ */
+export interface ListQueryPlan {
+  entity: string;
+  filterable: string[];
+  sortable: string[];
+}
+
+/**
+ * Computes which query parameters a list capability accepts. Filters are
+ * restricted to declared inputs (so a client cannot probe columns such as a
+ * password hash through `?password_hash=...`), and ordering to the fields the
+ * response exposes.
+ *
+ * @param entity - The listed entity, if known.
+ * @param capability - The capability's `input` and `output` lists.
+ * @returns The list query plan.
+ */
+export function listQueryPlan(entity: EntitySpec | undefined, capability: CapabilityInputs & CapabilityOutputs): ListQueryPlan {
+  const columns = (entity?.fields ?? []).map((field) => field.name);
+  const columnSet = new Set(columns);
+  const filterable = [...new Set(capability.input.map((field) => field.name).filter((name) => columnSet.has(name)))];
+  return {
+    entity: entity?.name ?? 'unknown',
+    filterable,
+    sortable: outputProjection(entity, capability) ?? columns,
+  };
+}
+
+/** A parsed list query (see {@link parseListQuery}). */
+export interface ListQuery {
+  /** Equality filters, or `undefined` when there are none. */
+  filters?: Record<string, unknown>;
+  limit: number;
+  offset: number;
+  orderBy?: string;
+  orderDir?: OrderDirection;
+}
+
+/** Default page size of list capabilities. */
+export const DEFAULT_LIST_LIMIT = 50;
+
+/**
+ * Parses the query string of a list request: `limit`, `offset`, `order_by`,
+ * `order_dir`, and equality filters (every other key).
+ *
+ * Shared by the auto-wired list handler of `sysmara start` and the scaffolded
+ * implement-mode one (which inlines its {@link ListQueryPlan}), so both accept
+ * and reject the same queries.
+ *
+ * @param query - The request query parameters.
+ * @param plan - The plan from {@link listQueryPlan}.
+ * @returns The parsed query.
+ * @throws ValidationError (HTTP 400): malformed pagination (`details.field`), an unknown
+ *   `order_dir` (`details.field`), or filter / `order_by` fields the plan does not allow
+ *   (`details: { entity, fields }`).
+ */
+export function parseListQuery(query: Record<string, string>, plan: ListQueryPlan): ListQuery {
+  const { limit: limitRaw, offset: offsetRaw, order_by: orderBy, order_dir: orderDirRaw, ...filterParams } = query;
+  const limit = parsePaginationParam(limitRaw, 'limit', DEFAULT_LIST_LIMIT);
+  const offset = parsePaginationParam(offsetRaw, 'offset', 0);
+  const filterable = new Set(plan.filterable);
+  const rejected = Object.keys(filterParams).filter((key) => !filterable.has(key));
+  if (rejected.length > 0) {
+    throw new ValidationError(
+      `Fields [${rejected.join(', ')}] are not filters of this "${plan.entity}" listing. Filters: [${plan.filterable.join(', ')}]`,
+      { entity: plan.entity, fields: rejected },
+    );
+  }
+  if (orderBy !== undefined && orderBy !== '' && !plan.sortable.includes(orderBy)) {
+    throw new ValidationError(
+      `Cannot order "${plan.entity}" by [${orderBy}]. Sortable fields: [${plan.sortable.join(', ')}]`,
+      { entity: plan.entity, fields: [orderBy] },
+    );
+  }
+  const parsed: ListQuery = { limit, offset };
+  if (Object.keys(filterParams).length > 0) parsed.filters = filterParams;
+  if (orderBy !== undefined && orderBy !== '') parsed.orderBy = orderBy;
+  if (orderDirRaw !== undefined && orderDirRaw !== '') parsed.orderDir = normalizeOrderDirection(orderDirRaw);
+  return parsed;
+}
+
 /**
  * Creates a generic handler for a capability that routes through the ORM.
  *
@@ -406,7 +541,11 @@ export function parsePaginationParam(raw: string | undefined, name: string, fall
  * {@link authorizeRecord}; create/list enforce policies with
  * {@link enforcePolicies} directly. Either way a violation is a
  * ForbiddenError (HTTP 403), raised before any 400/404 about the target. The
- * operation itself is the one resolved by `resolveCapability`.
+ * operation itself is the one resolved by `resolveCapability`; responses carry
+ * only the declared output fields ({@link outputProjection}), and list filters
+ * are limited to declared inputs ({@link parseListQuery}). Custom capabilities
+ * (no verb rule, no declared operation) have no generic behaviour: their
+ * handler always throws NotImplementedError (HTTP 501).
  *
  * @param cap - The capability to handle.
  * @param orm - The ORM used for persistence.
@@ -419,8 +558,11 @@ export function createCapabilityHandler(
   specs: SystemSpecs,
 ): (ctx: HandlerContext) => Promise<unknown> {
   const resolved = resolveCapability(cap, specs);
-  // Custom capabilities have no generic behaviour; fall back to reading by id.
-  const op = resolved.operation === 'custom' ? 'read' : resolved.operation;
+  // Custom capabilities have no generic behaviour: never guess one (501 until implemented).
+  if (resolved.operation === 'custom') {
+    return () => Promise.reject(new NotImplementedError(cap.name));
+  }
+  const op = resolved.operation;
   // Associations target their owning entity (`:id`) and write rows of their link entity.
   const primaryEntity = resolved.association?.owner ?? cap.entities[0] ?? 'unknown';
   const linkEntity = resolved.association?.link ?? primaryEntity;
@@ -431,6 +573,9 @@ export function createCapabilityHandler(
   const updatePlan = capabilityWritePlan(entity, cap, 'update');
   const linkSpec = specs.entities.find((e: EntitySpec) => e.name === linkEntity);
   const associationPlan = associationWritePlan(linkSpec, primaryEntity, cap);
+  const listPlan = listQueryPlan(entity, cap);
+  // Responses carry only the declared output fields (of the link entity for associate)
+  const projection = outputProjection(op === 'associate' ? linkSpec : entity, cap);
 
   return async (ctx: HandlerContext): Promise<unknown> => {
     const repo = orm.repository<Record<string, unknown>>(primaryEntity, cap.name);
@@ -443,28 +588,23 @@ export function createCapabilityHandler(
         // Only declared inputs are written; required entity fields the request omits get their defaults
         const input = pickWritableInput(ctx.body, createPlan);
         const result = await repo.create({ ...createDefaults(entity, cap), ...input });
-        return result;
+        return projectOutput(result, projection);
       }
       case 'read': {
         const { record } = await authorizeRecord(policies, ctx, find, target);
-        return record;
+        return projectOutput(record, projection);
       }
       case 'list': {
         enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
-        const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
-        const limit = parsePaginationParam(limitStr, 'limit', 50);
-        const offset = parsePaginationParam(offsetStr, 'offset', 0);
-        const results = await repo.findMany(
-          Object.keys(filterParams).length > 0 ? filterParams : undefined,
-          { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined },
-        );
-        return { items: results, count: results.length, limit, offset };
+        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, listPlan);
+        const results = await repo.findMany(filters, { limit, offset, orderBy, orderDir });
+        return { items: projectOutput(results, projection), count: results.length, limit, offset };
       }
       case 'update': {
         const { id } = await authorizeRecord(policies, ctx, find, target);
         // Only declared inputs (never id) are written: undeclared columns such as owner fields are dropped
         const result = await repo.update(id, pickWritableInput(ctx.body, updatePlan));
-        return result;
+        return projectOutput(result, projection);
       }
       case 'delete': {
         const { id } = await authorizeRecord(policies, ctx, find, target);
@@ -476,14 +616,14 @@ export function createCapabilityHandler(
         // A transition sets only its field; other body fields are ignored (use an update capability for edits).
         const transition = resolved.transition ?? { field: 'status', to: 'updated' };
         const result = await repo.update(id, { [transition.field]: transition.to });
-        return result;
+        return projectOutput(result, projection);
       }
       case 'associate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
         const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
         // Same write rule as create, on the link entity; the owner FK comes from :id, not the body
         const result = await assocRepo.create(pickAssociationInput(ctx, associationPlan));
-        return result;
+        return projectOutput(result, projection);
       }
       case 'dissociate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
