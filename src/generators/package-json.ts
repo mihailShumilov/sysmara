@@ -24,6 +24,20 @@ export function coreDependencyRange(version: string): string {
   return SEMVER_PATTERN.test(version) ? `^${version}` : 'latest';
 }
 
+/**
+ * Path of the compiled server entry, relative to the project root.
+ *
+ * `sysmara build` writes `app/server.ts`; the generated tsconfig compiles
+ * `app/**` with `rootDir: '.'` and `outDir: './dist'`, so `tsc` emits it here.
+ */
+export const BUILT_SERVER_ENTRY = 'dist/app/server.js';
+
+/** TypeScript compiler range installed as a devDependency of generated projects. */
+const TYPESCRIPT_RANGE = '^5.8.3';
+
+/** Node type definitions range installed as a devDependency of generated projects. */
+const NODE_TYPES_RANGE = '^22.15.3';
+
 interface GeneratedTextFile {
   path: string;
   content: string;
@@ -31,7 +45,8 @@ interface GeneratedTextFile {
 
 /**
  * Generates a project package.json with SysMARA scripts, dev/prod commands,
- * and the @sysmara/core dependency.
+ * the @sysmara/core dependency, and the TypeScript toolchain needed to compile
+ * the generated `app/server.ts` to {@link BUILT_SERVER_ENTRY}.
  *
  * @param projectName - Name written to the `name` field.
  * @param provider - Database provider; non-sqlite providers get docker scripts.
@@ -60,12 +75,15 @@ export function generatePackageJson(
       'sysmara:db:generate': 'sysmara db generate',
       'sysmara:db:migrate': 'sysmara db migrate',
       'sysmara:db:status': 'sysmara db status',
-      // Shortcuts
-      build: 'sysmara build',
+      // Shortcuts: `build` regenerates app/ from the specs, then compiles it to dist/
+      build: 'sysmara build && tsc -p tsconfig.json',
+      typecheck: 'tsc -p tsconfig.json --noEmit',
       validate: 'sysmara validate',
-      // Dev and prod
-      dev: `${dbUp}sysmara build && node --watch app/server.js`,
-      start: 'NODE_ENV=production node app/server.js',
+      // Dev and prod: the server runs from the compiled output (works on every Node >= 20).
+      // During `dev`, run `npm run watch` in a second terminal to recompile on save.
+      dev: `${dbUp}npm run build && node --watch ${BUILT_SERVER_ENTRY}`,
+      watch: 'tsc -p tsconfig.json --watch',
+      start: `NODE_ENV=production node ${BUILT_SERVER_ENTRY}`,
       ...(provider !== 'sqlite' ? {
         'db:start': 'docker compose up -d',
         'db:stop': 'docker compose down',
@@ -74,6 +92,10 @@ export function generatePackageJson(
     },
     dependencies: {
       '@sysmara/core': coreDependencyRange(coreVersion),
+    },
+    devDependencies: {
+      '@types/node': NODE_TYPES_RANGE,
+      typescript: TYPESCRIPT_RANGE,
     },
   }, null, 2) + '\n';
 

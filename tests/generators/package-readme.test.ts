@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { generatePackageJson, coreDependencyRange } from '../../src/generators/package-json.js';
+import { generatePackageJson, coreDependencyRange, BUILT_SERVER_ENTRY } from '../../src/generators/package-json.js';
 
 const CURRENT_VERSION = (
   JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf-8')) as { version: string }
@@ -23,7 +23,7 @@ describe('generatePackageJson', () => {
   it('includes sysmara scripts', () => {
     const result = generatePackageJson('my-app', 'postgresql');
     const pkg = JSON.parse(result.content);
-    expect(pkg.scripts.build).toBe('sysmara build');
+    expect(pkg.scripts.build).toBe('sysmara build && tsc -p tsconfig.json');
     expect(pkg.scripts.validate).toBe('sysmara validate');
     expect(pkg.scripts['sysmara:doctor']).toBe('sysmara doctor');
     expect(pkg.scripts['sysmara:compile']).toBe('sysmara compile');
@@ -35,6 +35,26 @@ describe('generatePackageJson', () => {
     expect(pkg.scripts.dev).toContain('docker compose up -d');
     expect(pkg.scripts.dev).toContain('node --watch');
     expect(pkg.scripts.start).toContain('NODE_ENV=production');
+  });
+
+  it('runs the compiled server, never the TypeScript source', () => {
+    const pkg = JSON.parse(generatePackageJson('my-app', 'sqlite').content);
+    expect(pkg.scripts.build).toBe('sysmara build && tsc -p tsconfig.json');
+    expect(pkg.scripts.start).toBe(`NODE_ENV=production node ${BUILT_SERVER_ENTRY}`);
+    expect(pkg.scripts.dev).toBe(`npm run build && node --watch ${BUILT_SERVER_ENTRY}`);
+    expect(pkg.scripts.watch).toBe('tsc -p tsconfig.json --watch');
+    expect(pkg.scripts.typecheck).toBe('tsc -p tsconfig.json --noEmit');
+    for (const script of Object.values(pkg.scripts as Record<string, string>)) {
+      expect(script).not.toMatch(/(^|\s)app\/server\.(js|ts)/);
+    }
+    expect(BUILT_SERVER_ENTRY).toBe('dist/app/server.js');
+  });
+
+  it('installs the TypeScript toolchain as devDependencies', () => {
+    const pkg = JSON.parse(generatePackageJson('my-app', 'sqlite').content);
+    expect(pkg.devDependencies.typescript).toMatch(/^\^5\./);
+    expect(pkg.devDependencies['@types/node']).toMatch(/^\^\d+\./);
+    expect(pkg.dependencies.typescript).toBeUndefined();
   });
 
   it('includes db commands for postgresql', () => {

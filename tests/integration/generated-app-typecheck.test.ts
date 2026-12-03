@@ -6,7 +6,8 @@
  * must compile under the tsconfig that `sysmara init` writes.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -91,6 +92,56 @@ describe('implement-mode app from `sysmara init` + `sysmara build`', () => {
   it('type-checks without errors', async () => {
     await initAndBuild();
     expect(await typecheckApp(dir)).toEqual([]);
+  }, 30_000);
+
+  it('`tsc -p tsconfig.json` emits the server at the path the start/dev scripts run', async () => {
+    await initAndBuild();
+    const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf-8')) as {
+      scripts: Record<string, string>;
+    };
+    const startScript = pkg.scripts['start'] ?? '';
+    const devScript = pkg.scripts['dev'] ?? '';
+    const entry = /\bnode (?:--\S+ )*(\S+\.js)\b/.exec(startScript)?.[1];
+    expect(entry).toBeDefined();
+    expect(devScript).toContain(`node --watch ${entry ?? ''}`);
+    expect(pkg.scripts['build']).toContain('tsc -p tsconfig.json');
+
+    // Equivalent of the generated `tsc -p tsconfig.json`: the project's own tsconfig,
+    // with @sysmara/core mapped to this repo's source (the temp project has no
+    // node_modules). Only files inside the project are written to disk.
+    const raw = ts.readConfigFile(join(dir, 'tsconfig.json'), (f) => ts.sys.readFile(f));
+    expect(raw.error).toBeUndefined();
+    const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, dir);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.fileNames.some((f) => f.endsWith('.test.ts'))).toBe(false);
+    const program = ts.createProgram(parsed.fileNames, {
+      ...parsed.options,
+      baseUrl: dir,
+      paths: { '@sysmara/core': [CORE_ENTRY] },
+      typeRoots: TYPE_ROOTS,
+      types: ['node'],
+    });
+    const appDir = join(dir, 'app');
+    const written: string[] = [];
+    const emitted = program.emit(undefined, (fileName, text) => {
+      if (!resolve(fileName).startsWith(join(dir, 'dist'))) return;
+      written.push(fileName);
+      ts.sys.writeFile(fileName, text);
+    });
+    const errors = [...ts.getPreEmitDiagnostics(program), ...emitted.diagnostics]
+      // TS6059: core sources mapped via `paths` sit outside rootDir; a real install
+      // resolves @sysmara/core to node_modules declarations instead.
+      .filter((d) => d.file?.fileName.startsWith(appDir) && d.code !== 6059)
+      .map((d) => `TS${d.code} ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`);
+    expect(errors).toEqual([]);
+    expect(written.length).toBeGreaterThan(0);
+    expect(emitted.emitSkipped).toBe(false);
+    await expect(access(join(dir, entry ?? 'missing.js'))).resolves.toBeUndefined();
+    const js = await readFile(join(dir, entry ?? 'missing.js'), 'utf-8');
+    expect(js).toContain("from '@sysmara/core'");
+    expect(js).toContain("from './capabilities/create_user.js'");
+    // The emitted entry is valid JavaScript for the running Node (syntax check only).
+    expect(() => execFileSync(process.execPath, ['--check', join(dir, entry ?? 'missing.js')])).not.toThrow();
   }, 30_000);
 });
 

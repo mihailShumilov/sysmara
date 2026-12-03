@@ -99,7 +99,7 @@ FROM base AS build
 COPY package.json package-lock.json* ./
 RUN npm ci
 COPY . .
-RUN npx sysmara build
+RUN npx sysmara build && npx tsc -p tsconfig.json
 
 # Production
 FROM base AS production
@@ -110,7 +110,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app .
 USER sysmara
 EXPOSE 3000
-CMD ["node", "app/server.js"]
+CMD ["node", "dist/app/server.js"]
 `;
 
   return { path: 'Dockerfile', content };

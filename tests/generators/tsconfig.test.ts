@@ -29,7 +29,7 @@ describe('generateTsconfig', () => {
         forceConsistentCasingInFileNames: true,
       },
       include: ['app/**/*.ts'],
-      exclude: ['node_modules', 'dist'],
+      exclude: ['node_modules', 'dist', 'app/**/*.test.ts'],
     });
   });
 });
