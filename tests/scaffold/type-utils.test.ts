@@ -1,4 +1,5 @@
-import { toPascalCase, toCamelCase, mapFieldType } from '../../src/scaffold/type-utils.js';
+import { mapFieldType } from '../../src/scaffold/type-utils.js';
+import { toPascalCase, toCamelCase } from '../../src/shared/naming.js';
 
 describe('toPascalCase', () => {
   it('converts hyphen-delimited strings', () => {

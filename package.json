@@ -55,9 +55,10 @@
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run clean && npm run build && npm run test",
     "quality:deadcode": "knip",
+    "quality:deadcode:production": "knip --production",
     "quality:cycles": "madge --circular --extensions ts src",
     "quality:dupes": "jscpd src --threshold 1.5",
-    "quality": "npm run quality:deadcode && npm run quality:cycles && npm run quality:dupes",
+    "quality": "npm run quality:deadcode && npm run quality:deadcode:production && npm run quality:cycles && npm run quality:dupes",
     "typecheck:tests": "tsc -p tsconfig.test.json",
     "check:pack": "node scripts/check-pack.mjs"
   },
@@ -73,14 +74,14 @@
   "author": "",
   "license": "MIT",
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "yaml": "^2.7.1",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "better-sqlite3": "^11.0.0",
+    "better-sqlite3": "^11.0.0 || ^12.0.0",
     "mysql2": "^3.0.0",
     "pg": "^8.0.0"
   },

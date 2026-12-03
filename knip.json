@@ -1,10 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
-    "src/{runtime,spec,graph,compiler,diagnostics}/index.ts",
+    "src/index.ts!",
+    "src/cli/index.ts!",
+    "src/{runtime,spec,graph,compiler,diagnostics,model}/index.ts!",
+    "scripts/*.mjs",
     "tests/**/*.test.ts"
   ],
-  "project": ["src/**/*.ts", "tests/**/*.ts"],
+  "project": ["src/**/*.ts!", "scripts/*.mjs", "tests/**/*.ts"],
   "ignoreDependencies": ["pg", "mysql2", "vite-node"],
   "ignoreExportsUsedInFile": true
 }

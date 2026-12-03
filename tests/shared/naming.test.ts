@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { toPascalCase, toCamelCase, pluralize, tsPropertyKey, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../../src/shared/naming.js';
-import * as typeUtils from '../../src/scaffold/type-utils.js';
 
 describe('shared/naming', () => {
   it('toPascalCase splits on _ and -', () => {
@@ -22,11 +21,6 @@ describe('shared/naming', () => {
     expect(pluralize('status')).toBe('statuses');
     expect(pluralize('branch')).toBe('branches');
     expect(pluralize('post')).toBe('posts');
-  });
-
-  it('scaffold/type-utils re-exports the same functions', () => {
-    expect(typeUtils.toPascalCase).toBe(toPascalCase);
-    expect(typeUtils.toCamelCase).toBe(toCamelCase);
   });
 });
 

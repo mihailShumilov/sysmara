@@ -4,8 +4,6 @@
  * and the scaffold generator to convert spec types to TypeScript.
  */
 
-export { toPascalCase, toCamelCase } from '../shared/naming.js';
-
 /**
  * Maps a specification-level type name to its TypeScript equivalent.
  *

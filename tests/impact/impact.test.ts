@@ -1,4 +1,4 @@
-import { analyzeImpact } from '../../src/impact/analyzer.js';
+import { analyzeImpact, createImpactAnalyzer } from '../../src/impact/analyzer.js';
 import { buildSystemGraph } from '../../src/graph/builder.js';
 import type { SystemSpecs, RouteSpec, SystemGraph, GraphNode, GraphEdge } from '../../src/types/index.js';
 import { must } from '../helpers/assert.js';
@@ -255,10 +255,12 @@ describe('analyzeImpact on hand-built graphs', () => {
       return graphOf(nodes, edges);
     };
     expect(analyzeImpact(hubGraph(1000), 'entity:hub')?.affectedCapabilities).toHaveLength(1000);
+    // Index the graph outside the timed part: the guard is about the traversal,
+    // and timing large Map builds as well made it sensitive to GC under load.
     const ratio = scalingRatio((n) => {
-      const graph = hubGraph(n);
-      return () => analyzeImpact(graph, 'entity:hub');
-    }, 20_000);
+      const analyze = createImpactAnalyzer(hubGraph(n));
+      return () => analyze('entity:hub');
+    }, 20_000, 10); // milliseconds per run: more runs per size cost little and steady the best time
     expect(ratio).toBeLessThan(LINEAR_SCALING_BOUND);
   });
 });
