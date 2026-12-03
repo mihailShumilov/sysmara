@@ -240,9 +240,9 @@ database:
 | MySQL | `mysql2` | `npm install mysql2` |
 | SQLite | `better-sqlite3` | `npm install better-sqlite3` |
 
-Drivers are optional peer dependencies — install only the one you need. When no driver is installed, the ORM falls back to an in-memory store (useful for testing).
+Drivers are optional peer dependencies — install only the one you need. The ORM uses an in-memory store only when no `connectionString` is configured (useful for tests). With a connection string, the configured provider's driver must be installed: if it is missing, `connect()` throws an error with the install command (for example `npm install better-sqlite3`). The SQLite driver creates the database file's parent directory if it does not exist, and `sysmara start` resolves a relative SQLite path (such as `file:./data/dev.db`) against the project root.
 
-The in-memory store understands the SQL the ORM generates: `SELECT * | "col", ...` (only the listed columns are returned, missing ones as `null`), `WHERE "col" = $N [AND ...]`, `ORDER BY "col" [ASC|DESC]`, `LIMIT` and `OFFSET`, `INSERT`, and `UPDATE`/`DELETE` with or without a `WHERE` clause (without one, every row is affected). SQL it cannot interpret throws an error instead of returning wrong results.
+The in-memory store understands the SQL the ORM generates: `SELECT * | "col", ...` (only the listed columns are returned, missing ones as `null`), `WHERE "col" = $N [AND ...]`, `ORDER BY "col" [ASC|DESC]`, `LIMIT` and `OFFSET`, `INSERT`, and `UPDATE`/`DELETE` with or without a `WHERE` clause (without one, every row is affected). SQL it cannot interpret throws an error instead of returning wrong results. It also enforces the `FOREIGN KEY` constraints of the schema passed to `exec()` (e.g. by `applySchema()`) the way SQLite does: an insert or update must reference an existing row, and a referenced row cannot be deleted or have its key changed.
 
 MySQL has no `RETURNING` clause, so the MySQL driver runs `INSERT`/`UPDATE` without it and reads the row back: after an insert by the provided `id` (or MySQL's `insertId`), after an update with the statement's own `WHERE` clause.
 
@@ -502,7 +502,7 @@ capabilities:
 policies:
   - name: user_creation_policy
     description: Only admins can create users
-    module: users
+    actor: admin
     capabilities:
       - create_user
     conditions:
@@ -522,6 +522,8 @@ policies:
 - An undefined policy or an unknown operator fails closed.
 
 A violation returns HTTP 403 with code `FORBIDDEN` and the message `Policy violation: <policy>`.
+
+The policy's `actor` field is a required, descriptive label (who the policy is about, e.g. `admin` or `authenticated_user`). It is not evaluated: only `conditions` and `effect` decide access, so put role and identity checks in conditions such as `actor.roles has_role admin`.
 
 Condition fields resolve as follows:
 

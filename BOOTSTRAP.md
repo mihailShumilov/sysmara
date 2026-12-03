@@ -205,7 +205,7 @@ policies:
 ```
 
 **Decision rules for policies:**
-- `actor` is the role or identity type (authenticated_user, admin, workspace_member)
+- `actor` is a required, descriptive label for the role or identity type the policy is about (authenticated_user, admin, workspace_member). It is **not evaluated**: only `conditions` and `effect` decide access, so express the role check as a condition (`actor.roles has_role admin`)
 - `effect: allow` — grants access when **all** its conditions match
 - `effect: deny` — blocks access when **all** its conditions match
 - Use `has_role` or `in` on `actor.role` for role-based access
@@ -222,7 +222,7 @@ policies:
 **Condition fields:**
 - `actor.*` / `caller.*` / `user.*` — the actor: `id`, `role`/`roles` (the role list from `X-Actor-Roles`), anything else from `actor.attributes`
 - `input.*`, `params.*`, `query.*`, `request.method`, `request.path` — the request. `action` is the capability name
-- `resource.*` — the record the capability targets. For `read`, `update`, `delete`, `transition`, `associate`, `dissociate` and `custom` capabilities, the record of the **first** entity whose id is the `:id` route parameter (or a body `id`) is loaded **before** policies run
+- `resource.*` — the record the capability targets. For `read`, `update`, `delete`, `transition`, `associate`, `dissociate` and `custom` capabilities, the record of the **first** entity (for associations, the owning entity) whose id is the `:id` route parameter (or a body `id`, not for associations) is loaded **before** policies run
 - String values starting with one of these prefixes are references, e.g. `value: actor.id`
 
 **Resource conditions — what to expect:**
@@ -446,8 +446,8 @@ Before reporting completion, verify:
 - [ ] No circular module dependencies
 - [ ] Module `entities` and `capabilities` lists match what's declared in the spec files
 - [ ] Flow triggers and step actions reference existing capabilities
-- [ ] No two capabilities resolve to the same route (`sysmara diagnose` reports no AX701)
-- [ ] Every non-public capability lists at least one `allow` policy; `resource.*` conditions are only used on capabilities that target an existing record (`sysmara diagnose` reports no AX702)
+- [ ] No two capabilities resolve to the same route (`sysmara build` or `sysmara doctor` reports no AX701)
+- [ ] Every non-public capability lists at least one `allow` policy; `resource.*` conditions are only used on capabilities that target an existing record (`sysmara build` or `sysmara doctor` reports no AX702)
 - [ ] Database container starts (`docker compose up -d`) — skip for SQLite
 - [ ] Database schema generated in `app/database/`
 - [ ] Tests pass
@@ -457,7 +457,7 @@ Before reporting completion, verify:
 
 1. **Using plural entity names** — Use `user` not `users`. Module names are plural (`users`), entity names are singular (`user`).
 
-2. **Forgetting the `actor` field on policies** — Every policy needs an `actor` string.
+2. **Forgetting the `actor` field on policies** — Every policy needs an `actor` string. It only labels the policy; access is decided by `conditions`.
 
 3. **Empty arrays vs missing fields** — `policies: []` and `invariants: []` are required on capabilities even when empty. Do not omit them.
 
@@ -488,7 +488,7 @@ Capability input/output fields: `string`, `number`, `boolean`, `date`, `object`,
 ## Quick Reference: All CLI Commands
 
 ```bash
-sysmara init [--db pg|mysql|sqlite] [--orm sysmara-orm|prisma|drizzle|typeorm]
+sysmara init [--db postgresql|mysql|sqlite] [--orm sysmara-orm|prisma|drizzle|typeorm]
                                      # Create project with DB, Docker, and env files
 sysmara validate                      # Validate all specs
 sysmara build                         # Full build pipeline
@@ -496,8 +496,7 @@ sysmara start [--port n] [--host h] [--no-schema]
                                       # Serve all capabilities (auto-wired, policies enforced)
 sysmara compile                       # Compile capabilities only
 sysmara graph                         # Generate system graph + map
-sysmara diagnose                      # Run diagnostics
-sysmara doctor                        # Comprehensive health check
+sysmara doctor                        # Comprehensive health check (includes diagnostics)
 sysmara add <type> <name>             # Add a spec stub
 sysmara explain <type> <name>         # Deep-dive explanation
 sysmara impact <type> <name>          # Impact analysis
