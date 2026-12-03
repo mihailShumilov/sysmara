@@ -29,6 +29,8 @@ export type {
   RouteShape,
   VerbRule,
   EntityIndex,
+  SemanticsOrigin,
+  SemanticsSource,
 } from './capability-semantics.js';
 
 export {

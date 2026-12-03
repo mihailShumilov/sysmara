@@ -12,6 +12,7 @@ import {
   indexEntities,
 } from '../../src/model/capability-semantics.js';
 import * as root from '../../src/index.js';
+import * as model from '../../src/model/index.js';
 import type { CapabilitySpec, EntitySpec } from '../../src/types/index.js';
 
 function makeCap(overrides: Partial<CapabilitySpec> = {}): CapabilitySpec {
@@ -82,7 +83,7 @@ describe('resolveCapability', () => {
     const resolved = resolveCapability(makeCap({ name }));
     expect(resolved.operation).toBe(operation);
     expect(resolved.route).toEqual({ method, path });
-    expect(resolved.origin).toBe('inferred');
+    expect(resolved.origin).toEqual({ operation: 'inferred', route: 'inferred', transition: 'inferred' });
   });
 
   it('returns a status transition for transition verbs', () => {
@@ -106,7 +107,13 @@ describe('resolveCapability', () => {
 describe('resolveCapability with explicit spec fields', () => {
   it('uses an explicit route verbatim and marks origin spec', () => {
     const resolved = resolveCapability(makeCap({ name: 'get_post', route: { method: 'GET', path: '/p/:slug' } }));
-    expect(resolved).toEqual({ operation: 'read', route: { method: 'GET', path: '/p/:slug' }, idParam: 'slug', origin: 'spec' });
+    expect(resolved).toEqual({
+      operation: 'read',
+      route: { method: 'GET', path: '/p/:slug' },
+      idParam: 'slug',
+      // only the route is declared: the operation is still inferred from the verb
+      origin: { operation: 'inferred', route: 'spec', transition: 'inferred' },
+    });
   });
 
   it('derives the route from an explicit operation when no route is given', () => {
@@ -120,7 +127,7 @@ describe('resolveCapability with explicit spec fields', () => {
     expect(resolved.operation).toBe('create');
     expect(resolved.route).toEqual({ method: 'POST', path: '/posts' });
     expect(resolved.transition).toBeUndefined();
-    expect(resolved.origin).toBe('spec');
+    expect(resolved.origin).toEqual({ operation: 'spec', route: 'inferred', transition: 'inferred' });
   });
 
   it('treats a declared transition as a transition operation', () => {
@@ -128,6 +135,17 @@ describe('resolveCapability with explicit spec fields', () => {
     expect(resolved.operation).toBe('transition');
     expect(resolved.route).toEqual({ method: 'PATCH', path: '/posts/:id/promote' });
     expect(resolved.transition).toEqual({ field: 'tier', to: 'gold' });
+    expect(resolved.origin).toEqual({ operation: 'spec', route: 'inferred', transition: 'spec' });
+  });
+
+  it('marks every field spec when operation, route and transition are all declared', () => {
+    const resolved = resolveCapability(makeCap({
+      name: 'promote_post',
+      operation: 'transition',
+      route: { method: 'POST', path: '/p/:id/up' },
+      transition: { field: 'tier', to: 'gold' },
+    }));
+    expect(resolved.origin).toEqual({ operation: 'spec', route: 'spec', transition: 'spec' });
   });
 
   it('overrides only the transition target of an inferred transition verb', () => {
@@ -164,9 +182,10 @@ describe('helpers', () => {
     });
   });
 
-  it('is exported from the package root', () => {
+  it('resolveCapability is exported from the package root; VERB_RULES from @sysmara/core/model only', () => {
     expect(root.resolveCapability).toBe(resolveCapability);
-    expect(root.VERB_RULES).toBe(VERB_RULES);
+    expect(model.VERB_RULES).toBe(VERB_RULES);
+    expect('VERB_RULES' in root).toBe(false);
   });
 });
 
@@ -255,8 +274,9 @@ describe('association routes live under the owning entity', () => {
     expect(resolveCapability(makeCap({ name: 'tag_post', operation: 'update' }), { entities }).association).toBeUndefined();
   });
 
-  it('is exported from the package root', () => {
-    expect(root.resolveAssociation).toBe(resolveAssociation);
+  it('is exported from @sysmara/core/model', () => {
+    expect(model.resolveAssociation).toBe(resolveAssociation);
+    expect('resolveAssociation' in root).toBe(false);
   });
 });
 

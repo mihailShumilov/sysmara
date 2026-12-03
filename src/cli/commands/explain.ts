@@ -35,10 +35,10 @@ function explainCapability(cap: CapabilitySpec, specs: SystemSpecs): string {
   lines.push(`  Idempotent:   ${cap.idempotent ?? 'not specified'}`);
   lines.push(`  Side Effects: ${cap.sideEffects?.join(', ') || 'none'}`);
   const semantics = resolveCapability(cap, specs);
-  lines.push(`  Operation:    ${semantics.operation} (${semantics.origin})`);
-  lines.push(`  Route:        ${semantics.route.method} ${semantics.route.path}`);
+  lines.push(`  Operation:    ${semantics.operation} (${semantics.origin.operation})`);
+  lines.push(`  Route:        ${semantics.route.method} ${semantics.route.path} (${semantics.origin.route})`);
   if (semantics.transition) {
-    lines.push(`  Transition:   ${semantics.transition.field} → ${semantics.transition.to}`);
+    lines.push(`  Transition:   ${semantics.transition.field} → ${semantics.transition.to} (${semantics.origin.transition})`);
   }
 
   lines.push(section('Entities'));
@@ -141,6 +141,7 @@ function explainCapabilityJSON(cap: CapabilitySpec, specs: SystemSpecs): Record<
     operation: semantics.operation,
     route: semantics.route,
     transition: semantics.transition ?? null,
+    // Per field: { operation, route, transition }, each 'spec' or 'inferred'
     semanticsOrigin: semantics.origin,
   };
 }

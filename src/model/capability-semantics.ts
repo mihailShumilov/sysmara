@@ -59,12 +59,29 @@ export const CAPABILITY_OPERATIONS: readonly CapabilityOperation[] = [
   'custom',
 ];
 
+/** Where a resolved field came from: declared in the spec, or inferred from the capability name. */
+export type SemanticsSource = 'spec' | 'inferred';
+
 /**
- * The fully resolved semantics of a capability.
+ * Where each resolved field of a capability came from. Explicit spec fields
+ * always win over inference.
  *
- * `origin` is `'spec'` when the capability declares `operation`, `route` or
- * `transition` explicitly (explicit fields always win), and `'inferred'`
- * when everything was derived from the capability name.
+ * - `operation`: `'spec'` when the capability declares `operation`, or
+ *   `transition` (which makes it a transition); inferred from the verb otherwise.
+ * - `route`: `'spec'` when the capability declares `route`; inferred from the
+ *   operation and entities otherwise (even when `operation` is declared).
+ * - `transition`: `'spec'` when the capability declares `transition`; otherwise
+ *   `'inferred'` (the value is inferred from the verb, or absent for other operations).
+ */
+export interface SemanticsOrigin {
+  operation: SemanticsSource;
+  route: SemanticsSource;
+  transition: SemanticsSource;
+}
+
+/**
+ * The fully resolved semantics of a capability. `origin` records, per field,
+ * whether it was declared in the spec or inferred ({@link SemanticsOrigin}).
  */
 export interface ResolvedCapability {
   operation: CapabilityOperation;
@@ -77,7 +94,7 @@ export interface ResolvedCapability {
    * `id` for inferred routes; absent when the route has none.
    */
   idParam?: string;
-  origin: 'inferred' | 'spec';
+  origin: SemanticsOrigin;
 }
 
 /**
@@ -370,8 +387,12 @@ export function resolveCapability(
         path: buildPath(rule?.shape ?? OPERATION_DEFAULTS[operation].shape, cap, verbOf(cap.name), association?.owner),
       };
 
-  const explicit = cap.operation !== undefined || cap.route !== undefined || cap.transition !== undefined;
-  const resolved: ResolvedCapability = { operation, route, origin: explicit ? 'spec' : 'inferred' };
+  const origin: SemanticsOrigin = {
+    operation: cap.operation !== undefined || cap.transition !== undefined ? 'spec' : 'inferred',
+    route: cap.route !== undefined ? 'spec' : 'inferred',
+    transition: cap.transition !== undefined ? 'spec' : 'inferred',
+  };
+  const resolved: ResolvedCapability = { operation, route, origin };
   if (association !== undefined) resolved.association = association;
   const idParam = resolveIdParam(route.path, association?.owner ?? cap.entities[0]);
   if (idParam !== undefined) resolved.idParam = idParam;

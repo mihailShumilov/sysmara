@@ -17,6 +17,7 @@ import {
   requiredInputNames,
 } from '../../src/model/capability-plans.js';
 import * as root from '../../src/index.js';
+import * as runtime from '../../src/runtime/index.js';
 import { checkFieldValue, parseListQuery, DEFAULT_MAX_LIMIT } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
@@ -431,9 +432,10 @@ describe('capabilityWritePlan / pickWritableInput (mass-assignment guard)', () =
     });
   });
 
-  it('is exported from the package root', () => {
-    expect(root.capabilityWritePlan).toBe(capabilityWritePlan);
+  it('pickWritableInput is exported from the package root; capabilityWritePlan from the runtime subpath', () => {
+    expect(runtime.capabilityWritePlan).toBe(capabilityWritePlan);
     expect(root.pickWritableInput).toBe(pickWritableInput);
+    expect('capabilityWritePlan' in root).toBe(false);
   });
 });
 
@@ -494,8 +496,8 @@ describe('associationWritePlan / pickAssociationInput (associate mass-assignment
     expect(pickAssociationInput(ctx(undefined, 'p1'), plan)).toEqual({ post_id: 'p1' });
   });
 
-  it('is exported from the package root', () => {
-    expect(root.associationWritePlan).toBe(associationWritePlan);
+  it('pickAssociationInput is exported from the package root; associationWritePlan from the runtime subpath', () => {
+    expect(runtime.associationWritePlan).toBe(associationWritePlan);
     expect(root.pickAssociationInput).toBe(pickAssociationInput);
   });
 });
@@ -505,7 +507,7 @@ describe('requireObjectBody', () => {
     expect(requireObjectBody({ a: 1 })).toEqual({ a: 1 });
     expect(requireObjectBody(undefined)).toEqual({});
     expect(requireObjectBody(null)).toEqual({});
-    expect(root.requireObjectBody).toBe(requireObjectBody);
+    expect(runtime.requireObjectBody).toBe(requireObjectBody);
   });
 
   it.each([[[1]], ['x'], [3], [true]])('rejects %j with a 400 on field body', (body) => {
@@ -617,7 +619,7 @@ describe('list page size cap', () => {
 
   it('is 1000 and exported', () => {
     expect(DEFAULT_MAX_LIMIT).toBe(1000);
-    expect(root.DEFAULT_MAX_LIMIT).toBe(1000);
+    expect(runtime.DEFAULT_MAX_LIMIT).toBe(1000);
   });
 
   it('accepts limit up to the cap', () => {

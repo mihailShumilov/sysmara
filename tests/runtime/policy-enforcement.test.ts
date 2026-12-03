@@ -12,6 +12,7 @@ import {
 import { policiesForCapability, targetsExistingRecord } from '../../src/model/policy-paths.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../src/runtime/errors.js';
 import * as root from '../../src/index.js';
+import * as runtime from '../../src/runtime/index.js';
 import type { ActorContext, HandlerContext, PolicyCondition, PolicySpec, SystemSpecs } from '../../src/types/index.js';
 
 function makePolicy(overrides: Partial<PolicySpec> = {}): PolicySpec {
@@ -335,7 +336,9 @@ describe('root exports', () => {
     expect(root.policyPermits).toBe(policyPermits);
     expect(root.policyContextFor).toBe(policyContextFor);
     expect(root.authorizeRecord).toBe(authorizeRecord);
-    expect(root.associationRecordId).toBe(associationRecordId);
+    // Lower-level request helpers are exported from @sysmara/core/runtime only
+    expect(runtime.associationRecordId).toBe(associationRecordId);
+    expect('associationRecordId' in root).toBe(false);
     expect(root.authorizeOptionalRecord).toBe(authorizeOptionalRecord);
   });
 });

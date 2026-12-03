@@ -1,9 +1,14 @@
 /**
  * @module @sysmara/core
- * Root barrel export for the SysMARA core library. Re-exports all public APIs
- * including types, spec parsing, graph generation, capability compilation,
- * diagnostics, impact analysis, change plans, runtime server components,
- * safety validation, invariant resolution, and module boundary checking.
+ * Root barrel of the SysMARA core library: the stable public API — types,
+ * spec parsing, graph, compiler, scaffold, diagnostics, impact, change plans,
+ * the runtime server and the helpers generated code imports, safety,
+ * invariants, boundaries, database adapters, the ORM and flows.
+ *
+ * Lower-level building blocks are exported from subpaths only:
+ * `@sysmara/core/runtime` (request helpers and planners),
+ * `@sysmara/core/model` (verb rules, route helpers, write/list plans),
+ * `@sysmara/core/spec`, `/graph`, `/compiler` and `/diagnostics`.
  */
 
 // Core types
@@ -78,51 +83,33 @@ export {
 } from './runtime/index.js';
 export type { ConstraintKind, InvariantViolation, InvariantValidator, InvariantRegistry } from './runtime/index.js';
 export { Logger } from './runtime/index.js';
+// Runtime helpers that generated handlers, policies, services and server.ts
+// import, plus the wiring API. Lower-level planners and request helpers
+// (capabilityWritePlan, policyConditionsMatch, targetRecordId, ...) are
+// exported from '@sysmara/core/runtime' and '@sysmara/core/model' only.
 export {
   enforcePolicies,
   policyPermits,
-  policyConditionsMatch,
-  policiesForCapability,
   policyContextFor,
   authorizeRecord,
   authorizeOptionalRecord,
-  targetRecordId,
-  associationRecordId,
-  targetsExistingRecord,
-  conditionResourcePaths,
-  createCapabilityHandler,
   createWiredHandler,
-  registerCapabilityRoutes,
   registerWiredHandlers,
   transitionUpdate,
   undeclaredPolicy,
   buildWiring,
   capabilityWiring,
-  createDefaults,
-  defaultForField,
   validateRequiredInputs,
-  requiredInputNames,
-  parsePaginationParam,
   headerActorExtractor,
-  capabilityWritePlan,
   pickWritableInput,
-  associationWritePlan,
   pickAssociationInput,
   resolveDissociationId,
-  requireObjectBody,
-  outputProjection,
   projectOutput,
-  listQueryPlan,
   parseListQuery,
-  checkFieldValue,
-  DEFAULT_LIST_LIMIT,
-  DEFAULT_MAX_LIMIT,
 } from './runtime/index.js';
 export type {
   PolicyEvaluationContext,
   AuthorizeRecordOptions,
-  CapabilityInputs,
-  CapabilityOutputs,
   WritePlan,
   AssociationWritePlan,
   ListQueryPlan,
@@ -145,24 +132,11 @@ export { validateInvariantSpecs, resolveInvariantsForEntity, resolveInvariantsFo
 // Boundaries — module dependency rules, capability scope, and cycle detection
 export { validateModuleBoundaries, validateCapabilityBoundaries, detectModuleCycles } from './boundaries/index.js';
 
-// Model — single source of truth for capability operations, routes and transitions
-export {
-  VERB_RULES,
-  CAPABILITY_OPERATIONS,
-  DEFAULT_TRANSITION_FIELD,
-  resolveCapability,
-  matchVerbRule,
-  pluralizeResource,
-  resourceBasePath,
-  resolveAssociation,
-  resolveIdParam,
-  routeParams,
-  sqlOperationOf,
-  hasTransitionTarget,
-  routeKey,
-  normalizeRoutePath,
-} from './model/index.js';
-export type { ResolvedCapability, CapabilityAssociation, RouteShape, VerbRule } from './model/index.js';
+// Model — how a capability is served. The verb table, route helpers and
+// planners (VERB_RULES, matchVerbRule, routeKey, ...) are exported from
+// '@sysmara/core/model' only.
+export { CAPABILITY_OPERATIONS, resolveCapability } from './model/index.js';
+export type { ResolvedCapability, CapabilityAssociation, SemanticsOrigin, SemanticsSource } from './model/index.js';
 
 // Database — adapter interface, registry, and shared types
 export { registerAdapter, getAdapter, listAdapters } from './database/index.js';

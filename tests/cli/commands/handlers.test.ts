@@ -293,14 +293,14 @@ describe('commandExplain --json', () => {
       ownerModule: { name: 'users', owner: 'core-team' },
       operation: 'create',
       route: { method: 'POST', path: '/users' },
-      semanticsOrigin: 'inferred',
+      semanticsOrigin: { operation: 'inferred', route: 'inferred', transition: 'inferred' },
     });
   });
 
   it('shows the resolved operation and route in terminal output', async () => {
     await commandExplain(project.dir, 'capability', 'create_user', project.config, false);
     expect(project.stdout()).toContain('Operation:    create (inferred)');
-    expect(project.stdout()).toContain('Route:        POST /users');
+    expect(project.stdout()).toContain('Route:        POST /users (inferred)');
   });
 
   it('explains an invariant', async () => {
