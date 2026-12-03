@@ -5,6 +5,7 @@
  * The graph represents all spec elements as nodes and their relationships as typed edges.
  */
 
+import { compareCodePoints } from '../shared/code-point-order.js';
 import { buildTimestamp } from '../shared/build-time.js';
 import type {
   SystemSpecs,
@@ -268,13 +269,13 @@ export function buildSystemGraph(specs: SystemSpecs, routes?: RouteSpec[]): Syst
   }
 
   // --- Deterministic ordering ---
-  nodes.sort((a, b) => a.id.localeCompare(b.id));
+  nodes.sort((a, b) => compareCodePoints(a.id, b.id));
   edges.sort((a, b) => {
-    const srcCmp = a.source.localeCompare(b.source);
+    const srcCmp = compareCodePoints(a.source, b.source);
     if (srcCmp !== 0) return srcCmp;
-    const tgtCmp = a.target.localeCompare(b.target);
+    const tgtCmp = compareCodePoints(a.target, b.target);
     if (tgtCmp !== 0) return tgtCmp;
-    return a.type.localeCompare(b.type);
+    return compareCodePoints(a.type, b.type);
   });
 
   return {

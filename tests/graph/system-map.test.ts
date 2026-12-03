@@ -16,6 +16,17 @@ function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
 }
 
 describe('buildSystemMap', () => {
+  it('orders modules and capabilities by code point, independent of locale', () => {
+    const mod = (name: string) => ({ name, description: name, entities: [], capabilities: [], allowedDependencies: [], forbiddenDependencies: [] });
+    const cap = (name: string) => ({ name, description: name, module: 'beta', entities: [], input: [], output: [], policies: [], invariants: [] });
+    const map = buildSystemMap(makeSpecs({
+      modules: [mod('beta'), mod('Zeta'), mod('alpha')],
+      capabilities: [cap('item_y'), cap('item_k'), cap('Item_z'), cap('item_i')],
+    }));
+    expect(map.modules.map((m) => m.name)).toEqual(['Zeta', 'alpha', 'beta']);
+    expect(map.capabilities.map((c) => c.name)).toEqual(['Item_z', 'item_i', 'item_k', 'item_y']);
+  });
+
   it('should produce empty map from empty specs', () => {
     const map = buildSystemMap(makeSpecs());
     expect(map.modules).toEqual([]);

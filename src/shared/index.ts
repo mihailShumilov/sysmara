@@ -9,3 +9,4 @@ export { normalizePath, joinNormalized, globToRegExp, matchesGlob, isGlob } from
 export { toPascalCase, toCamelCase, pluralize } from './naming.js';
 export { findCycles } from './cycles.js';
 export { buildTimestamp } from './build-time.js';
+export { compareCodePoints } from './code-point-order.js';

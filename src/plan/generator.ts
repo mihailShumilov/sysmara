@@ -7,6 +7,7 @@
  * migration notes, and test coverage information.
  */
 
+import { compareCodePoints } from '../shared/code-point-order.js';
 import { createHash } from 'node:crypto';
 import type {
   ChangePlan,
@@ -133,7 +134,7 @@ function collectAffectedItems(
     }
   }
 
-  return items.sort((a, b) => a.name.localeCompare(b.name));
+  return items.sort((a, b) => compareCodePoints(a.name, b.name));
 }
 
 /**
@@ -249,7 +250,7 @@ export function generateChangePlan(
       }
     }
   }
-  affectedEntities.sort((a, b) => a.name.localeCompare(b.name));
+  affectedEntities.sort((a, b) => compareCodePoints(a.name, b.name));
 
   const affectedModules = collectAffectedItems(impacts, 'affectedModules', targetNames);
   const affectedPolicies = collectAffectedItems(impacts, 'affectedPolicies', targetNames);
@@ -269,7 +270,7 @@ export function generateChangePlan(
       });
     }
   }
-  affectedModules.sort((a, b) => a.name.localeCompare(b.name));
+  affectedModules.sort((a, b) => compareCodePoints(a.name, b.name));
 
   // Collect test paths
   const testsLikelyAffected = [
