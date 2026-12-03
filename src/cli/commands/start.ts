@@ -10,6 +10,7 @@ import type { SysmaraConfig } from '../../types/index.js';
 import { SysmaraServer } from '../../runtime/server.js';
 import { headerActorExtractor, registerCapabilityRoutes } from '../../runtime/auto-handlers.js';
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
+import { resolveSqliteConnection } from '../../database/adapters/sysmara-orm/driver.js';
 import type { DatabaseAdapterConfig } from '../../database/adapter.js';
 import { header, success, info } from '../format.js';
 import { parseSpecsOrExit } from '../shared.js';
@@ -39,10 +40,13 @@ export async function commandStart(
 
   // 2. Connect to database
   console.log('\n  Connecting to database...');
+  const provider = config.database?.provider ?? 'sqlite';
+  const rawConnection = config.database?.connectionString ?? 'sqlite://./data.db';
   const dbConfig: DatabaseAdapterConfig = {
     adapter: config.database?.adapter ?? 'sysmara-orm',
-    provider: config.database?.provider ?? 'sqlite',
-    connectionString: config.database?.connectionString ?? 'sqlite://./data.db',
+    provider,
+    // A relative SQLite file is relative to the project root, not the process cwd.
+    connectionString: provider === 'sqlite' ? resolveSqliteConnection(rawConnection, cwd) : rawConnection,
   };
 
   const orm = new SysmaraORM(dbConfig, specs);

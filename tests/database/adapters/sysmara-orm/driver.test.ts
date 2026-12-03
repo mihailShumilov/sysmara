@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -10,6 +10,7 @@ import {
   createDriver,
   createInMemoryDriver,
   toMysqlStatements,
+  resolveSqliteConnection,
 } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
 import { CapabilityQueryBuilder } from '../../../../src/database/adapters/sysmara-orm/query-builder.js';
@@ -448,8 +449,18 @@ describe('SqliteDriver', () => {
       expect((await stat(file)).isFile()).toBe(true);
     });
 
+    it.each(['sqlite://', 'file:', ''])('creates missing parent directories for prefix %j', async (prefix) => {
+      const file = join(dir, 'data', 'nested', 'dev.db');
+      const fileDriver = new SqliteDriver(`${prefix}${file}`);
+      await fileDriver.connect();
+      await fileDriver.disconnect();
+      expect((await stat(file)).isFile()).toBe(true);
+    });
+
     it('wraps open failures with a descriptive message', async () => {
-      await expect(new SqliteDriver(join(dir, 'missing', 'dir', 'data.db')).connect())
+      // The parent "directory" is a regular file, so it can be neither created nor opened.
+      await writeFile(join(dir, 'blocker'), 'x');
+      await expect(new SqliteDriver(join(dir, 'blocker', 'data.db')).connect())
         .rejects.toThrow(/^Failed to open SQLite database: /);
     });
   });
@@ -646,5 +657,21 @@ describe('toMysqlStatements', () => {
 
   it('escapes backticks inside quoted identifiers', () => {
     expect(toMysqlStatements('SELECT "a`b"')).toEqual(['SELECT `a``b`']);
+  });
+});
+
+describe('resolveSqliteConnection', () => {
+  it.each([
+    ['file:./data/dev.db', '/proj/data/dev.db'],
+    ['sqlite://./data.db', '/proj/data.db'],
+    ['data/dev.db', '/proj/data/dev.db'],
+    ['file:/abs/dev.db', '/abs/dev.db'],
+    ['sqlite:///abs/dev.db', '/abs/dev.db'],
+  ])('resolves %j against the project directory', (input, expected) => {
+    expect(resolveSqliteConnection(input, '/proj')).toBe(expected);
+  });
+
+  it.each(['', ':memory:', 'sqlite://:memory:', 'file::memory:'])('leaves in-memory %j untouched', (input) => {
+    expect(resolveSqliteConnection(input, '/proj')).toBe(input);
   });
 });

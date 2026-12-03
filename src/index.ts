@@ -161,6 +161,7 @@ export {
   createSysmaraOrmAdapter,
   createDriver,
   createInMemoryDriver,
+  resolveSqliteConnection,
 } from './database/index.js';
 export type {
   OperationLogEntry,

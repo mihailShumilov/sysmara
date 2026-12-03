@@ -26,6 +26,7 @@ export {
   createSysmaraOrmAdapter,
   createDriver,
   createInMemoryDriver,
+  resolveSqliteConnection,
 } from './sysmara-orm/index.js';
 export type {
   OperationLogEntry,

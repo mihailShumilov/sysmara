@@ -5,6 +5,8 @@
  * Falls back to an in-memory store when no database driver is available.
  */
 
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import type { DatabaseProvider } from '../../adapter.js';
 
 /**
@@ -367,6 +369,36 @@ export class MysqlDriver implements DatabaseDriver {
 
 // ─── SQLite Driver ───────────────────────────────────────────────────
 
+/**
+ * Extracts the file path from a SQLite connection string, stripping a
+ * `sqlite://` or `file:` prefix. An empty path means `:memory:`.
+ */
+function sqliteFilePath(connectionString: string): string {
+  let dbPath = connectionString;
+  if (dbPath.startsWith('sqlite://')) dbPath = dbPath.slice('sqlite://'.length);
+  if (dbPath.startsWith('file:')) dbPath = dbPath.slice('file:'.length);
+  return dbPath === '' ? ':memory:' : dbPath;
+}
+
+/** True for SQLite's special in-memory (`:memory:`) database names. */
+function isSqliteMemoryPath(dbPath: string): boolean {
+  return dbPath.startsWith(':memory:');
+}
+
+/**
+ * Resolves a relative file path in a SQLite connection string against `baseDir`
+ * (the project root), so `file:./data/dev.db` does not depend on the process cwd.
+ * In-memory connection strings are returned unchanged.
+ *
+ * @param connectionString - `file:<path>`, `sqlite://<path>` or a bare path
+ * @param baseDir - Directory relative paths are resolved against
+ * @returns The absolute database file path, or the input for in-memory databases
+ */
+export function resolveSqliteConnection(connectionString: string, baseDir: string): string {
+  const dbPath = sqliteFilePath(connectionString);
+  return isSqliteMemoryPath(dbPath) ? connectionString : resolve(baseDir, dbPath);
+}
+
 /** Maximum number of prepared statements the SQLite driver keeps per connection. */
 const SQLITE_STATEMENT_CACHE_SIZE = 256;
 
@@ -394,16 +426,10 @@ export class SqliteDriver implements DatabaseDriver {
     try {
       const betterSqlite3 = await import('better-sqlite3');
       const Database = betterSqlite3.default ?? betterSqlite3;
-      // Extract file path from connection string if needed
-      let dbPath = this.filePath;
-      if (dbPath.startsWith('sqlite://')) {
-        dbPath = dbPath.replace('sqlite://', '');
-      }
-      if (dbPath.startsWith('file:')) {
-        dbPath = dbPath.replace('file:', '');
-      }
-      if (!dbPath || dbPath === '') {
-        dbPath = ':memory:';
+      const dbPath = sqliteFilePath(this.filePath);
+      // better-sqlite3 cannot create the parent directory (e.g. ./data of file:./data/dev.db).
+      if (!isSqliteMemoryPath(dbPath)) {
+        mkdirSync(dirname(dbPath), { recursive: true });
       }
       this.db = (Database as unknown as (path: string) => unknown)(dbPath);
       // Enable WAL mode for better performance
