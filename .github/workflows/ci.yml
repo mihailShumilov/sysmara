@@ -24,6 +24,8 @@ jobs:
 
       - run: npm ci
       - run: npm run typecheck
+      - name: Type-check tests
+        run: npm run typecheck:tests
       - name: Lint (must report zero errors)
         run: npm run lint
       - run: npm run test

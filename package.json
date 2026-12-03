@@ -45,7 +45,8 @@
     "quality:deadcode": "knip",
     "quality:cycles": "madge --circular --extensions ts src",
     "quality:dupes": "jscpd src --threshold 1.5",
-    "quality": "npm run quality:deadcode && npm run quality:cycles && npm run quality:dupes"
+    "quality": "npm run quality:deadcode && npm run quality:cycles && npm run quality:dupes",
+    "typecheck:tests": "tsc -p tsconfig.test.json"
   },
   "keywords": [
     "sysmara",
