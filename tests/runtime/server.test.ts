@@ -237,6 +237,20 @@ describe('SysmaraServer request handling', () => {
     expect(String(consoleError.mock.calls[0]?.[0])).toContain('Unhandled error {"error":"db password is hunter2","method":"GET","path":"/boom","capability":"boom_cap"}');
   });
 
+  it.each([
+    ['SQLITE_CONSTRAINT_NOTNULL', 'NOT NULL constraint failed: user.role', 400, 'VALIDATION_ERROR'],
+    ['23514', 'new row violates check constraint', 400, 'VALIDATION_ERROR'],
+    ['ER_DUP_ENTRY', "Duplicate entry 'a' for key 'email'", 409, 'CONFLICT'],
+    ['SQLITE_CONSTRAINT_FOREIGNKEY', 'FOREIGN KEY constraint failed', 409, 'CONFLICT'],
+  ])('maps a database %s constraint error to %i %s', async (code, message, status, errorCode) => {
+    await start((s) => s.post('/write', 'write_cap', async () => { throw Object.assign(new Error(message), { code }); }));
+    const res = await fetch(`${base}/write`, { method: 'POST', body: '{}' });
+    expect(res.status).toBe(status);
+    const body = await json(res);
+    expect(body.error).toMatchObject({ code: errorCode, capability: 'write_cap' });
+    expect(body.error?.message).not.toContain(message);
+  });
+
   it('answers 400 BAD_REQUEST for an invalid JSON body', async () => {
     await start((s) => s.post('/echo', 'echo', async (ctx) => ctx.body));
     const res = await fetch(`${base}/echo`, { method: 'POST', body: '{not json' });

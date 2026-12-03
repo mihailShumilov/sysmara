@@ -20,8 +20,12 @@ export {
   ValidationError,
   ForbiddenError,
   BadRequestError,
+  ConflictError,
   PayloadTooLargeError,
 } from './errors.js';
+
+export { constraintKind, constraintViolationError } from './constraint-errors.js';
+export type { ConstraintKind } from './constraint-errors.js';
 
 export {
   enforcePolicies,

@@ -5,6 +5,7 @@ import {
   ValidationError,
   ForbiddenError,
   BadRequestError,
+  ConflictError,
 } from '../../src/runtime/errors.js';
 
 describe('SysmaraError', () => {
@@ -49,5 +50,16 @@ describe('BadRequestError', () => {
     const err = new BadRequestError();
     expect(err.statusCode).toBe(400);
     expect(err.code).toBe('BAD_REQUEST');
+  });
+});
+
+describe('ConflictError', () => {
+  it('has 409 status and CONFLICT code', () => {
+    const err = new ConflictError('Already exists', { constraint: 'unique' });
+    expect(err.statusCode).toBe(409);
+    expect(err.code).toBe('CONFLICT');
+    expect(err.details).toEqual({ constraint: 'unique' });
+    expect(err).toBeInstanceOf(SysmaraError);
+    expect(new ConflictError().message).toBe('Conflict');
   });
 });

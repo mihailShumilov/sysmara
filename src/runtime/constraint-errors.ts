@@ -1,0 +1,107 @@
+/**
+ * @module runtime/constraint-errors
+ * Driver-agnostic mapping of database constraint violations to HTTP errors.
+ * SQLite (better-sqlite3), PostgreSQL (pg) and MySQL (mysql2) all report the
+ * violated constraint in the error's string `code`; NOT NULL and CHECK become
+ * 400 VALIDATION_ERROR, UNIQUE / PRIMARY KEY and FOREIGN KEY become 409 CONFLICT.
+ * The database message itself is never echoed (it can reveal schema details);
+ * only the constraint kind and, when the driver reports it, the field name.
+ */
+
+import { ConflictError, ValidationError } from './errors.js';
+import type { SysmaraError } from './errors.js';
+
+/** The kinds of constraint violation the runtime maps to a client error. */
+export type ConstraintKind = 'not_null' | 'check' | 'unique' | 'foreign_key';
+
+/** Driver error codes → constraint kind (SQLite extended codes, PostgreSQL SQLSTATE, MySQL codes). */
+const CONSTRAINT_CODES: Readonly<Record<string, ConstraintKind>> = {
+  // SQLite (better-sqlite3)
+  SQLITE_CONSTRAINT_NOTNULL: 'not_null',
+  SQLITE_CONSTRAINT_CHECK: 'check',
+  SQLITE_CONSTRAINT_UNIQUE: 'unique',
+  SQLITE_CONSTRAINT_PRIMARYKEY: 'unique',
+  SQLITE_CONSTRAINT_FOREIGNKEY: 'foreign_key',
+  // PostgreSQL (pg) SQLSTATE class 23
+  '23502': 'not_null',
+  '23514': 'check',
+  '23505': 'unique',
+  '23503': 'foreign_key',
+  // MySQL (mysql2)
+  ER_BAD_NULL_ERROR: 'not_null',
+  ER_NO_DEFAULT_FOR_FIELD: 'not_null',
+  ER_CHECK_CONSTRAINT_VIOLATED: 'check',
+  ER_DUP_ENTRY: 'unique',
+  ER_NO_REFERENCED_ROW: 'foreign_key',
+  ER_NO_REFERENCED_ROW_2: 'foreign_key',
+  ER_ROW_IS_REFERENCED: 'foreign_key',
+  ER_ROW_IS_REFERENCED_2: 'foreign_key',
+};
+
+/** Message patterns that name the offending column (SQLite `table.column`, MySQL quoted names). */
+const FIELD_PATTERNS: readonly RegExp[] = [
+  /(?:NOT NULL|UNIQUE) constraint failed: \w+\.(\w+)/,
+  /Column '(\w+)' cannot be null/,
+  /Field '(\w+)' doesn't have a default value/,
+];
+
+function hasStringCode(err: unknown): err is { code: string; message?: unknown } {
+  return typeof err === 'object' && err !== null && typeof (err as { code?: unknown }).code === 'string';
+}
+
+/**
+ * Classifies a database driver error as a constraint violation.
+ *
+ * @param err - Anything thrown by a database driver.
+ * @returns The constraint kind, or `null` if `err` is not a recognised constraint violation.
+ */
+export function constraintKind(err: unknown): ConstraintKind | null {
+  if (!hasStringCode(err)) return null;
+  return Object.hasOwn(CONSTRAINT_CODES, err.code) ? (CONSTRAINT_CODES[err.code] ?? null) : null;
+}
+
+/** The offending column, when the driver reports it (pg `column`, or parsed from the message). */
+function violatedField(err: { code: string; message?: unknown }): string | undefined {
+  const column = (err as { column?: unknown }).column;
+  if (typeof column === 'string' && column !== '') return column;
+  const message = typeof err.message === 'string' ? err.message : '';
+  for (const pattern of FIELD_PATTERNS) {
+    const field = pattern.exec(message)?.[1];
+    if (field !== undefined) return field;
+  }
+  return undefined;
+}
+
+/**
+ * Maps a database constraint violation to the HTTP error the client should see:
+ * NOT NULL and CHECK → ValidationError (400), UNIQUE/PRIMARY KEY and FOREIGN KEY →
+ * ConflictError (409). `details` carries `constraint` and, when known, `field`.
+ *
+ * @param err - Anything thrown while handling a request.
+ * @returns The mapped error, or `null` if `err` is not a constraint violation.
+ */
+export function constraintViolationError(err: unknown): SysmaraError | null {
+  const kind = constraintKind(err);
+  if (kind === null || !hasStringCode(err)) return null;
+  const field = kind === 'check' || kind === 'foreign_key' ? undefined : violatedField(err);
+  const details: Record<string, unknown> = { constraint: kind, ...(field !== undefined ? { field } : {}) };
+  switch (kind) {
+    case 'not_null':
+      return new ValidationError(
+        field !== undefined ? `Missing value for required field: ${field}` : 'Missing value for a required field',
+        details,
+      );
+    case 'check':
+      return new ValidationError('A field value violates a constraint', details);
+    case 'unique':
+      return new ConflictError(
+        field !== undefined ? `A record with this ${field} already exists` : 'A record with the same unique value already exists',
+        details,
+      );
+    case 'foreign_key':
+      return new ConflictError(
+        'The operation violates a reference between records (the referenced record does not exist, or the record is still referenced)',
+        details,
+      );
+  }
+}

@@ -61,8 +61,12 @@ export {
   ValidationError,
   ForbiddenError,
   BadRequestError,
+  ConflictError,
   PayloadTooLargeError,
+  constraintKind,
+  constraintViolationError,
 } from './runtime/index.js';
+export type { ConstraintKind } from './runtime/index.js';
 export { Logger } from './runtime/index.js';
 export {
   enforcePolicies,

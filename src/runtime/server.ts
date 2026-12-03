@@ -11,6 +11,7 @@ import type { ActorContext, HandlerContext, RouteSpec } from '../types/index.js'
 import { Router } from './router.js';
 import type { Handler } from './router.js';
 import { PayloadTooLargeError, SysmaraError } from './errors.js';
+import { constraintViolationError } from './constraint-errors.js';
 import { Logger } from './logger.js';
 import type { LogLevel } from './logger.js';
 
@@ -487,13 +488,15 @@ export class SysmaraServer {
           req.destroy();
         });
       }
-      if (err instanceof SysmaraError) {
-        sendJson(res, err.statusCode, {
+      // Database constraint violations (NOT NULL/CHECK → 400, UNIQUE/FK → 409) are client errors.
+      const known = err instanceof SysmaraError ? err : constraintViolationError(err);
+      if (known) {
+        sendJson(res, known.statusCode, {
           error: {
-            code: err.code,
-            message: err.message,
+            code: known.code,
+            message: known.message,
             capability: route.capability,
-            ...(err.details ? { details: err.details } : {}),
+            ...(known.details ? { details: known.details } : {}),
           },
         });
       } else {

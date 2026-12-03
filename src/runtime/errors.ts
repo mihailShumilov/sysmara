@@ -83,6 +83,21 @@ export class ForbiddenError extends SysmaraError {
 }
 
 /**
+ * Error indicating that the request conflicts with the current state of a
+ * resource (e.g. a duplicate unique value or a foreign-key reference).
+ * Maps to HTTP 409 with error code `CONFLICT`.
+ */
+export class ConflictError extends SysmaraError {
+  /**
+   * @param message - Description of the conflict. Defaults to `'Conflict'`.
+   * @param details - Optional context (e.g. the violated constraint).
+   */
+  constructor(message = 'Conflict', details?: Record<string, unknown>) {
+    super('CONFLICT', message, 409, details);
+  }
+}
+
+/**
  * Error indicating a malformed or invalid request.
  * Maps to HTTP 400 with error code `BAD_REQUEST`.
  */

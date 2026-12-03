@@ -49,3 +49,32 @@ describe('sysmara start on a fresh sqlite project', () => {
     expect(body).toMatchObject({ email: 'ada@example.com', name: 'Ada', role: 'user' });
   });
 });
+
+describe('sysmara start maps SQLite constraint failures', () => {
+  async function post(body: Record<string, unknown>): Promise<{ status: number; error: Record<string, unknown> }> {
+    if (!server) throw new Error('server not started');
+    const addr = server.getAddress();
+    if (!addr) throw new Error('server not listening');
+    const res = await fetch(`http://127.0.0.1:${addr.port}/users`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-actor-id': 'a1', 'x-actor-roles': 'admin' },
+      body: JSON.stringify(body),
+    });
+    const json = (await res.json()) as { error: Record<string, unknown> };
+    return { status: res.status, error: json.error };
+  }
+
+  it('NOT NULL → 400 VALIDATION_ERROR, duplicate id → 409 CONFLICT', async () => {
+    project = await createTestProject();
+    server = await commandStart(project.dir, { ...project.config, port: 0, host: '127.0.0.1', logLevel: 'error' });
+
+    const nullRole = await post({ email: 'a@example.com', name: 'A', role: null });
+    expect(nullRole.status).toBe(400);
+    expect(nullRole.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { constraint: 'not_null', field: 'role' } });
+
+    expect((await post({ id: 'u1', email: 'b@example.com', name: 'B' })).status).toBe(200);
+    const duplicate = await post({ id: 'u1', email: 'c@example.com', name: 'C' });
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.error).toMatchObject({ code: 'CONFLICT', details: { constraint: 'unique', field: 'id' } });
+  });
+});
