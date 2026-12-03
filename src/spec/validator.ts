@@ -8,6 +8,7 @@
 
 import type { Diagnostic, SystemSpecs } from '../types/index.js';
 import { hasTransitionTarget } from '../model/capability-semantics.js';
+import { findCycles } from '../shared/cycles.js';
 
 /**
  * Cross-validates a fully parsed {@link SystemSpecs} object, checking for:
@@ -407,54 +408,13 @@ function checkUniqueness(
 function detectModuleCycles(
   modules: SystemSpecs['modules'],
 ): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [];
-  const adjacency = new Map<string, string[]>();
-
-  for (const mod of modules) {
-    adjacency.set(mod.name, mod.allowedDependencies);
-  }
-
-  const visited = new Set<string>();
-  const inStack = new Set<string>();
-
-  function dfs(node: string, path: string[]): boolean {
-    if (inStack.has(node)) {
-      const cycleStart = path.indexOf(node);
-      const cycle = path.slice(cycleStart).concat(node);
-      diagnostics.push({
-        code: 'MODULE_DEPENDENCY_CYCLE',
-        severity: 'error',
-        message: `Module dependency cycle detected: ${cycle.join(' -> ')}`,
-        source: `module:${node}`,
-        path: 'allowedDependencies',
-        suggestion: 'Break the cycle by removing one of the dependencies',
-      });
-      return true;
-    }
-
-    if (visited.has(node)) {
-      return false;
-    }
-
-    visited.add(node);
-    inStack.add(node);
-
-    const deps = adjacency.get(node) ?? [];
-    for (const dep of deps) {
-      if (adjacency.has(dep)) {
-        dfs(dep, [...path, node]);
-      }
-    }
-
-    inStack.delete(node);
-    return false;
-  }
-
-  for (const mod of modules) {
-    if (!visited.has(mod.name)) {
-      dfs(mod.name, []);
-    }
-  }
-
-  return diagnostics;
+  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies]));
+  return findCycles(modules.map((m) => m.name), edges).map((cycle) => ({
+    code: 'MODULE_DEPENDENCY_CYCLE',
+    severity: 'error',
+    message: `Module dependency cycle detected: ${cycle.join(' -> ')}`,
+    source: `module:${cycle[0]}`,
+    path: 'allowedDependencies',
+    suggestion: 'Break the cycle by removing one of the dependencies',
+  }));
 }

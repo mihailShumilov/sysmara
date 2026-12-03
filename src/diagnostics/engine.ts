@@ -20,6 +20,7 @@ import type {
 import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
 import { resolveCapability, routeKey } from '../model/capability-semantics.js';
 import { conditionResourcePaths, targetsExistingRecord } from '../runtime/policy-enforcement.js';
+import { findCycles } from '../shared/cycles.js';
 
 /**
  * Options for {@link runDiagnostics}.
@@ -498,46 +499,8 @@ function checkBoundaries(specs: SystemSpecs): Diagnostic[] {
  *   name (e.g., `['A', 'B', 'A']`).
  */
 function detectCycles(modules: ModuleSpec[]): string[][] {
-  const graph = new Map<string, string[]>();
-  for (const mod of modules) {
-    graph.set(mod.name, [...mod.allowedDependencies]);
-  }
-
-  const visited = new Set<string>();
-  const onStack = new Set<string>();
-  const cycles: string[][] = [];
-
-  function dfs(node: string, path: string[]): void {
-    if (onStack.has(node)) {
-      // Found a cycle — extract it from the path
-      const cycleStart = path.indexOf(node);
-      if (cycleStart !== -1) {
-        cycles.push([...path.slice(cycleStart), node]);
-      }
-      return;
-    }
-    if (visited.has(node)) return;
-
-    visited.add(node);
-    onStack.add(node);
-    path.push(node);
-
-    const neighbors = graph.get(node) ?? [];
-    for (const neighbor of neighbors) {
-      if (graph.has(neighbor)) {
-        dfs(neighbor, path);
-      }
-    }
-
-    path.pop();
-    onStack.delete(node);
-  }
-
-  for (const mod of modules) {
-    dfs(mod.name, []);
-  }
-
-  return cycles;
+  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies]));
+  return findCycles(modules.map((m) => m.name), edges);
 }
 
 // ── AX4xx: Orphan Detection ─────────────────────────────────────────

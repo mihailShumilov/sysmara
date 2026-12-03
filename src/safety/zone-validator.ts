@@ -16,6 +16,7 @@ import type {
   Diagnostic,
 } from '../types/index.js';
 import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
+import { findCycles } from '../shared/cycles.js';
 
 /**
  * Represents a single edit zone violation found during validation.
@@ -272,51 +273,6 @@ export function checkBoundaryViolations(
  *   (e.g., `['A', 'B', 'C', 'A']`).
  */
 function detectCycles(modules: ModuleSpec[]): string[][] {
-  const cycles: string[][] = [];
-  const moduleNames = new Set(modules.map((m) => m.name));
-  const adjacency = new Map<string, string[]>();
-
-  for (const mod of modules) {
-    adjacency.set(
-      mod.name,
-      mod.allowedDependencies.filter((d) => moduleNames.has(d)),
-    );
-  }
-
-  const visited = new Set<string>();
-  const inStack = new Set<string>();
-  const stack: string[] = [];
-
-  function dfs(node: string): void {
-    if (visited.has(node)) {
-      return;
-    }
-
-    visited.add(node);
-    inStack.add(node);
-    stack.push(node);
-
-    const neighbors = adjacency.get(node) ?? [];
-    for (const neighbor of neighbors) {
-      if (!visited.has(neighbor)) {
-        dfs(neighbor);
-      } else if (inStack.has(neighbor)) {
-        // Found a cycle
-        const cycleStart = stack.indexOf(neighbor);
-        const cycle = [...stack.slice(cycleStart), neighbor];
-        cycles.push(cycle);
-      }
-    }
-
-    stack.pop();
-    inStack.delete(node);
-  }
-
-  for (const mod of modules) {
-    if (!visited.has(mod.name)) {
-      dfs(mod.name);
-    }
-  }
-
-  return cycles;
+  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies]));
+  return findCycles(modules.map((m) => m.name), edges);
 }
