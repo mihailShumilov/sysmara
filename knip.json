@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/{runtime,spec,graph,compiler,diagnostics}/index.ts",
+    "tests/**/*.test.ts"
+  ],
+  "project": ["src/**/*.ts", "tests/**/*.ts"],
+  "ignoreDependencies": ["pg", "mysql2"],
+  "ignoreExportsUsedInFile": true
+}

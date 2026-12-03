@@ -28,3 +28,21 @@ jobs:
         run: npm run lint
       - run: npm run test
       - run: npm run build
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - name: Dead code (knip)
+        run: npm run quality:deadcode
+      - name: Circular imports (madge)
+        run: npm run quality:cycles
+      - name: Duplication (jscpd, threshold 1.5%)
+        run: npm run quality:dupes

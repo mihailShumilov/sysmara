@@ -41,7 +41,11 @@
     "lint": "eslint src/ tests/ --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist",
-    "prepublishOnly": "npm run clean && npm run build && npm run test"
+    "prepublishOnly": "npm run clean && npm run build && npm run test",
+    "quality:deadcode": "knip",
+    "quality:cycles": "madge --circular --extensions ts src",
+    "quality:dupes": "jscpd src --threshold 1.5",
+    "quality": "npm run quality:deadcode && npm run quality:cycles && npm run quality:dupes"
   },
   "keywords": [
     "sysmara",
@@ -85,6 +89,9 @@
     "@vitest/coverage-v8": "^3.2.7",
     "better-sqlite3": "^12.8.0",
     "eslint": "^9.26.0",
+    "jscpd": "^5.4.3",
+    "knip": "^6.50.0",
+    "madge": "^8.0.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.32.0",
     "vitest": "^3.1.2"
