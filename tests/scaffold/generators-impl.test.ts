@@ -49,6 +49,29 @@ describe('generateEntityImpl', () => {
 });
 
 describe('generateCapabilityImpl', () => {
+  it('create handlers fill defaults for required entity fields the request omits', () => {
+    const specs = makeSpecs({
+      entities: [{
+        name: 'user', description: 'u', module: 'auth',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'email', type: 'string', required: true },
+          { name: 'role', type: 'string', required: true },
+          { name: 'bio', type: 'string', required: false },
+        ],
+      }],
+    });
+    const cap = {
+      name: 'create_user', description: 'Creates a user', module: 'auth', entities: ['user'],
+      input: [{ name: 'email', type: 'string', required: true }, { name: 'role', type: 'string', required: false }],
+      output: [], policies: [], invariants: [],
+    };
+    const content = generateCapabilityImpl(cap, specs);
+    expect(content).toContain('const defaults: Record<string, unknown> = {"email":"","role":"user"};');
+    expect(content).toContain('const data = { ...defaults, ...input };');
+    expect(content).toContain('repo.create(data as unknown as Partial<User>)');
+  });
+
   it('generates ORM-based create handler for create_ capability', () => {
     const specs = makeSpecs();
     const cap = {

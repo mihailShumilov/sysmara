@@ -359,9 +359,13 @@ describe('scaffold implement mode: capability handlers', () => {
 
         enforcePolicies([authorOnlyPolicy], ctx.actor, policyContextFor(ctx));
 
+        // Required post fields the request omits get their spec defaults (as in sysmara start)
+        const defaults: Record<string, unknown> = {"title":"","status":"draft","featured":false};
+        const data = { ...defaults, ...input };
+
         // Create post using ORM repository
         const repo = orm.repository<Post>('post', 'create_post');
-        const result = await repo.create(input as unknown as Partial<Post>);
+        const result = await repo.create(data as unknown as Partial<Post>);
 
         const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
         if (postTitleNotEmptyViolation) {

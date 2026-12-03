@@ -40,6 +40,7 @@ export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './policy-e
 
 export {
   createCapabilityHandler,
+  createDefaults,
   defaultForField,
   parsePaginationParam,
   headerActorExtractor,

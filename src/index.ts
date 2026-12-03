@@ -77,6 +77,7 @@ export {
   targetsExistingRecord,
   conditionResourcePaths,
   createCapabilityHandler,
+  createDefaults,
   defaultForField,
   parsePaginationParam,
   headerActorExtractor,

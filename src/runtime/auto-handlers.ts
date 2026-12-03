@@ -96,6 +96,30 @@ export function defaultForField(field: { name: string; type: string; description
   }
 }
 
+/** Fields the database or ORM fills on insert; never defaulted by {@link createDefaults}. */
+const AUTO_FILLED_FIELDS: ReadonlySet<string> = new Set(['id', 'created_at', 'updated_at']);
+
+/**
+ * Default values a create applies for the entity's required fields when the
+ * request omits them — whether or not the capability declares them as
+ * (optional) inputs. Values come from {@link defaultForField}; `id`,
+ * `created_at` and `updated_at` are left to the ORM/database. Shared by the
+ * auto-wired create handler and the scaffolded implement-mode create handler
+ * (which inlines the result), so both store the same record.
+ *
+ * @param entity - The entity being created, if known.
+ * @returns Field name → default value.
+ */
+export function createDefaults(entity: EntitySpec | undefined): Record<string, unknown> {
+  const defaults: Record<string, unknown> = {};
+  for (const field of entity?.fields ?? []) {
+    if (field.required && !AUTO_FILLED_FIELDS.has(field.name)) {
+      defaults[field.name] = defaultForField(field);
+    }
+  }
+  return defaults;
+}
+
 /**
  * Parses a pagination query parameter (`limit` / `offset`).
  * Absent or empty values yield the fallback; anything that is not a
@@ -164,17 +188,8 @@ export function createCapabilityHandler(
             throw new ValidationError(`Missing required field: ${field.name}`, { field: field.name });
           }
         }
-        // Auto-fill required entity fields not in input (e.g., status defaults)
-        if (entity) {
-          const inputFieldNames = new Set(cap.input.map(f => f.name));
-          for (const field of entity.fields) {
-            if (field.required && !(field.name in input) && !inputFieldNames.has(field.name)
-                && field.name !== 'id' && field.name !== 'created_at' && field.name !== 'updated_at') {
-              input[field.name] = defaultForField(field);
-            }
-          }
-        }
-        const result = await repo.create(input);
+        // Required entity fields the request omits (including optional inputs) get their defaults
+        const result = await repo.create({ ...createDefaults(entity), ...input });
         return result;
       }
       case 'read': {

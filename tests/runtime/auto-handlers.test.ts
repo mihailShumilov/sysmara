@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { IncomingMessage } from 'node:http';
-import { createCapabilityHandler, headerActorExtractor, parsePaginationParam } from '../../src/runtime/auto-handlers.js';
+import { createCapabilityHandler, createDefaults, headerActorExtractor, parsePaginationParam } from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
@@ -160,6 +160,39 @@ describe('createCapabilityHandler error branches', () => {
     await expect(handler(makeCtx({ body: {} }))).rejects.toThrow('Missing required field: title');
   });
 
+  it('create: an omitted optional input that is a required entity field gets its default', async () => {
+    const withRole = makeSpecs({
+      entities: [{
+        name: 'todo', description: 'A todo', module: 'tasks',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'title', type: 'string', required: true },
+          { name: 'role', type: 'string', required: true },
+          { name: 'note', type: 'string', required: false },
+        ],
+      }],
+    });
+    const cap = makeCapability({
+      name: 'create_todo',
+      input: [
+        { name: 'title', type: 'string', required: true },
+        { name: 'role', type: 'string', required: false },
+        { name: 'note', type: 'string', required: false },
+      ],
+    });
+    const roleOrm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite' }, withRole);
+    await roleOrm.connect();
+    await roleOrm.applySchema();
+    const handler = createCapabilityHandler(cap, roleOrm, withRole);
+    const created = (await handler(makeCtx({ body: { title: 'a' } }))) as Record<string, unknown>;
+    expect(created.role).toBe('user');
+    // Optional entity fields stay unset
+    expect(created.note).toBeUndefined();
+    // A provided value wins over the default
+    const given = (await handler(makeCtx({ body: { title: 'b', role: 'admin' } }))) as Record<string, unknown>;
+    expect(given.role).toBe('admin');
+  });
+
   it('read: missing id throws ValidationError, unknown id throws NotFoundError', async () => {
     const handler = createCapabilityHandler(makeCapability({ name: 'get_todo' }), orm, specs);
     await expect(handler(makeCtx())).rejects.toBeInstanceOf(ValidationError);
@@ -227,5 +260,23 @@ describe('createCapabilityHandler over HTTP', () => {
   it('returns 400 for an invalid order_dir', async () => {
     const res = await fetch(`${baseUrl}/todos?order_by=title&order_dir=sideways`);
     expect(res.status).toBe(400);
+  });
+});
+
+describe('createDefaults', () => {
+  it('defaults every required entity field except id and timestamps', () => {
+    expect(createDefaults({
+      name: 'user', description: 'u', module: 'm',
+      fields: [
+        { name: 'id', type: 'string', required: true },
+        { name: 'role', type: 'string', required: true },
+        { name: 'status', type: 'string', required: true, constraints: [{ type: 'enum', value: ['active', 'off'] }] },
+        { name: 'age', type: 'number', required: true },
+        { name: 'bio', type: 'string', required: false },
+        { name: 'created_at', type: 'date', required: true },
+        { name: 'updated_at', type: 'date', required: true },
+      ],
+    })).toEqual({ role: 'user', status: 'active', age: 0 });
+    expect(createDefaults(undefined)).toEqual({});
   });
 });

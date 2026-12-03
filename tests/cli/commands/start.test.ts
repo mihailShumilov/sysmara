@@ -26,7 +26,7 @@ function makeSpecs(): SystemSpecs {
         fields: [
           { name: 'id', type: 'string', required: true },
           { name: 'title', type: 'string', required: false },
-          { name: 'status', type: 'string', required: false },
+          { name: 'status', type: 'string', required: true },
           { name: 'author_id', type: 'string', required: false },
         ],
       },
@@ -42,7 +42,11 @@ function makeSpecs(): SystemSpecs {
       },
     ],
     capabilities: [
-      { ...base, name: 'create_post', description: 'Create', entities: ['post'], policies: ['editors_can_write'] },
+      {
+        ...base, name: 'create_post', description: 'Create', entities: ['post'], policies: ['editors_can_write'],
+        // status is an optional input but a required entity field: omitted → default
+        input: [{ name: 'status', type: 'string', required: false }],
+      },
       { ...base, name: 'get_post', description: 'Read', entities: ['post'], policies: [] },
       { ...base, name: 'list_posts', description: 'List', entities: ['post'], policies: ['members_read', 'editors_can_write'] },
       { ...base, name: 'publish_post', description: 'Publish', entities: ['post'], policies: ['editors_can_write', 'banned_blocked'] },
@@ -390,6 +394,16 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     expect(await tags.findById('p1')).not.toBeNull();
     expect(await startRecord('/post_tags/pt1')).toBeNull();
     expect(await startRecord('/post_tags/p1')).not.toBeNull();
+  });
+
+  it('create fills the default of a required entity field omitted as an optional input', async () => {
+    expect(await viaGenerated('create_post', 'POST', '/posts', { id: 'p7', title: 'Defaults' })).toBe(200);
+    expect(await viaStart('POST', '/posts', { id: 'p7', title: 'Defaults' })).toBe(200);
+    const gen = await generatedOrm.repository<Record<string, unknown>>('post', 'get_post').findById('p7');
+    const started = await startRecord('/posts/p7');
+    for (const record of [gen, started]) {
+      expect(record).toMatchObject({ id: 'p7', title: 'Defaults', status: 'pending' });
+    }
   });
 
   it('dissociate without a body id is a 400 in both', async () => {

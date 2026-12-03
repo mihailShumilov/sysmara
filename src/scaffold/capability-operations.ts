@@ -25,6 +25,8 @@ export interface HandlerBodyContext {
   policyCode: string;
   /** Invariant checks for writes, or ''. */
   invariantCode: string;
+  /** Create defaults for required entity fields (see `createDefaults` in runtime/auto-handlers). */
+  createDefaults: Record<string, unknown>;
   /** Comment line preceding record-targeting bodies. */
   targetComment: string;
   /** Code resolving the association row id (dissociate). */
@@ -54,9 +56,13 @@ export type EmittedOperation = Exclude<CapabilityOperation, 'custom'>;
 /** Handler-body emitters keyed by operation. */
 export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmitter>> = {
   create: {
-    body: (c) => `${c.policyCode}  // Create ${c.primaryEntity} using ORM repository
+    body: (c) => `${c.policyCode}  // Required ${c.primaryEntity} fields the request omits get their spec defaults (as in sysmara start)
+  const defaults: Record<string, unknown> = ${JSON.stringify(c.createDefaults)};
+  const data = { ...defaults, ...input };
+
+  // Create ${c.primaryEntity} using ORM repository
   const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
-  const result = await repo.create(input as unknown as Partial<${c.entityPascal}>);
+  const result = await repo.create(data as unknown as Partial<${c.entityPascal}>);
 ${c.invariantCode}
   return result as unknown as ${c.pascal}Output;`,
   },

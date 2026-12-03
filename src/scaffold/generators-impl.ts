@@ -16,6 +16,7 @@ import type {
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
+import { createDefaults } from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
@@ -180,6 +181,7 @@ export function generateCapabilityImpl(
     policyCode,
     invariantCode,
     targetComment,
+    createDefaults: createDefaults(specs.entities.find((e) => e.name === primaryEntity)),
     resolveIdCode,
     transition: resolved.transition,
     authorizeCall,
