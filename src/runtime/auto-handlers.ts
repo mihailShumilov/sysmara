@@ -241,6 +241,70 @@ export function pickWritableInput(body: unknown, plan: WritePlan): Record<string
 }
 
 /**
+ * What an associate capability may write into its link entity, computed by
+ * {@link associationWritePlan} and applied by {@link pickAssociationInput}.
+ *
+ * @property ownerKey - The link-entity column holding the owning record's id
+ *   (`<owner>_id`), which is set from the route `:id` and never from the body
+ *   (it is excluded from `writable`); `null` when the link entity is the owner
+ *   or has no such column.
+ */
+export interface AssociationWritePlan extends WritePlan {
+  ownerKey: string | null;
+}
+
+/**
+ * Computes which request-body keys an associate capability writes into its
+ * link entity: the same rule as create ({@link capabilityWritePlan}) applied
+ * to the link entity — only declared inputs that are link-entity columns — plus
+ * the owner foreign key, which comes from the route `:id` (the record the
+ * policies were enforced against), not from the body.
+ *
+ * @param link - The link entity spec (the rows the capability creates), if known.
+ * @param owner - The owning entity's name (the record the route `:id` names).
+ * @param capability - The capability (or just its `input` list).
+ * @returns The association write plan.
+ */
+export function associationWritePlan(
+  link: EntitySpec | undefined,
+  owner: string,
+  capability: CapabilityInputs,
+): AssociationWritePlan {
+  const plan = capabilityWritePlan(link, capability, 'create');
+  const key = `${owner}_id`;
+  const ownerKey = link !== undefined && link.name !== owner && link.fields.some((f) => f.name === key) ? key : null;
+  // The owner FK is never written from the body (it stays a known key, so sending it is not a 400)
+  const writable = ownerKey === null ? plan.writable : plan.writable.filter((name) => name !== ownerKey);
+  return { ...plan, writable, ownerKey };
+}
+
+/**
+ * Picks the link-entity fields an associate writes from a request.
+ *
+ * Shared by the auto-wired associate handler of `sysmara start` and the
+ * scaffolded implement-mode one (which inlines its {@link AssociationWritePlan}).
+ * The body must be a JSON object (absent counts as `{}`); keys that are neither
+ * link-entity columns nor declared inputs are a 400; undeclared columns are
+ * dropped; the owner foreign key is always taken from the route `:id` — a body
+ * value for it is ignored, so a client cannot attach rows to a record it was not
+ * authorized against.
+ *
+ * @param ctx - The handler context (only `body` and `params` are read).
+ * @param plan - The plan from {@link associationWritePlan}.
+ * @returns The fields to insert into the link entity.
+ * @throws ValidationError (HTTP 400) for a non-object body or unknown keys.
+ */
+export function pickAssociationInput(
+  ctx: Pick<HandlerContext, 'body' | 'params'>,
+  plan: AssociationWritePlan,
+): Record<string, unknown> {
+  const data = pickWritableInput(requireObjectBody(ctx.body), plan);
+  const ownerId = ctx.params.id;
+  if (plan.ownerKey !== null && ownerId !== undefined && ownerId !== '') data[plan.ownerKey] = ownerId;
+  return data;
+}
+
+/**
  * Returns a request body that must be a JSON object. An absent body
  * (`undefined`/`null`) counts as `{}`; arrays and primitives are rejected.
  * Shared by the auto-wired and scaffolded associate handlers.
@@ -312,6 +376,8 @@ export function createCapabilityHandler(
   const target = { operation: op, entity: primaryEntity };
   const createPlan = capabilityWritePlan(entity, cap, 'create');
   const updatePlan = capabilityWritePlan(entity, cap, 'update');
+  const linkSpec = specs.entities.find((e: EntitySpec) => e.name === linkEntity);
+  const associationPlan = associationWritePlan(linkSpec, primaryEntity, cap);
 
   return async (ctx: HandlerContext): Promise<unknown> => {
     const repo = orm.repository<Record<string, unknown>>(primaryEntity, cap.name);
@@ -362,7 +428,8 @@ export function createCapabilityHandler(
       case 'associate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
         const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
-        const result = await assocRepo.create(requireObjectBody(ctx.body));
+        // Same write rule as create, on the link entity; the owner FK comes from :id, not the body
+        const result = await assocRepo.create(pickAssociationInput(ctx, associationPlan));
         return result;
       }
       case 'dissociate': {

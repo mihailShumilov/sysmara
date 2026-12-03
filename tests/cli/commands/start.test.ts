@@ -39,6 +39,8 @@ function makeSpecs(): SystemSpecs {
           { name: 'id', type: 'string', required: true },
           { name: 'post_id', type: 'string', required: false },
           { name: 'tag_id', type: 'string', required: false },
+          // Not a tag_post input: a client must not be able to set it
+          { name: 'approved_by', type: 'string', required: false },
         ],
       },
       {
@@ -81,7 +83,15 @@ function makeSpecs(): SystemSpecs {
         ...base, name: 'view_post', description: 'Read unless hidden', entities: ['post'], policies: ['hidden_posts_invisible'],
         operation: 'read', route: { method: 'GET', path: '/posts/:id/view' },
       },
-      { ...base, name: 'tag_post', description: 'Tag', entities: ['post', 'post_tag'], policies: [] },
+      {
+        ...base, name: 'tag_post', description: 'Tag', entities: ['post', 'post_tag'], policies: [],
+        // post_id is declared too, but the owner FK always comes from the route :id
+        input: [
+          { name: 'id', type: 'string', required: false },
+          { name: 'post_id', type: 'string', required: false },
+          { name: 'tag_id', type: 'string', required: false },
+        ],
+      },
       { ...base, name: 'untag_post', description: 'Untag', entities: ['post', 'post_tag'], policies: [] },
       { ...base, name: 'get_post_tag', description: 'Read a tag link', entities: ['post_tag'], policies: [] },
       {
@@ -521,6 +531,37 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     }
   });
 
+  it('associate writes only declared inputs and takes the owner FK from :id, not the body', async () => {
+    await seed();
+    // post_id names another post (p4) and approved_by is an undeclared link column
+    const body = { id: 'pt20', post_id: 'p4', tag_id: 't20', approved_by: 'mallory' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p1/tag', body)).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/tag', body)).toBe(200);
+    const gen = await generatedOrm.repository<Record<string, unknown>>('post_tag', 'get_post_tag').findById('pt20');
+    const started = await startRecord('/post_tags/pt20');
+    for (const record of [gen, started]) {
+      expect(record).toMatchObject({ id: 'pt20', post_id: 'p1', tag_id: 't20' });
+      expect(record?.approved_by ?? null).toBeNull();
+    }
+    // Clean up so later delete_post cases are not blocked by the foreign key
+    expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', { id: 'pt20' })).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/untag', { id: 'pt20' })).toBe(200);
+  });
+
+  it('associate without post_id in the body still links the :id post in both', async () => {
+    await seed();
+    const body = { id: 'pt21', tag_id: 't21' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p4/tag', body)).toBe(200);
+    expect(await viaStart('POST', '/posts/p4/tag', body)).toBe(200);
+    const gen = await generatedOrm.repository<Record<string, unknown>>('post_tag', 'get_post_tag').findById('pt21');
+    const started = await startRecord('/post_tags/pt21');
+    for (const record of [gen, started]) {
+      expect(record).toMatchObject({ id: 'pt21', post_id: 'p4', tag_id: 't21' });
+    }
+    expect(await viaGenerated('untag_post', 'POST', '/posts/p4/untag', { id: 'pt21' })).toBe(200);
+    expect(await viaStart('POST', '/posts/p4/untag', { id: 'pt21' })).toBe(200);
+  });
+
   it('dissociate without a body id is a 400 in both', async () => {
     await seed();
     expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', {})).toBe(400);
@@ -660,6 +701,19 @@ describe('unknown query/body fields are 400 VALIDATION_ERROR in both apps', () =
     const gen = await generatedError('update_post', {}, body, { id: 'p1' });
     expect(gen?.statusCode).toBe(400);
     expect(gen?.details).toMatchObject({ fields: ['bogus'] });
+  });
+
+  it('associate with a body key the link entity does not define', async () => {
+    await seed();
+    const body = { id: 'pt30', tag_id: 't30', bogus: 1 };
+    const started = await startError('POST', '/posts/p1/tag', body);
+    expect(started.status).toBe(400);
+    expect(started.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { entity: 'post_tag', fields: ['bogus'] } });
+    const gen = await generatedError('tag_post', {}, body, { id: 'p1' });
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toEqual({ entity: 'post_tag', fields: ['bogus'] });
+    expect(await generatedOrm.repository<Record<string, unknown>>('post_tag', 'get_post_tag').findById('pt30')).toBeNull();
+    expect((await fetch(`${baseUrl}/post_tags/pt30`)).status).toBe(404);
   });
 });
 

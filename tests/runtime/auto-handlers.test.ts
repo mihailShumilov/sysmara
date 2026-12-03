@@ -9,6 +9,8 @@ import {
   validateRequiredInputs,
   capabilityWritePlan,
   pickWritableInput,
+  associationWritePlan,
+  pickAssociationInput,
   requireObjectBody,
 } from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
@@ -413,6 +415,66 @@ describe('capabilityWritePlan / pickWritableInput (mass-assignment guard)', () =
   it('is exported from the package root', () => {
     expect(root.capabilityWritePlan).toBe(capabilityWritePlan);
     expect(root.pickWritableInput).toBe(pickWritableInput);
+  });
+});
+
+describe('associationWritePlan / pickAssociationInput (associate mass-assignment guard)', () => {
+  const link = {
+    name: 'post_tag',
+    description: 'A tag on a post',
+    module: 'content',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'post_id', type: 'string', required: true },
+      { name: 'tag_id', type: 'string', required: true },
+      { name: 'approved_by', type: 'string', required: false },
+    ],
+  };
+  const capability = { input: [{ name: 'tag_id', required: true }, { name: 'post_id', required: false }] };
+  const ctx = (body: unknown, id?: string): Pick<HandlerContext, 'body' | 'params'> => ({
+    body,
+    params: id === undefined ? {} : { id },
+  });
+
+  it('writes declared link columns except the owner FK, which it names', () => {
+    expect(associationWritePlan(link, 'post', capability)).toEqual({
+      entity: 'post_tag',
+      writable: ['tag_id'],
+      known: ['id', 'post_id', 'tag_id', 'approved_by'],
+      ownerKey: 'post_id',
+    });
+  });
+
+  it('has no owner FK when the link entity is the owner or lacks <owner>_id', () => {
+    expect(associationWritePlan(link, 'post_tag', capability).ownerKey).toBeNull();
+    expect(associationWritePlan(link, 'comment', capability).ownerKey).toBeNull();
+    expect(associationWritePlan(undefined, 'post', capability)).toEqual({
+      entity: 'unknown', writable: [], known: null, ownerKey: null,
+    });
+  });
+
+  it('sets the owner FK from :id, ignores the body value and drops undeclared columns', () => {
+    const plan = associationWritePlan(link, 'post', capability);
+    expect(pickAssociationInput(ctx({ id: 'x', post_id: 'other', tag_id: 't1', approved_by: 'evil' }, 'p1'), plan))
+      .toEqual({ post_id: 'p1', tag_id: 't1' });
+  });
+
+  it('never takes the owner FK from the body, even without a route :id', () => {
+    const plan = associationWritePlan(link, 'post', capability);
+    expect(pickAssociationInput(ctx({ post_id: 'other', tag_id: 't1' }), plan)).toEqual({ tag_id: 't1' });
+    expect(pickAssociationInput(ctx({ tag_id: 't1' }, ''), plan)).toEqual({ tag_id: 't1' });
+  });
+
+  it('rejects unknown keys and non-object bodies with a 400; an absent body is {}', () => {
+    const plan = associationWritePlan(link, 'post', capability);
+    expect(() => pickAssociationInput(ctx({ tag_id: 't1', bogus: 1 }, 'p1'), plan)).toThrow(ValidationError);
+    expect(() => pickAssociationInput(ctx([1], 'p1'), plan)).toThrow(ValidationError);
+    expect(pickAssociationInput(ctx(undefined, 'p1'), plan)).toEqual({ post_id: 'p1' });
+  });
+
+  it('is exported from the package root', () => {
+    expect(root.associationWritePlan).toBe(associationWritePlan);
+    expect(root.pickAssociationInput).toBe(pickAssociationInput);
   });
 });
 

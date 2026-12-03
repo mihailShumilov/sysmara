@@ -6,7 +6,7 @@
  */
 
 import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
-import type { WritePlan } from '../runtime/auto-handlers.js';
+import type { AssociationWritePlan, WritePlan } from '../runtime/auto-handlers.js';
 import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
 
 /** Runtime helpers that load the target record and enforce policies against it. */
@@ -34,6 +34,8 @@ export interface HandlerBodyContext {
   createPlan: WritePlan;
   /** Fields an update may write (never `id`). */
   updatePlan: WritePlan;
+  /** Fields an associate may write into the link entity (see `associationWritePlan`). */
+  associationPlan: AssociationWritePlan;
   /** Comment line preceding record-targeting bodies. */
   targetComment: string;
   /** Code resolving the association row id (dissociate). */
@@ -155,15 +157,17 @@ ${c.invariantCode}
   // For operations like tag_post — create an association record
   associate: {
     authorize: 'authorizeOptionalRecord',
-    imports: ['requireObjectBody'],
+    imports: ['pickAssociationInput'],
     body: (c) => {
       const assocPascal = toPascalCase(c.associationEntity);
       return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   await ${c.authorizeCall('authorizeOptionalRecord', 'target')};
 
-  // Create association record in ${c.associationEntity}
+  // Create association record in ${c.associationEntity}: only declared inputs are written and
+  // the owner foreign key comes from the route :id, never the body (as in sysmara start)
+  const data = pickAssociationInput(ctx, ${JSON.stringify(c.associationPlan)});
   const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
-  const result = await repo.create(requireObjectBody(ctx.body) as unknown as Partial<${assocPascal}>);
+  const result = await repo.create(data as unknown as Partial<${assocPascal}>);
 
   return result as unknown as ${c.pascal}Output;`;
     },

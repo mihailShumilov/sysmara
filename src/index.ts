@@ -96,9 +96,11 @@ export {
   headerActorExtractor,
   capabilityWritePlan,
   pickWritableInput,
+  associationWritePlan,
+  pickAssociationInput,
   requireObjectBody,
 } from './runtime/index.js';
-export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, WritePlan } from './runtime/index.js';
+export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, WritePlan, AssociationWritePlan } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

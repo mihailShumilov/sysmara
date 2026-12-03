@@ -167,6 +167,11 @@ export class SysmaraORM {
    * handlers: a status transition sets only its field (other input fields are
    * ignored), and delete/dissociate return `{ success: true, deleted: <id> }`.
    *
+   * This is a trusted programmatic path: unlike the HTTP handlers it enforces
+   * no policies and writes `input` as given (no declared-input filtering, see
+   * `pickWritableInput` / `pickAssociationInput` in runtime/auto-handlers).
+   * Never pass an unvalidated request body.
+   *
    * @param name - The capability name to execute
    * @param input - The input data matching the capability's input contract
    * @returns The operation result

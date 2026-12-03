@@ -52,9 +52,11 @@ export {
   headerActorExtractor,
   capabilityWritePlan,
   pickWritableInput,
+  associationWritePlan,
+  pickAssociationInput,
   requireObjectBody,
 } from './auto-handlers.js';
-export type { CapabilityInputs, WritePlan } from './auto-handlers.js';
+export type { CapabilityInputs, WritePlan, AssociationWritePlan } from './auto-handlers.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';

@@ -344,6 +344,7 @@ await orm.connect();        // connects to the database
 await orm.applySchema();    // creates tables (IF NOT EXISTS)
 
 // Execute a declared capability
+// Trusted path: no policies, input written as given (never pass a raw request body)
 const user = await orm.capability("create_user", { email: "alice@example.com", role: "admin" });
 
 // Typed repository
@@ -526,6 +527,10 @@ Association capabilities route under their **owning** entity, not under a join e
 A status transition sets only its field (`status` by default). Other body fields are ignored; use an update capability to edit them.
 
 **Creates and updates write only declared inputs.** A create or update writes only the body fields that are declared in the capability's `input` list **and** are columns of the entity (an update never writes `id`). Entity columns the capability does not declare are silently dropped, so a client cannot set, say, the `author_id` an `is_owner` policy reads by adding it to an update body. Body keys that are neither entity columns nor declared inputs are rejected with 400 `VALIDATION_ERROR` (`details: { entity, fields }`), and an update with nothing writable is a 400. Declare every field a client may set as an input, including a client-chosen `id` on create (otherwise one is generated). `sysmara start` and generated handlers share this through `capabilityWritePlan()` / `pickWritableInput()` from `@sysmara/core`. Unknown query filters and `order_by` columns on list routes are a 400 as well.
+
+**Associates follow the same rule on the link entity.** An associate (`tag_post` → a `post_tag` row) writes only declared inputs that are columns of the link entity; other link columns are dropped and keys that are neither are a 400 (`details: { entity, fields }`). The owner foreign key (`<owner>_id`, e.g. `post_id`) is always set from the route `:id`, the record the policies were checked against, and never from the body, so a client cannot attach a row to a record it was not authorized for. Shared through `associationWritePlan()` / `pickAssociationInput()`.
+
+`SysmaraORM.capability()` and the generated `services/<module>.ts` classes are **trusted programmatic paths**: they enforce no policies and write the input they are given as-is. Call them from your own code with data you have already validated, never with a raw request body.
 
 A create rejects a request that omits a required capability input with 400 `VALIDATION_ERROR` (`Missing required field: <name>`), after policies are checked and before anything is written. Other required **entity** fields the request omits (including optional inputs) get a default from the spec: the first `enum` value, a value listed in the field description, or a default based on the field name or type. A required input is never defaulted. `sysmara start` and generated create handlers share this check through `validateRequiredInputs()` from `@sysmara/core`.
 

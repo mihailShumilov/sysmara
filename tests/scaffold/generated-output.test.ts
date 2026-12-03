@@ -534,7 +534,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeOptionalRecord, requireObjectBody } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord, pickAssociationInput } from '@sysmara/core';",
         "import type { TagPostInput, TagPostOutput } from '../generated/routes/tag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
@@ -549,9 +549,11 @@ describe('scaffold implement mode: capability handlers', () => {
         const target = orm.repository<Post>('post', 'tag_post');
         await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'associate', entity: 'Post' });
 
-        // Create association record in post_tag
+        // Create association record in post_tag: only declared inputs are written and
+        // the owner foreign key comes from the route :id, never the body (as in sysmara start)
+        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"ownerKey":null});
         const repo = orm.repository<PostTag>('post_tag', 'tag_post');
-        const result = await repo.create(requireObjectBody(ctx.body) as unknown as Partial<PostTag>);
+        const result = await repo.create(data as unknown as Partial<PostTag>);
 
         return result as unknown as TagPostOutput;
       }

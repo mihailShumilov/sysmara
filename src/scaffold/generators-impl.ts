@@ -16,7 +16,7 @@ import type {
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
-import { capabilityWritePlan, createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
+import { associationWritePlan, capabilityWritePlan, createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
@@ -187,6 +187,11 @@ export function generateCapabilityImpl(
     requiredInputs: requiredInputNames(capability),
     createPlan: capabilityWritePlan(primaryEntitySpec, capability, 'create'),
     updatePlan: capabilityWritePlan(primaryEntitySpec, capability, 'update'),
+    associationPlan: associationWritePlan(
+      specs.entities.find((e) => e.name === associationEntity),
+      primaryEntity,
+      capability,
+    ),
     resolveIdCode,
     transition: resolved.transition,
     authorizeCall,
