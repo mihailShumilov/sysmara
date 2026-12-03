@@ -49,6 +49,11 @@ export interface ResolvedCapability {
   transition?: CapabilityTransition;
   /** For associate/dissociate: the owning and link entities (see {@link resolveAssociation}). */
   association?: CapabilityAssociation;
+  /**
+   * The route parameter naming the target record (see {@link resolveIdParam}):
+   * `id` for inferred routes; absent when the route has none.
+   */
+  idParam?: string;
   origin: 'inferred' | 'spec';
 }
 
@@ -267,6 +272,36 @@ function buildPath(shape: RouteShape | 'custom', cap: CapabilitySpec, verb: stri
   }
 }
 
+/** The `:param` names of a route path, in order. */
+export function routeParams(path: string): string[] {
+  return path
+    .split('/')
+    .filter((segment) => segment.startsWith(':') && segment.length > 1)
+    .map((segment) => segment.slice(1));
+}
+
+/**
+ * The route parameter that names the record a capability targets:
+ * 1. `:id` when present;
+ * 2. the only parameter, when the route has exactly one (`/p/:slug`);
+ * 3. `:<entity>_id` for the target entity (`/orgs/:org_id/posts/:post_id` → `post_id`).
+ *
+ * `undefined` when the route has no parameter, or several and none of them
+ * qualifies — the handlers then fall back to a body `id`, and diagnostic AX704
+ * flags record operations in that situation.
+ *
+ * @param path - The route path.
+ * @param entity - The target entity (the owner for associations).
+ * @returns The parameter name, or `undefined`.
+ */
+export function resolveIdParam(path: string, entity: string | undefined): string | undefined {
+  const params = routeParams(path);
+  if (params.includes('id')) return 'id';
+  if (params.length === 1) return params[0];
+  const named = entity === undefined ? undefined : `${entity}_id`;
+  return named !== undefined && params.includes(named) ? named : undefined;
+}
+
 /** Target value for an inferred transition (`submit_x_for_review` → `in_review`). */
 function inferTransitionTarget(name: string, rule: VerbRule | undefined): string {
   const lower = name.toLowerCase();
@@ -278,7 +313,7 @@ function inferTransitionTarget(name: string, rule: VerbRule | undefined): string
  * Resolves the operation, route and transition of a capability.
  *
  * Explicit `operation`, `route` and `transition` fields on the capability spec
- * win over inference. Missing pieces are inferred from {@link VERB_RULES};
+ * win over inference. The route's id parameter is resolved by {@link resolveIdParam}. Missing pieces are inferred from {@link VERB_RULES};
  * when the declared operation disagrees with the verb rule, the route comes
  * from that operation's default shape instead.
  *
@@ -309,6 +344,8 @@ export function resolveCapability(
   const explicit = cap.operation !== undefined || cap.route !== undefined || cap.transition !== undefined;
   const resolved: ResolvedCapability = { operation, route, origin: explicit ? 'spec' : 'inferred' };
   if (association !== undefined) resolved.association = association;
+  const idParam = resolveIdParam(route.path, association?.owner ?? cap.entities[0]);
+  if (idParam !== undefined) resolved.idParam = idParam;
   if (operation === 'transition') {
     resolved.transition = cap.transition
       ? { field: cap.transition.field, to: cap.transition.to }

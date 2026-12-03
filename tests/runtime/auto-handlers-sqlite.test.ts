@@ -88,6 +88,14 @@ const capabilities: CapabilitySpec[] = [
     policies: ['workspace_owner', 'not_locked'],
   }),
   cap({ name: 'get_workspace', entities: ['workspace'] }),
+  cap({
+    name: 'show_workspace', entities: ['workspace'], policies: ['workspace_owner'],
+    operation: 'read', route: { method: 'GET', path: '/workspaces/:workspace_id/show' },
+  }),
+  cap({
+    name: 'remove_member', entities: ws, policies: ['workspace_owner'], operation: 'dissociate',
+    route: { method: 'POST', path: '/orgs/:org/workspaces/:workspace_id/remove' },
+  }),
   // A custom capability (no CRUD verb) with no policies of its own.
   cap({ name: 'reset_password', entities: ['user'], input: [{ name: 'id', type: 'string', required: true }] }),
   cap({
@@ -312,8 +320,23 @@ describe('input values are checked against the entity field types before writing
   });
 });
 
+describe('explicit routes may name their id parameter', () => {
+  it('GET /workspaces/:workspace_id/show serves the owner and forbids others', async () => {
+    const show = handler('show_workspace');
+    await expect(show(ctx({ params: { workspace_id: 'wa' }, actor: alice }))).resolves.toMatchObject({ id: 'wa' });
+    await expect(show(ctx({ params: { workspace_id: 'wb' }, actor: alice }))).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it('a dissociate under /orgs/:org/workspaces/:workspace_id scopes links to :workspace_id', async () => {
+    const remove = handler('remove_member');
+    const params = { org: 'o1', workspace_id: 'wa' };
+    await expect(remove(ctx({ params, body: { id: 'm-bob' }, actor: alice }))).rejects.toBeInstanceOf(NotFoundError);
+    await expect(remove(ctx({ params, body: { id: 'm-alice' }, actor: alice }))).resolves.toEqual({ success: true, deleted: 'm-alice' });
+  });
+});
+
 describe('resolveDissociationId', () => {
-  const plan: AssociationWritePlan = { entity: 'post_tag', writable: [], known: null, types: {}, owner: 'post', ownerKey: 'post_id' };
+  const plan: AssociationWritePlan = { entity: 'post_tag', writable: [], known: null, types: {}, owner: 'post', ownerKey: 'post_id', idParam: 'id' };
   const find = (row: object | null) => (): Promise<object | null> => Promise.resolve(row);
 
   it('uses the body id as given when the route names no owner', async () => {

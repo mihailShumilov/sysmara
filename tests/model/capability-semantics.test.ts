@@ -8,6 +8,7 @@ import {
   sqlOperationOf,
   CAPABILITY_OPERATIONS,
   resolveAssociation,
+  resolveIdParam,
 } from '../../src/model/capability-semantics.js';
 import * as root from '../../src/index.js';
 import type { CapabilitySpec, EntitySpec } from '../../src/types/index.js';
@@ -104,7 +105,7 @@ describe('resolveCapability', () => {
 describe('resolveCapability with explicit spec fields', () => {
   it('uses an explicit route verbatim and marks origin spec', () => {
     const resolved = resolveCapability(makeCap({ name: 'get_post', route: { method: 'GET', path: '/p/:slug' } }));
-    expect(resolved).toEqual({ operation: 'read', route: { method: 'GET', path: '/p/:slug' }, origin: 'spec' });
+    expect(resolved).toEqual({ operation: 'read', route: { method: 'GET', path: '/p/:slug' }, idParam: 'slug', origin: 'spec' });
   });
 
   it('derives the route from an explicit operation when no route is given', () => {
@@ -232,5 +233,30 @@ describe('association routes live under the owning entity', () => {
 
   it('is exported from the package root', () => {
     expect(root.resolveAssociation).toBe(resolveAssociation);
+  });
+});
+
+describe('the route parameter naming the target record (idParam)', () => {
+  it.each([
+    ['/posts/:id', 'post', 'id'],
+    ['/posts/:id/publish', 'post', 'id'],
+    ['/workspaces/:workspace_id', 'workspace', 'workspace_id'],
+    ['/p/:slug', 'post', 'slug'],
+    ['/orgs/:org/posts/:id', 'post', 'id'],
+    ['/orgs/:org_id/posts/:post_id', 'post', 'post_id'],
+  ])('%s (entity %s) → %s', (path, entity, expected) => {
+    expect(resolveIdParam(path, entity)).toBe(expected);
+  });
+
+  it.each([['/posts', 'post'], ['/orgs/:org/posts/:slug', 'post']])('%s (entity %s) has none', (path, entity) => {
+    expect(resolveIdParam(path, entity)).toBeUndefined();
+  });
+
+  it('is resolved for inferred and explicit routes (the owner for associations)', () => {
+    expect(resolveCapability(makeCap({ name: 'get_post' })).idParam).toBe('id');
+    expect(resolveCapability(makeCap({ name: 'list_posts' })).idParam).toBeUndefined();
+    expect(
+      resolveCapability(makeCap({ name: 'tag_post', route: { method: 'POST', path: '/orgs/:org_id/posts/:post_id/tag' } })).idParam,
+    ).toBe('post_id');
   });
 });

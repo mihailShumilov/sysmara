@@ -356,12 +356,14 @@ export function targetsExistingRecord(operation: CapabilityOperation): boolean {
 }
 
 /**
- * The id of the record a capability targets: the route `:id` parameter, then
- * a non-empty string `id` in the body. For `associate` / `dissociate` only the
- * route parameter identifies the target (a body `id` names the association).
+ * The id of the record a capability targets: the route's id parameter
+ * (`idParam`, `:id` by default — see `resolveIdParam` in
+ * model/capability-semantics), then a non-empty string `id` in the body. For
+ * `associate` / `dissociate` only the route parameter identifies the target
+ * (a body `id` names the association).
  */
-export function targetRecordId(ctx: HandlerContext, operation: CapabilityOperation): string | undefined {
-  const fromParams = ctx.params.id;
+export function targetRecordId(ctx: HandlerContext, operation: CapabilityOperation, idParam = 'id'): string | undefined {
+  const fromParams = ctx.params[idParam];
   if (fromParams !== undefined && fromParams !== '') return fromParams;
   if (operation === 'associate' || operation === 'dissociate') return undefined;
   const body = ctx.body;
@@ -380,16 +382,18 @@ export function targetRecordId(ctx: HandlerContext, operation: CapabilityOperati
  *
  * @param ctx - The handler context.
  * @param associationIsTarget - Whether the association entity is the capability's target entity.
+ * @param idParam - The route parameter naming the target record (default `id`).
  * @returns The association record id, or `undefined` when none is given.
  */
 export function associationRecordId(
   ctx: Pick<HandlerContext, 'body' | 'params'>,
   associationIsTarget = false,
+  idParam = 'id',
 ): string | undefined {
   const body = ctx.body;
   if (isRecord(body) && typeof body.id === 'string' && body.id !== '') return body.id;
   if (!associationIsTarget) return undefined;
-  const fromParams = ctx.params.id;
+  const fromParams = ctx.params[idParam];
   return fromParams !== undefined && fromParams !== '' ? fromParams : undefined;
 }
 
@@ -399,6 +403,8 @@ export interface AuthorizeRecordOptions {
   operation: CapabilityOperation;
   /** Entity label used in the 404 message (`<entity> not found`). */
   entity: string;
+  /** The route parameter naming the target record (default `id`). */
+  idParam?: string;
 }
 
 async function loadAndEnforce<T extends object>(
@@ -407,7 +413,7 @@ async function loadAndEnforce<T extends object>(
   find: (id: string) => Promise<T | null>,
   options: AuthorizeRecordOptions,
 ): Promise<{ id?: string; record?: T }> {
-  const id = targetRecordId(ctx, options.operation);
+  const id = targetRecordId(ctx, options.operation, options.idParam);
   const record = id === undefined ? null : await find(id);
   const context = policyContextFor(ctx);
   if (record !== null && isRecord(record)) context.resource = record;

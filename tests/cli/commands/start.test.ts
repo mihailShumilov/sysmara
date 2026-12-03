@@ -114,6 +114,20 @@ function makeSpecs(): SystemSpecs {
         operation: 'update', route: { method: 'PUT', path: '/posts/:id/pin' },
         input: [{ name: 'pinned', type: 'boolean', required: false }],
       },
+      // Explicit routes whose id parameter is not named :id
+      {
+        ...base, name: 'show_post', description: 'Read by :post_id', entities: ['post'], policies: ['author_archives'],
+        operation: 'read', route: { method: 'GET', path: '/posts/:post_id/show' },
+      },
+      {
+        ...base, name: 'attach_tag_to_post', description: 'Associate by :post_id', entities: ['post', 'post_tag'], policies: [],
+        operation: 'associate', route: { method: 'POST', path: '/posts/:post_id/attach' },
+        input: [{ name: 'id', type: 'string', required: false }, { name: 'tag_id', type: 'string', required: false }],
+      },
+      {
+        ...base, name: 'detach_tag_from_post', description: 'Dissociate by :post_id', entities: ['post', 'post_tag'], policies: [],
+        operation: 'dissociate', route: { method: 'POST', path: '/posts/:post_id/detach' },
+      },
       // Custom: no verb rule and no declared operation → 501 until implemented
       { ...base, name: 'rebuild_post_index', description: 'Custom', entities: ['post'], policies: [] },
       {
@@ -938,5 +952,54 @@ describe('input values are type-checked identically in both apps', () => {
     const [gen, started] = await both('pin_post_flag', 'PUT', '/posts/p4/pin', { id: 'p4' }, { pinned: 'yes' });
     expect(gen).toEqual({ status: 400, code: 'VALIDATION_ERROR', details: { field: 'pinned', expected: 'boolean' } });
     expect(started).toEqual(gen);
+  });
+});
+
+describe('explicit routes with a named id parameter behave identically in both apps', () => {
+  async function both(name: string, method: string, path: string, params: Record<string, string>, body: unknown, actorId = 'u1'): Promise<[unknown, unknown]> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    let gen: unknown;
+    try {
+      gen = { status: 200, value: await handler({ params, query: {}, body, actor: { id: actorId, roles: [], attributes: {} }, capability: name }) };
+    } catch (err) {
+      if (!(err instanceof SysmaraError)) throw err;
+      gen = { status: err.statusCode, value: err.code };
+    }
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'x-actor-id': actorId, 'content-type': 'application/json' },
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+    });
+    const json = (await res.json()) as { error?: { code: string } };
+    return [gen, { status: res.status, value: json.error ? json.error.code : json }];
+  }
+
+  it('a read by :post_id loads the record for policies (403 for others, 404 for ghosts)', async () => {
+    await seed();
+    const [gen, started] = await both('show_post', 'GET', '/posts/p4/show', { post_id: 'p4' }, null);
+    expect(gen).toMatchObject({ status: 200, value: { id: 'p4' } });
+    expect(started).toMatchObject({ status: 200, value: { id: 'p4' } });
+    const [genOther, startedOther] = await both('show_post', 'GET', '/posts/p4/show', { post_id: 'p4' }, null, 'u2');
+    expect(genOther).toEqual({ status: 403, value: 'FORBIDDEN' });
+    expect(startedOther).toEqual(genOther);
+  });
+
+  it('associate/dissociate under :post_id link and scope rows to that post', async () => {
+    await seed();
+    for (const [name, path, params, body, status] of [
+      ['attach_tag_to_post', '/posts/p4/attach', { post_id: 'p4' }, { id: 'pt50', tag_id: 't50' }, 200],
+      // pt50 belongs to p4, not p1: refused
+      ['detach_tag_from_post', '/posts/p1/detach', { post_id: 'p1' }, { id: 'pt50' }, 404],
+      ['detach_tag_from_post', '/posts/p4/detach', { post_id: 'p4' }, { id: 'pt50' }, 200],
+    ] as const) {
+      const [gen, started] = await both(name, 'POST', path, params, body);
+      expect((gen as { status: number }).status, `${name} ${path}`).toBe(status);
+      expect((started as { status: number }).status, `${name} ${path}`).toBe(status);
+      if (name === 'attach_tag_to_post') {
+        expect(gen).toMatchObject({ value: { id: 'pt50', post_id: 'p4', tag_id: 't50' } });
+        expect(started).toMatchObject({ value: { id: 'pt50', post_id: 'p4', tag_id: 't50' } });
+      }
+    }
   });
 });

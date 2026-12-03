@@ -6,7 +6,7 @@
  */
 
 import type { SystemSpecs, Diagnostic } from '../../types/index.js';
-import { resolveCapability, routeKey } from '../../model/capability-semantics.js';
+import { resolveCapability, routeKey, routeParams } from '../../model/capability-semantics.js';
 import { conditionResourcePaths, targetsExistingRecord } from '../../runtime/policy-enforcement.js';
 import { diag } from './helpers.js';
 
@@ -68,8 +68,9 @@ export function checkRoutes(specs: SystemSpecs): Diagnostic[] {
  * are skipped: their handlers are hand-written (see AX703). A `resource.*`
  * path is therefore always absent when:
  * - the capability is a create or list operation (no record is loaded),
- * - the route has no `:id` parameter and the input has no `id` field (no
- *   target id, so nothing is loaded), or
+ * - the route has no id parameter (`:id`, its only parameter or
+ *   `:<entity>_id`) and the input has no `id` field (no target id, so nothing
+ *   is loaded), or
  * - the path is a relation path — more than one segment after `resource.`
  *   (e.g. `resource.workspace.owner_id`), since related rows are not loaded.
  *
@@ -90,9 +91,9 @@ export function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
     if (resolved.operation === 'custom') continue;
     const operation = resolved.operation;
     const loadsRecord = targetsExistingRecord(operation);
-    // The target id is the `:id` route parameter, else a body `id` (not for associate/dissociate).
+    // The target id is the route's id parameter, else a body `id` (not for associate/dissociate).
     const hasIdSource =
-      ID_ROUTE_PARAM.test(resolved.route.path) ||
+      resolved.idParam !== undefined ||
       (operation !== 'associate' && operation !== 'dissociate' && cap.input.some((f) => f.name === 'id'));
     const entity = resolved.association?.owner ?? cap.entities[0] ?? 'the target entity';
 
@@ -158,5 +159,38 @@ export function checkCustomCapabilities(specs: SystemSpecs): Diagnostic[] {
   return results;
 }
 
-/** Matches an `:id` path segment. */
-const ID_ROUTE_PARAM = /(?:^|\/):id(?:\/|$)/;
+/**
+ * Reports record operations whose explicit route has several parameters, none
+ * of which names the target record (AX704, warning).
+ *
+ * The target id comes from `:id`, the only parameter, or `:<entity>_id` (see
+ * `resolveIdParam` in model/capability-semantics). With several parameters
+ * and none of these, no route parameter identifies the record: the handlers
+ * fall back to a body `id` (none for associate/dissociate), so policies on
+ * `resource.*` see nothing and the request is answered as if no id was given.
+ *
+ * @param specs - The system specifications to validate.
+ * @returns Warning diagnostics, one per such capability, in capability order.
+ */
+export function checkRecordRouteParams(specs: SystemSpecs): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  for (const cap of specs.capabilities) {
+    if (cap.route === undefined) continue;
+    const resolved = resolveCapability(cap, specs);
+    if (!targetsExistingRecord(resolved.operation) || resolved.idParam !== undefined) continue;
+    const params = routeParams(resolved.route.path);
+    if (params.length < 2) continue;
+    const entity = resolved.association?.owner ?? cap.entities[0] ?? 'entity';
+    results.push(
+      diag(
+        'AX704',
+        'warning',
+        `Capability '${cap.name}' is a ${resolved.operation} operation, but none of the parameters of its route ${resolved.route.method} ${resolved.route.path} (${params.map((p) => `:${p}`).join(', ')}) names the ${entity} it targets`,
+        `capability:${cap.name}`,
+        'route',
+        `Name the parameter that identifies the ${entity} ':id' or ':${entity}_id' in the route of '${cap.name}'`,
+      ),
+    );
+  }
+  return results;
+}

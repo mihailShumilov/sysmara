@@ -446,6 +446,7 @@ describe('associationWritePlan / pickAssociationInput (associate mass-assignment
       types: { tag_id: 'string' },
       owner: 'post',
       ownerKey: 'post_id',
+      idParam: 'id',
     });
   });
 
@@ -453,7 +454,7 @@ describe('associationWritePlan / pickAssociationInput (associate mass-assignment
     expect(associationWritePlan(link, 'post_tag', capability).ownerKey).toBeNull();
     expect(associationWritePlan(link, 'comment', capability).ownerKey).toBeNull();
     expect(associationWritePlan(undefined, 'post', capability)).toEqual({
-      entity: 'unknown', writable: [], known: null, types: {}, owner: 'post', ownerKey: null,
+      entity: 'unknown', writable: [], known: null, types: {}, owner: 'post', ownerKey: null, idParam: 'id',
     });
   });
 

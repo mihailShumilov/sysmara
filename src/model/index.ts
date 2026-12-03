@@ -13,6 +13,8 @@ export {
   pluralizeResource,
   resourceBasePath,
   resolveAssociation,
+  resolveIdParam,
+  routeParams,
   sqlOperationOf,
   hasTransitionTarget,
   routeKey,

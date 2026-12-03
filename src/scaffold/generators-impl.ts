@@ -158,7 +158,9 @@ export function generateCapabilityImpl(
   const policyCode = capability.policies.length > 0
     ? `  enforcePolicies(${policyList}, ctx.actor, policyContextFor(ctx));\n\n`
     : '';
-  const targetOptions = `{ operation: '${op}', entity: '${entityPascal}' }`;
+  // The route parameter naming the target record (`:id` unless an explicit route names it otherwise)
+  const idParam = resolved.idParam ?? 'id';
+  const targetOptions = `{ operation: '${op}', entity: '${entityPascal}'${idParam === 'id' ? '' : `, idParam: ${JSON.stringify(idParam)}`} }`;
   const authorizeCall = (fn: AuthorizeHelper, repoVar: string): string =>
     `${fn}(${policyList}, ctx, (recordId) => ${repoVar}.findById(recordId), ${targetOptions})`;
   const targetComment = `  // Load the target ${primaryEntity} and enforce policies against it (403 before 400/404)\n`;
@@ -187,7 +189,7 @@ export function generateCapabilityImpl(
     requiredInputs: requiredInputNames(capability),
     createPlan: capabilityWritePlan(primaryEntitySpec, capability, 'create'),
     updatePlan: capabilityWritePlan(primaryEntitySpec, capability, 'update'),
-    associationPlan: associationWritePlan(associationEntitySpec, primaryEntity, capability),
+    associationPlan: associationWritePlan(associationEntitySpec, primaryEntity, capability, idParam),
     listPlan: listQueryPlan(primaryEntitySpec, capability),
     // Responses carry only the declared output fields (of the link entity for associate), as in sysmara start
     outputFields: outputProjection(op === 'associate' ? associationEntitySpec : primaryEntitySpec, capability),

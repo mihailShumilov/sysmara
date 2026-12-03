@@ -342,10 +342,13 @@ export function pickWritableInput(body: unknown, plan: WritePlan): Record<string
  *   (`<owner>_id`), which is set from the route `:id` and never from the body
  *   (it is excluded from `writable`); `null` when the link entity is the owner
  *   or has no such column.
+ * @property idParam - The route parameter naming the owning record (`id`
+ *   unless the capability's explicit route names it otherwise).
  */
 export interface AssociationWritePlan extends WritePlan {
   owner: string;
   ownerKey: string | null;
+  idParam: string;
 }
 
 /**
@@ -358,12 +361,14 @@ export interface AssociationWritePlan extends WritePlan {
  * @param link - The link entity spec (the rows the capability creates), if known.
  * @param owner - The owning entity's name (the record the route `:id` names).
  * @param capability - The capability (or just its `input` list).
+ * @param idParam - The route parameter naming the owning record (default `id`).
  * @returns The association write plan.
  */
 export function associationWritePlan(
   link: EntitySpec | undefined,
   owner: string,
   capability: CapabilityInputs,
+  idParam = 'id',
 ): AssociationWritePlan {
   const plan = capabilityWritePlan(link, capability, 'create');
   const key = `${owner}_id`;
@@ -371,7 +376,7 @@ export function associationWritePlan(
   // The owner FK is never written from the body (it stays a known key, so sending it is not a 400)
   const writable = ownerKey === null ? plan.writable : plan.writable.filter((name) => name !== ownerKey);
   const types = Object.fromEntries(Object.entries(plan.types).filter(([name]) => writable.includes(name)));
-  return { ...plan, writable, types, owner, ownerKey };
+  return { ...plan, writable, types, owner, ownerKey, idParam };
 }
 
 /**
@@ -395,7 +400,7 @@ export function pickAssociationInput(
   plan: AssociationWritePlan,
 ): Record<string, unknown> {
   const data = pickWritableInput(requireObjectBody(ctx.body), plan);
-  const ownerId = ctx.params.id;
+  const ownerId = ctx.params[plan.idParam];
   if (plan.ownerKey !== null && ownerId !== undefined && ownerId !== '') data[plan.ownerKey] = ownerId;
   return data;
 }
@@ -428,10 +433,10 @@ export async function resolveDissociationId(
   findLink: (id: string) => Promise<object | null>,
 ): Promise<string> {
   const linkIsOwner = plan.entity === plan.owner;
-  const ownerId = ctx.params.id;
+  const ownerId = ctx.params[plan.idParam];
   if (ownerId === undefined || ownerId === '') {
     // No owning record in the route: nothing to scope to (policies ran without a resource).
-    const id = associationRecordId(ctx, linkIsOwner);
+    const id = associationRecordId(ctx, linkIsOwner, plan.idParam);
     if (!id) throw new ValidationError('Missing required field: id', { field: 'id' });
     return id;
   }
@@ -669,11 +674,13 @@ export function createCapabilityHandler(
   const linkEntity = resolved.association?.link ?? primaryEntity;
   const entity = specs.entities.find((e: EntitySpec) => e.name === primaryEntity);
   const policies = policiesForCapability(cap, specs);
-  const target = { operation: op, entity: primaryEntity };
+  // The route parameter naming the target record (`:id` unless an explicit route names it otherwise)
+  const idParam = resolved.idParam ?? 'id';
+  const target = { operation: op, entity: primaryEntity, idParam };
   const createPlan = capabilityWritePlan(entity, cap, 'create');
   const updatePlan = capabilityWritePlan(entity, cap, 'update');
   const linkSpec = specs.entities.find((e: EntitySpec) => e.name === linkEntity);
-  const associationPlan = associationWritePlan(linkSpec, primaryEntity, cap);
+  const associationPlan = associationWritePlan(linkSpec, primaryEntity, cap, idParam);
   const listPlan = listQueryPlan(entity, cap);
   // Responses carry only the declared output fields (of the link entity for associate)
   const projection = outputProjection(op === 'associate' ? linkSpec : entity, cap);

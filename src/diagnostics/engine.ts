@@ -17,7 +17,7 @@ import { checkBoundaries } from './rules/boundaries.js';
 import { checkOrphans } from './rules/orphans.js';
 import { checkSafety } from './rules/safety.js';
 import { checkConsistency } from './rules/consistency.js';
-import { checkRoutes, checkPolicyEvaluability, checkCustomCapabilities } from './rules/routes.js';
+import { checkRoutes, checkPolicyEvaluability, checkCustomCapabilities, checkRecordRouteParams } from './rules/routes.js';
 
 /**
  * Options for {@link runDiagnostics}.
@@ -50,7 +50,8 @@ const DEFAULT_GENERATED_DIR = 'app/generated';
  * - **AX6xx** - Consistency checks for self-referencing module dependency declarations (AX601 is retired; allowed/forbidden overlap is AX301).
  * - **AX7xx** - Route checks: capabilities resolving to the same HTTP method and path (AX701);
  *   policy conditions on `resource.*` paths that are never loaded (AX702); custom
- *   capabilities without a declared `operation`, which `sysmara start` answers with 501 (AX703).
+ *   capabilities without a declared `operation`, which `sysmara start` answers with 501 (AX703);
+ *   record operations whose explicit route has several parameters, none naming the record (AX704).
  *
  * @param specs - The full system specification to validate.
  * @param manifest - An optional generated manifest used for safety checks (AX5xx). If omitted, safety checks are skipped.
@@ -80,6 +81,7 @@ export function runDiagnostics(
     ...checkRoutes(specs),
     ...checkPolicyEvaluability(specs),
     ...checkCustomCapabilities(specs),
+    ...checkRecordRouteParams(specs),
   ];
 
   const totalErrors = diagnostics.filter((d) => d.severity === 'error').length;

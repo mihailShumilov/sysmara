@@ -547,7 +547,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Create association record in post_tag: only declared inputs are written and
         // the owner foreign key comes from the route :id, never the body (as in sysmara start)
-        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null});
+        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null,"idParam":"id"});
         const repo = orm.repository<PostTag>('post_tag', 'tag_post');
         const result = await repo.create(data as unknown as Partial<PostTag>);
 
@@ -580,7 +580,7 @@ describe('scaffold implement mode: capability handlers', () => {
         // Remove association record from post_tag named by the body id; it must
         // belong to the :id post (else 404), exactly as in sysmara start
         const repo = orm.repository<PostTag>('post_tag', 'untag_post');
-        const id = await resolveDissociationId(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null}, (recordId) => repo.findById(recordId));
+        const id = await resolveDissociationId(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null,"idParam":"id"}, (recordId) => repo.findById(recordId));
         await repo.delete(id);
 
         return { success: true, deleted: id } as unknown as UntagPostOutput;

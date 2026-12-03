@@ -184,6 +184,8 @@ describe('implement-mode handlers for every operation kind', () => {
       cap('untag_post', ['post', 'post_tag']),
       // custom: a 501 TODO stub
       cap('rebuild_post_index'),
+      // an explicit route whose id parameter is not :id
+      { ...cap('show_post'), operation: 'read', route: { method: 'GET', path: '/posts/:post_id/show' } },
     ],
     policies: [],
     invariants: [],
@@ -194,7 +196,7 @@ describe('implement-mode handlers for every operation kind', () => {
       entities: ['post', 'post_tag'],
       capabilities: [
         'create_post', 'get_post', 'list_posts', 'update_post', 'delete_post',
-        'publish_post', 'tag_post', 'untag_post', 'rebuild_post_index',
+        'publish_post', 'tag_post', 'untag_post', 'rebuild_post_index', 'show_post',
       ],
       allowedDependencies: [],
       forbiddenDependencies: [],

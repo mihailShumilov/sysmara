@@ -442,6 +442,36 @@ describe('runDiagnostics custom capabilities (AX703)', () => {
   });
 });
 
+describe('runDiagnostics record routes without an id parameter (AX704)', () => {
+  function cap(name: string, path: string, extra: Partial<SystemSpecs['capabilities'][number]> = {}): SystemSpecs['capabilities'][number] {
+    return {
+      name, description: name, module: 'content', entities: ['post'], input: [], output: [], policies: [], invariants: [],
+      route: { method: 'GET', path }, ...extra,
+    };
+  }
+
+  it('warns when a record operation route has several parameters and none names the record', () => {
+    const found = runDiagnostics(makeSpecs({ capabilities: [cap('get_post', '/orgs/:org/posts/:slug')] })).diagnostics.filter((d) => d.code === 'AX704');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('warning');
+    expect(found[0]?.source).toBe('capability:get_post');
+    expect(found[0]?.message).toContain('/orgs/:org/posts/:slug');
+    expect(found[0]?.suggestion).toContain(':id');
+  });
+
+  it('does not warn for resolvable routes, single parameters or non-record operations', () => {
+    const found = runDiagnostics(makeSpecs({
+      capabilities: [
+        cap('get_post', '/orgs/:org/posts/:id'),
+        cap('find_post', '/orgs/:org_id/posts/:post_id'),
+        cap('fetch_post', '/p/:slug'),
+        cap('list_posts', '/orgs/:org/posts/:tag'),
+      ],
+    })).diagnostics.filter((d) => d.code === 'AX704');
+    expect(found).toEqual([]);
+  });
+});
+
 describe('runDiagnostics policy evaluability (AX702)', () => {
   type Cap = SystemSpecs['capabilities'][number];
   type Policy = SystemSpecs['policies'][number];
