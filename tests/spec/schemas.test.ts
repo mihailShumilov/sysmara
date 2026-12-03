@@ -13,6 +13,7 @@ import {
   safeEditZoneSpecSchema,
   glossaryTermSchema,
 } from '../../src/spec/schemas.js';
+import { omit } from '../helpers/assert.js';
 
 // ── Helpers ──
 
@@ -213,25 +214,25 @@ describe('entitySpecSchema', () => {
   });
 
   it('rejects missing name', () => {
-    const { name: _, ...noName } = validEntity();
+    const noName = omit(validEntity(), 'name');
     const result = entitySpecSchema.safeParse(noName);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing description', () => {
-    const { description: _, ...noDesc } = validEntity();
+    const noDesc = omit(validEntity(), 'description');
     const result = entitySpecSchema.safeParse(noDesc);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing fields', () => {
-    const { fields: _, ...noFields } = validEntity();
+    const noFields = omit(validEntity(), 'fields');
     const result = entitySpecSchema.safeParse(noFields);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing module', () => {
-    const { module: _, ...noModule } = validEntity();
+    const noModule = omit(validEntity(), 'module');
     const result = entitySpecSchema.safeParse(noModule);
     expect(result.success).toBe(false);
   });
@@ -350,37 +351,37 @@ describe('capabilitySpecSchema', () => {
   });
 
   it('rejects missing name', () => {
-    const { name: _, ...noCap } = validCapability();
+    const noCap = omit(validCapability(), 'name');
     const result = capabilitySpecSchema.safeParse(noCap);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing entities', () => {
-    const { entities: _, ...noEntities } = validCapability();
+    const noEntities = omit(validCapability(), 'entities');
     const result = capabilitySpecSchema.safeParse(noEntities);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing input', () => {
-    const { input: _, ...noInput } = validCapability();
+    const noInput = omit(validCapability(), 'input');
     const result = capabilitySpecSchema.safeParse(noInput);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing output', () => {
-    const { output: _, ...noOutput } = validCapability();
+    const noOutput = omit(validCapability(), 'output');
     const result = capabilitySpecSchema.safeParse(noOutput);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing policies', () => {
-    const { policies: _, ...noPolicies } = validCapability();
+    const noPolicies = omit(validCapability(), 'policies');
     const result = capabilitySpecSchema.safeParse(noPolicies);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing invariants', () => {
-    const { invariants: _, ...noInvariants } = validCapability();
+    const noInvariants = omit(validCapability(), 'invariants');
     const result = capabilitySpecSchema.safeParse(noInvariants);
     expect(result.success).toBe(false);
   });
@@ -464,19 +465,19 @@ describe('policySpecSchema', () => {
   });
 
   it('rejects missing actor', () => {
-    const { actor: _, ...noActor } = validPolicy();
+    const noActor = omit(validPolicy(), 'actor');
     const result = policySpecSchema.safeParse(noActor);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing capabilities', () => {
-    const { capabilities: _, ...noCaps } = validPolicy();
+    const noCaps = omit(validPolicy(), 'capabilities');
     const result = policySpecSchema.safeParse(noCaps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing conditions', () => {
-    const { conditions: _, ...noConds } = validPolicy();
+    const noConds = omit(validPolicy(), 'conditions');
     const result = policySpecSchema.safeParse(noConds);
     expect(result.success).toBe(false);
   });
@@ -524,13 +525,13 @@ describe('invariantSpecSchema', () => {
   });
 
   it('rejects missing entity', () => {
-    const { entity: _, ...noEntity } = validInvariant();
+    const noEntity = omit(validInvariant(), 'entity');
     const result = invariantSpecSchema.safeParse(noEntity);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing rule', () => {
-    const { rule: _, ...noRule } = validInvariant();
+    const noRule = omit(validInvariant(), 'rule');
     const result = invariantSpecSchema.safeParse(noRule);
     expect(result.success).toBe(false);
   });
@@ -557,25 +558,25 @@ describe('moduleSpecSchema', () => {
   });
 
   it('rejects missing entities', () => {
-    const { entities: _, ...noEntities } = validModule();
+    const noEntities = omit(validModule(), 'entities');
     const result = moduleSpecSchema.safeParse(noEntities);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing capabilities', () => {
-    const { capabilities: _, ...noCaps } = validModule();
+    const noCaps = omit(validModule(), 'capabilities');
     const result = moduleSpecSchema.safeParse(noCaps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing allowedDependencies', () => {
-    const { allowedDependencies: _, ...noDeps } = validModule();
+    const noDeps = omit(validModule(), 'allowedDependencies');
     const result = moduleSpecSchema.safeParse(noDeps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing forbiddenDependencies', () => {
-    const { forbiddenDependencies: _, ...noForbidden } = validModule();
+    const noForbidden = omit(validModule(), 'forbiddenDependencies');
     const result = moduleSpecSchema.safeParse(noForbidden);
     expect(result.success).toBe(false);
   });
@@ -638,19 +639,19 @@ describe('flowSpecSchema', () => {
   });
 
   it('rejects missing trigger', () => {
-    const { trigger: _, ...noTrigger } = validFlow();
+    const noTrigger = omit(validFlow(), 'trigger');
     const result = flowSpecSchema.safeParse(noTrigger);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing steps', () => {
-    const { steps: _, ...noSteps } = validFlow();
+    const noSteps = omit(validFlow(), 'steps');
     const result = flowSpecSchema.safeParse(noSteps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing module', () => {
-    const { module: _, ...noModule } = validFlow();
+    const noModule = omit(validFlow(), 'module');
     const result = flowSpecSchema.safeParse(noModule);
     expect(result.success).toBe(false);
   });

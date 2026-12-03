@@ -2,7 +2,7 @@ import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseSpecFile, parseSpecDirectory } from '../../src/spec/parser.js';
-import { entitySpecSchema, entitiesFileSchema } from '../../src/spec/schemas.js';
+import { entitySpecSchema } from '../../src/spec/schemas.js';
 
 // ── Helpers ──
 
