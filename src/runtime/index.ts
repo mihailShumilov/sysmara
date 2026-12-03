@@ -46,9 +46,12 @@ export {
   createCapabilityHandler,
   createDefaults,
   defaultForField,
+  validateRequiredInputs,
+  requiredInputNames,
   parsePaginationParam,
   headerActorExtractor,
 } from './auto-handlers.js';
+export type { CapabilityInputs } from './auto-handlers.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';

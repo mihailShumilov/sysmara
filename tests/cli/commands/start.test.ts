@@ -41,6 +41,17 @@ function makeSpecs(): SystemSpecs {
           { name: 'tag_id', type: 'string', required: false },
         ],
       },
+      {
+        name: 'comment',
+        description: 'A comment',
+        module: 'content',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'body', type: 'string', required: true },
+          { name: 'status', type: 'string', required: true },
+          { name: 'kind', type: 'string', required: true },
+        ],
+      },
     ],
     capabilities: [
       {
@@ -61,6 +72,15 @@ function makeSpecs(): SystemSpecs {
       { ...base, name: 'tag_post', description: 'Tag', entities: ['post', 'post_tag'], policies: [] },
       { ...base, name: 'untag_post', description: 'Untag', entities: ['post', 'post_tag'], policies: [] },
       { ...base, name: 'get_post_tag', description: 'Read a tag link', entities: ['post_tag'], policies: [] },
+      {
+        ...base, name: 'create_comment', description: 'Comment', entities: ['comment'], policies: [],
+        // status is a required input AND a required entity field with a default: it must not be defaulted
+        input: [
+          { name: 'body', type: 'string', required: true },
+          { name: 'status', type: 'string', required: true },
+        ],
+      },
+      { ...base, name: 'get_comment', description: 'Read a comment', entities: ['comment'], policies: [] },
     ],
     policies: [
       {
@@ -406,6 +426,45 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     const started = await startRecord('/posts/p7');
     for (const record of [gen, started]) {
       expect(record).toMatchObject({ id: 'p7', title: 'Defaults', status: 'pending' });
+    }
+  });
+
+  it('create without a required input is a 400 in both (defaults never fill required inputs)', async () => {
+    expect(await viaGenerated('create_comment', 'POST', '/comments', { id: 'c1', status: 'open' })).toBe(400);
+    expect(await viaStart('POST', '/comments', { id: 'c1', status: 'open' })).toBe(400);
+    // status has an entity default ('pending'), but as a required input its absence is still a 400
+    expect(await viaGenerated('create_comment', 'POST', '/comments', { id: 'c2', body: 'Hi' })).toBe(400);
+    expect(await viaStart('POST', '/comments', { id: 'c2', body: 'Hi' })).toBe(400);
+    const comments = generatedOrm.repository<Record<string, unknown>>('comment', 'create_comment');
+    expect(await comments.findById('c1')).toBeNull();
+    expect(await comments.findById('c2')).toBeNull();
+  });
+
+  it('create with no body at all is a 400 in both', async () => {
+    const handler = generated.get('create_comment');
+    if (!handler) throw new Error('no generated handler for create_comment');
+    const ctx: HandlerContext = {
+      params: {}, query: {}, body: null,
+      actor: { id: 'u1', roles: [], attributes: {} },
+      capability: 'create_comment',
+      request: { method: 'POST', path: '/comments' },
+    };
+    await expect(handler(ctx)).rejects.toMatchObject({ statusCode: 400, message: 'Missing required field: body' });
+    const res = await fetch(`${baseUrl}/comments`, { method: 'POST', headers: { 'x-actor-id': 'u1' } });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: { code: string; message: string } };
+    expect(json.error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Missing required field: body' });
+  });
+
+  it('create with all required inputs succeeds in both and defaults only the non-input fields', async () => {
+    const body = { id: 'c3', body: 'Hi', status: 'open' };
+    expect(await viaGenerated('create_comment', 'POST', '/comments', body)).toBe(200);
+    expect(await viaStart('POST', '/comments', body)).toBe(200);
+    const gen = await generatedOrm.repository<Record<string, unknown>>('comment', 'create_comment').findById('c3');
+    const res = await fetch(`${baseUrl}/comments/c3`);
+    const started = res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null;
+    for (const record of [gen, started]) {
+      expect(record).toMatchObject({ id: 'c3', body: 'Hi', status: 'open', kind: 'default' });
     }
   });
 

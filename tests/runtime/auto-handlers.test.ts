@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { IncomingMessage } from 'node:http';
-import { createCapabilityHandler, createDefaults, headerActorExtractor, parsePaginationParam } from '../../src/runtime/auto-handlers.js';
+import {
+  createCapabilityHandler,
+  createDefaults,
+  headerActorExtractor,
+  parsePaginationParam,
+  requiredInputNames,
+  validateRequiredInputs,
+} from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
@@ -278,5 +285,56 @@ describe('createDefaults', () => {
       ],
     })).toEqual({ role: 'user', status: 'active', age: 0 });
     expect(createDefaults(undefined)).toEqual({});
+  });
+
+  it('never defaults a required input of the capability', () => {
+    const entity = {
+      name: 'user', description: 'u', module: 'm',
+      fields: [
+        { name: 'role', type: 'string', required: true },
+        { name: 'email', type: 'string', required: true },
+      ],
+    };
+    const capability = {
+      input: [{ name: 'email', required: true }, { name: 'role', required: false }],
+    };
+    expect(createDefaults(entity, capability)).toEqual({ role: 'user' });
+  });
+});
+
+describe('validateRequiredInputs', () => {
+  const capability = {
+    input: [
+      { name: 'title', required: true },
+      { name: 'note', required: false },
+      { name: 'count', required: true },
+    ],
+  };
+
+  it('lists required inputs in declaration order', () => {
+    expect(requiredInputNames(capability)).toEqual(['title', 'count']);
+  });
+
+  it('accepts a body that has every required input, including falsy values', () => {
+    expect(() => validateRequiredInputs(capability, { title: '', count: 0, extra: 1 })).not.toThrow();
+    expect(() => validateRequiredInputs(['title'], { title: null })).not.toThrow();
+  });
+
+  it('rejects the first missing input with a 400 naming the field', () => {
+    let caught: unknown;
+    try {
+      validateRequiredInputs(capability, { title: 'x', count: undefined });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ValidationError);
+    expect(caught).toMatchObject({ statusCode: 400, message: 'Missing required field: count', details: { field: 'count' } });
+  });
+
+  it('treats a missing or non-object body as empty', () => {
+    for (const body of [undefined, null, 'title', ['title']]) {
+      expect(() => validateRequiredInputs(['title'], body)).toThrow('Missing required field: title');
+    }
+    expect(() => validateRequiredInputs([], null)).not.toThrow();
   });
 });

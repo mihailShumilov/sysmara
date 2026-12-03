@@ -96,6 +96,48 @@ export function defaultForField(field: { name: string; type: string; description
   }
 }
 
+/** The part of a capability {@link validateRequiredInputs} and {@link createDefaults} read. */
+export interface CapabilityInputs {
+  input: ReadonlyArray<{ name: string; required: boolean }>;
+}
+
+/**
+ * Names of the capability's required inputs, in declaration order.
+ *
+ * @param capability - The capability (or just its `input` list).
+ * @returns The required input field names.
+ */
+export function requiredInputNames(capability: CapabilityInputs): string[] {
+  return capability.input.filter((field) => field.required).map((field) => field.name);
+}
+
+/**
+ * Rejects a request body that omits a required capability input.
+ *
+ * A field is missing when the body has no value for it (absent or
+ * `undefined`); a body that is not a JSON object counts as empty. Shared by
+ * the auto-wired create handler of `sysmara start` and the scaffolded
+ * implement-mode create handler, so both answer the same 400 for the same
+ * request. Spec defaults ({@link createDefaults}) never fill a required input.
+ *
+ * @param required - The capability, or the names of its required inputs.
+ * @param input - The request body.
+ * @throws ValidationError (HTTP 400, `Missing required field: <name>`) for the first missing input.
+ */
+export function validateRequiredInputs(required: CapabilityInputs | readonly string[], input: unknown): void {
+  const names = isStringList(required) ? required : requiredInputNames(required);
+  const body = isRecord(input) ? input : {};
+  for (const name of names) {
+    if (body[name] === undefined) {
+      throw new ValidationError(`Missing required field: ${name}`, { field: name });
+    }
+  }
+}
+
+function isStringList(value: CapabilityInputs | readonly string[]): value is readonly string[] {
+  return Array.isArray(value);
+}
+
 /** Fields the database or ORM fills on insert; never defaulted by {@link createDefaults}. */
 const AUTO_FILLED_FIELDS: ReadonlySet<string> = new Set(['id', 'created_at', 'updated_at']);
 
@@ -103,17 +145,21 @@ const AUTO_FILLED_FIELDS: ReadonlySet<string> = new Set(['id', 'created_at', 'up
  * Default values a create applies for the entity's required fields when the
  * request omits them — whether or not the capability declares them as
  * (optional) inputs. Values come from {@link defaultForField}; `id`,
- * `created_at` and `updated_at` are left to the ORM/database. Shared by the
+ * `created_at` and `updated_at` are left to the ORM/database, and the
+ * capability's *required* inputs are never defaulted — a request that omits
+ * one is rejected by {@link validateRequiredInputs} instead. Shared by the
  * auto-wired create handler and the scaffolded implement-mode create handler
  * (which inlines the result), so both store the same record.
  *
  * @param entity - The entity being created, if known.
+ * @param capability - The create capability; its required inputs get no default.
  * @returns Field name → default value.
  */
-export function createDefaults(entity: EntitySpec | undefined): Record<string, unknown> {
+export function createDefaults(entity: EntitySpec | undefined, capability?: CapabilityInputs): Record<string, unknown> {
+  const requiredInputs = new Set(capability ? requiredInputNames(capability) : []);
   const defaults: Record<string, unknown> = {};
   for (const field of entity?.fields ?? []) {
-    if (field.required && !AUTO_FILLED_FIELDS.has(field.name)) {
+    if (field.required && !AUTO_FILLED_FIELDS.has(field.name) && !requiredInputs.has(field.name)) {
       defaults[field.name] = defaultForField(field);
     }
   }
@@ -181,15 +227,10 @@ export function createCapabilityHandler(
     switch (op) {
       case 'create': {
         enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
-        const input = (ctx.body ?? {}) as Record<string, unknown>;
-        // Validate required input fields
-        for (const field of cap.input) {
-          if (field.required && !(field.name in input)) {
-            throw new ValidationError(`Missing required field: ${field.name}`, { field: field.name });
-          }
-        }
+        validateRequiredInputs(cap, ctx.body);
+        const input = isRecord(ctx.body) ? ctx.body : {};
         // Required entity fields the request omits (including optional inputs) get their defaults
-        const result = await repo.create({ ...createDefaults(entity), ...input });
+        const result = await repo.create({ ...createDefaults(entity, cap), ...input });
         return result;
       }
       case 'read': {

@@ -27,6 +27,8 @@ export interface HandlerBodyContext {
   invariantCode: string;
   /** Create defaults for required entity fields (see `createDefaults` in runtime/auto-handlers). */
   createDefaults: Record<string, unknown>;
+  /** Names of the capability's required inputs (checked by `validateRequiredInputs` on create). */
+  requiredInputs: readonly string[];
   /** Comment line preceding record-targeting bodies. */
   targetComment: string;
   /** Code resolving the association row id (dissociate). */
@@ -46,17 +48,31 @@ export interface OperationEmitter {
   /** Authorization helper the body calls; when absent, policies are enforced up front via `policyCode`. */
   authorize?: AuthorizeHelper;
   /** Extra `@sysmara/core` value imports the body needs, in import order. */
-  imports?: readonly string[];
+  imports?: readonly string[] | ((ctx: HandlerBodyContext) => readonly string[]);
   body(ctx: HandlerBodyContext): string;
 }
 
 /** Operations that have generated behaviour (`custom` is scaffolded as `read`). */
 export type EmittedOperation = Exclude<CapabilityOperation, 'custom'>;
 
+/**
+ * The required-input check a create body starts with (after policies, so a
+ * 403 wins over a 400), or '' when the capability has no required inputs.
+ */
+function requiredInputsCode(required: readonly string[]): string {
+  if (required.length === 0) return '';
+  const names = required.map((name) => `'${name}'`).join(', ');
+  return `  // Reject a request that omits a required input (400), exactly as sysmara start does
+  validateRequiredInputs([${names}], input);
+
+`;
+}
+
 /** Handler-body emitters keyed by operation. */
 export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmitter>> = {
   create: {
-    body: (c) => `${c.policyCode}  // Required ${c.primaryEntity} fields the request omits get their spec defaults (as in sysmara start)
+    imports: (c) => (c.requiredInputs.length > 0 ? ['validateRequiredInputs'] : []),
+    body: (c) => `${c.policyCode}${requiredInputsCode(c.requiredInputs)}  // Other required ${c.primaryEntity} fields the request omits get their spec defaults (as in sysmara start)
   const defaults: Record<string, unknown> = ${JSON.stringify(c.createDefaults)};
   const data = { ...defaults, ...input };
 

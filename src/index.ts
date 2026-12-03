@@ -83,10 +83,12 @@ export {
   createCapabilityHandler,
   createDefaults,
   defaultForField,
+  validateRequiredInputs,
+  requiredInputNames,
   parsePaginationParam,
   headerActorExtractor,
 } from './runtime/index.js';
-export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './runtime/index.js';
+export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

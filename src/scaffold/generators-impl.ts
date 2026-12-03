@@ -16,7 +16,7 @@ import type {
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
-import { createDefaults } from '../runtime/auto-handlers.js';
+import { createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
@@ -172,7 +172,7 @@ export function generateCapabilityImpl(
 
   // Operation-specific body (see ./capability-operations)
   const emitter = OPERATION_EMITTERS[op];
-  const body = emitter.body({
+  const bodyContext = {
     capabilityName: capability.name,
     pascal,
     primaryEntity,
@@ -181,11 +181,13 @@ export function generateCapabilityImpl(
     policyCode,
     invariantCode,
     targetComment,
-    createDefaults: createDefaults(specs.entities.find((e) => e.name === primaryEntity)),
+    createDefaults: createDefaults(specs.entities.find((e) => e.name === primaryEntity), capability),
+    requiredInputs: requiredInputNames(capability),
     resolveIdCode,
     transition: resolved.transition,
     authorizeCall,
-  });
+  };
+  const body = emitter.body(bodyContext);
 
   // Build core framework imports
   const coreImports = ['SysmaraORM'];
@@ -195,7 +197,8 @@ export function generateCapabilityImpl(
   } else if (capability.policies.length > 0) {
     coreImports.push('enforcePolicies', 'policyContextFor');
   }
-  coreImports.push(...(emitter.imports ?? []));
+  const extraImports = typeof emitter.imports === 'function' ? emitter.imports(bodyContext) : (emitter.imports ?? []);
+  coreImports.push(...extraImports);
 
   return `// ============================================================
 // SCAFFOLD: capability:${capability.name}

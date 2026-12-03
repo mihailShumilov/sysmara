@@ -322,7 +322,7 @@ describe('scaffold implement mode: capability handlers', () => {
       // ============================================================
 
       import type { HandlerContext } from '@sysmara/core';
-      import { SysmaraORM, enforcePolicies, policyContextFor } from '@sysmara/core';
+      import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
       import type { Post } from '../entities/post.js';
 
@@ -359,8 +359,11 @@ describe('scaffold implement mode: capability handlers', () => {
 
         enforcePolicies([authorOnlyPolicy], ctx.actor, policyContextFor(ctx));
 
-        // Required post fields the request omits get their spec defaults (as in sysmara start)
-        const defaults: Record<string, unknown> = {"title":"","status":"draft","featured":false};
+        // Reject a request that omits a required input (400), exactly as sysmara start does
+        validateRequiredInputs(['title'], input);
+
+        // Other required post fields the request omits get their spec defaults (as in sysmara start)
+        const defaults: Record<string, unknown> = {"status":"draft","featured":false};
         const data = { ...defaults, ...input };
 
         // Create post using ORM repository
@@ -600,7 +603,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM } from '@sysmara/core';",
+        "import { SysmaraORM, validateRequiredInputs } from '@sysmara/core';",
         "import type { CreateThingInput, CreateThingOutput } from '../generated/routes/create_thing.js';",
       ]
     `);

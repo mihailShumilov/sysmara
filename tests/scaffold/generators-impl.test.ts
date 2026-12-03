@@ -49,7 +49,7 @@ describe('generateEntityImpl', () => {
 });
 
 describe('generateCapabilityImpl', () => {
-  it('create handlers fill defaults for required entity fields the request omits', () => {
+  it('create handlers fill defaults for required entity fields the request omits, never for required inputs', () => {
     const specs = makeSpecs({
       entities: [{
         name: 'user', description: 'u', module: 'auth',
@@ -67,9 +67,23 @@ describe('generateCapabilityImpl', () => {
       output: [], policies: [], invariants: [],
     };
     const content = generateCapabilityImpl(cap, specs);
-    expect(content).toContain('const defaults: Record<string, unknown> = {"email":"","role":"user"};');
+    expect(content).toContain('const defaults: Record<string, unknown> = {"role":"user"};');
     expect(content).toContain('const data = { ...defaults, ...input };');
     expect(content).toContain('repo.create(data as unknown as Partial<User>)');
+    expect(content).toContain("validateRequiredInputs(['email'], input);");
+    expect(content).toMatch(/import \{ [^}]*validateRequiredInputs[^}]* \} from '@sysmara\/core';/);
+    // the check runs before the defaults are merged
+    expect(content.indexOf('validateRequiredInputs([')).toBeLessThan(content.indexOf('const data = { ...defaults'));
+  });
+
+  it('create handlers without required inputs neither check nor import validateRequiredInputs', () => {
+    const cap = {
+      name: 'create_note', description: 'Creates a note', module: 'notes', entities: ['note'],
+      input: [{ name: 'text', type: 'string', required: false }],
+      output: [], policies: [], invariants: [],
+    };
+    const content = generateCapabilityImpl(cap, makeSpecs());
+    expect(content).not.toContain('validateRequiredInputs');
   });
 
   it('generates ORM-based create handler for create_ capability', () => {
