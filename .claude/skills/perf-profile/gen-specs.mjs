@@ -3,6 +3,9 @@
 // Usage: node gen-specs.mjs <capabilityCount> <outDir>
 // Shape: ~capabilityCount/5 entities, ~capabilityCount/50 modules (chain deps),
 // one policy + one invariant per entity. Deterministic (no randomness).
+// Every capability declares an explicit, unique route (`/c/<name>`, plus `/:id`
+// for record operations), so the workload has no AX701 route collisions and
+// `runDiagnostics` reports zero diagnostics.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -18,6 +21,8 @@ const pad = (i) => String(i).padStart(5, '0');
 const mod = (i) => `mod_${pad(i % nMod)}`;
 const ent = (i) => `entity_${pad(i)}`;
 const verbs = ['create', 'get', 'update', 'delete', 'list'];
+const methods = { create: 'POST', get: 'GET', update: 'PUT', delete: 'DELETE', list: 'GET' };
+const recordVerbs = new Set(['get', 'update', 'delete']);
 
 const entities = [], capabilities = [], policies = [], invariants = [];
 const modules = Array.from({ length: nMod }, (_, m) => ({
@@ -44,8 +49,10 @@ for (let e = 0; e < nEnt; e++) {
 }
 for (let c = 0; c < n; c++) {
   const e = c % nEnt;
-  const name = `${verbs[c % verbs.length]}_${ent(e)}_${pad(c)}`;
-  capabilities.push({ name, description: `Synthetic capability ${c}`, module: mod(e),
+  const verb = verbs[c % verbs.length];
+  const name = `${verb}_${ent(e)}_${pad(c)}`;
+  const route = { method: methods[verb], path: `/c/${name}${recordVerbs.has(verb) ? '/:id' : ''}` };
+  capabilities.push({ name, description: `Synthetic capability ${c}`, module: mod(e), route,
     entities: [ent(e)], input: [{ name: 'title', type: 'string', required: true }],
     output: [{ name: 'result', type: ent(e), required: true }],
     policies: [`pol_${pad(e)}`], invariants: [`inv_${pad(e)}`] });
