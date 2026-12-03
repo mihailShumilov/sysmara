@@ -114,6 +114,10 @@ function makeSpecs(): SystemSpecs {
         operation: 'update', route: { method: 'PUT', path: '/posts/:id/pin' },
         input: [{ name: 'pinned', type: 'boolean', required: false }],
       },
+      {
+        ...base, name: 'review_post', description: 'Authors cannot review their own posts', entities: ['post'], policies: ['not_own_post'],
+        operation: 'read', route: { method: 'GET', path: '/posts/:id/review' },
+      },
       // Explicit routes whose id parameter is not named :id
       {
         ...base, name: 'show_post', description: 'Read by :post_id', entities: ['post'], policies: ['author_archives'],
@@ -194,6 +198,14 @@ function makeSpecs(): SystemSpecs {
         effect: 'allow',
       },
       {
+        name: 'not_own_post',
+        description: 'Deny when the actor is in the referenced author list (in resolves references)',
+        actor: 'any',
+        capabilities: ['review_post'],
+        conditions: [{ field: 'actor.id', operator: 'in', value: ['resource.author_id'] }],
+        effect: 'deny',
+      },
+      {
         name: 'pinned_frozen',
         description: 'Pinned posts cannot be re-pinned (deny on a boolean column)',
         actor: 'any',
@@ -261,6 +273,9 @@ const CASES: Case[] = ([
   ['view_post', 'GET', '/posts/p1/view', '', 200],
   ['view_post', 'GET', '/posts/p3/view', '', 403],
   ['view_post', 'GET', '/posts/ghost/view', '', 404],
+  // `in` resolves its reference values (resource.author_id of p1 is u1)
+  ['review_post', 'GET', '/posts/p1/review', '', 403, 'u1'],
+  ['review_post', 'GET', '/posts/p1/review', '', 200, 'u2'],
 ] satisfies Case[]).map(([name, method, path, roles, status, actorId]): Case => [name, method, path, roles, status, actorId ?? 'u1']);
 
 const specs = makeSpecs();

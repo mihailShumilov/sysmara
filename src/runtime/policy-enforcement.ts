@@ -19,10 +19,12 @@
  * `resource.*` refer to the {@link PolicyEvaluationContext}; `action` is the
  * capability name. A bare field (e.g. `role`) is resolved against the actor.
  * String values that start with one of these prefixes are references and are
- * resolved the same way (e.g. `value: actor.id`).
+ * resolved the same way (e.g. `value: actor.id`) — for every operator that
+ * compares values (`eq`, `neq`, `in`, `not_in`); a reference resolving to an
+ * array is flattened into the `in` / `not_in` list.
  *
- * `is_owner` compares the subject (`field`, normally `actor.id`) with the
- * owner field of the target record named by `value`: `resource.author_id`, or
+ * `is_owner` compares the subject (`field`, normally `actor.id`; the actor id
+ * only when `field` is empty) with the owner field of the target record named by `value`: `resource.author_id`, or
  * the bare field name `author_id` (shorthand for `resource.author_id`). It
  * never matches when the record (or its owner field) is unavailable.
  *
@@ -41,7 +43,8 @@
  *
  * Absent values: a path that resolves to nothing (`undefined`/`null`) makes a
  * condition false for every operator except `exists: false` — including
- * `neq` and `not_in`. So allow conditions on absent data never match (fail
+ * `neq` and `not_in` (and a referenced `not_in` value that is absent). An
+ * absent referenced `in` value simply never matches. So allow conditions on absent data never match (fail
  * closed) and deny conditions on absent data never fire (a deny cannot block
  * everyone just because its data was not loaded).
  */
@@ -150,6 +153,18 @@ function asList(value: string | string[]): string[] {
   return Array.isArray(value) ? value : [value];
 }
 
+/**
+ * Resolves the values of an `in` / `not_in` condition: literals as-is,
+ * references to their values, with referenced arrays flattened
+ * (`actor.id in [resource.editors]`). Absent references stay `undefined`.
+ */
+function resolveList(value: string | string[], actor: ActorContext, context: PolicyEvaluationContext): unknown[] {
+  return asList(value).flatMap((item) => {
+    const resolved = resolveValue(item, actor, context);
+    return Array.isArray(resolved) ? (resolved as unknown[]) : [resolved];
+  });
+}
+
 function isScalar(value: unknown): value is string | number | boolean {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
@@ -218,10 +233,18 @@ function conditionHolds(condition: PolicyCondition, actor: ActorContext, context
       const rights = asList(condition.value).map((v) => resolveValue(v, actor, context));
       return rights.every((right) => !isAbsent(right) && !equals(left, right));
     }
-    case 'in':
-      return inList(left, asList(condition.value));
-    case 'not_in':
-      return !isAbsent(left) && !inList(left, asList(condition.value));
+    case 'in': {
+      if (isAbsent(left)) return false;
+      // An absent referenced value contributes nothing (it can never match).
+      return inList(left, resolveList(condition.value, actor, context).filter((v) => !isAbsent(v)));
+    }
+    case 'not_in': {
+      if (isAbsent(left)) return false;
+      const values = resolveList(condition.value, actor, context);
+      // As with neq: not_in against something that is not there is false.
+      if (values.some(isAbsent)) return false;
+      return !inList(left, values);
+    }
     case 'exists': {
       const expected = asList(condition.value)[0] !== 'false';
       return isPresent(left) === expected;
@@ -235,7 +258,9 @@ function conditionHolds(condition: PolicyCondition, actor: ActorContext, context
       if (ownerField === '') return false;
       // `resource.owner_id` (or any reference) as-is; a bare `owner_id` means `resource.owner_id`.
       const owner = resolveField(isReference(ownerField) ? ownerField : `resource.${ownerField}`, actor, context);
-      return equals(left ?? actor.id, owner);
+      // The subject is the field (normally actor.id); only an omitted/empty field means the actor.
+      const subject = condition.field.trim() === '' ? actor.id : left;
+      return equals(subject, owner);
     }
     default:
       return false;

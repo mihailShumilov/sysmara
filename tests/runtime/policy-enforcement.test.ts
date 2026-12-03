@@ -392,3 +392,67 @@ describe('boolean comparisons', () => {
     expect(() => enforcePolicies([neqPolicy], actor, { resource: { locked: 0 } })).not.toThrow();
   });
 });
+
+describe('in / not_in resolve reference values like eq / neq', () => {
+  const alice = { id: 'alice', roles: ['member'], attributes: { team: 't1' } };
+  const policy = (operator: 'in' | 'not_in', value: string[], effect: PolicySpec['effect'] = 'deny'): PolicySpec => ({
+    name: 'p', description: 'p', actor: 'user', capabilities: [], effect,
+    conditions: [{ field: 'actor.id', operator, value }],
+  });
+
+  it('deny when actor.id in [resource.banned_user] fires', () => {
+    expect(() => enforcePolicies([policy('in', ['resource.banned_user'])], alice, { resource: { banned_user: 'alice' } })).toThrow(ForbiddenError);
+  });
+
+  it('flattens a referenced array (actor.id in [resource.editors])', () => {
+    const allow = policy('in', ['resource.editors'], 'allow');
+    expect(() => enforcePolicies([allow], alice, { resource: { editors: ['bob', 'alice'] } })).not.toThrow();
+    expect(() => enforcePolicies([allow], alice, { resource: { editors: ['bob'] } })).toThrow(ForbiddenError);
+  });
+
+  it('mixes literals and references', () => {
+    const allow = policy('in', ['carol', 'resource.owner_id'], 'allow');
+    expect(() => enforcePolicies([allow], alice, { resource: { owner_id: 'alice' } })).not.toThrow();
+  });
+
+  it('an absent referenced value never matches in, and makes not_in false', () => {
+    expect(() => enforcePolicies([policy('in', ['resource.banned_user'], 'allow')], alice, {})).toThrow(ForbiddenError);
+    // deny not_in [resource.members] on absent data must not block everyone
+    expect(() => enforcePolicies([policy('not_in', ['resource.members'])], alice, {})).not.toThrow();
+  });
+
+  it('not_in resolves references: deny when actor.id not_in [resource.members]', () => {
+    const deny = policy('not_in', ['resource.members']);
+    expect(() => enforcePolicies([deny], alice, { resource: { members: ['bob'] } })).toThrow(ForbiddenError);
+    expect(() => enforcePolicies([deny], alice, { resource: { members: ['alice', 'bob'] } })).not.toThrow();
+  });
+
+  it('role lists still match literal in values', () => {
+    const allow: PolicySpec = {
+      name: 'r', description: 'r', actor: 'user', capabilities: [], effect: 'allow',
+      conditions: [{ field: 'actor.roles', operator: 'in', value: ['admin', 'member'] }],
+    };
+    expect(() => enforcePolicies([allow], alice, {})).not.toThrow();
+  });
+});
+
+describe('is_owner subject', () => {
+  const alice = { id: 'alice', roles: [], attributes: {} };
+  const owner = (field: string): PolicySpec => ({
+    name: 'o', description: 'o', actor: 'user', capabilities: [], effect: 'allow',
+    conditions: [{ field, operator: 'is_owner', value: 'owner_id' }],
+  });
+
+  it('falls back to actor.id only when the field is empty', () => {
+    expect(() => enforcePolicies([owner('')], alice, { resource: { owner_id: 'alice' } })).not.toThrow();
+  });
+
+  it('does not fall back to actor.id when the field resolves to nothing', () => {
+    expect(() => enforcePolicies([owner('actor.attributes.delegate_id')], alice, { resource: { owner_id: 'alice' } })).toThrow(ForbiddenError);
+  });
+
+  it('compares the resolved field when present', () => {
+    const delegate = { ...alice, attributes: { delegate_id: 'bob' } };
+    expect(() => enforcePolicies([owner('actor.attributes.delegate_id')], delegate, { resource: { owner_id: 'bob' } })).not.toThrow();
+  });
+});
