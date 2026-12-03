@@ -4,7 +4,7 @@
  */
 
 import type { DatabaseProvider } from '../database/adapter.js';
-import { readPackageVersion } from '../cli/version.js';
+import { readPackageVersion } from '../shared/package-version.js';
 
 /** Matches a semver version (optionally with prerelease/build metadata). */
 const SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;

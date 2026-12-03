@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { generateServerEntry } from '../../src/generators/server-entry.js';
 import { scaffoldSpecs } from '../../src/scaffold/scaffolder.js';
+import { compileWiring } from '../../src/compiler/wiring-compiler.js';
+import { readPackageVersion } from '../../src/shared/package-version.js';
+import { readScaffoldStamp } from '../../src/shared/scaffold-stamp.js';
 import type { CapabilitySpec, SystemSpecs } from '../../src/types/index.js';
 
 function makeCapability(name: string, overrides: Partial<CapabilitySpec> = {}): CapabilitySpec {
@@ -47,17 +50,15 @@ function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   };
 }
 
-/** Collects `{ symbol -> module }` from named imports of local capability files. */
-function capabilityImports(source: string): Array<{ symbol: string; file: string }> {
+/** Collects `{ symbol -> module }` read by the generated handler registry (`h_x.handleFoo`, `h_x.setOrm`). */
+function registryReads(source: string): Array<{ symbol: string; file: string }> {
+  const modules = new Map<string, string>();
+  for (const m of source.matchAll(/^import \* as (\w+) from '\.\.\/(capabilities\/[\w-]+)\.js';$/gm)) {
+    modules.set(m[1] ?? '', `${m[2] ?? ''}.ts`);
+  }
   const result: Array<{ symbol: string; file: string }> = [];
-  const re = /import \{([^}]+)\} from '\.\/(capabilities\/[\w-]+)\.js';/g;
-  for (const match of source.matchAll(re)) {
-    const names = match[1] ?? '';
-    const file = `${match[2] ?? ''}.ts`;
-    for (const part of names.split(',')) {
-      const symbol = part.trim().split(/\s+as\s+/)[0]?.trim();
-      if (symbol) result.push({ symbol, file });
-    }
+  for (const m of source.matchAll(/\b(h_\w+)\.(\w+)\b/g)) {
+    result.push({ symbol: m[2] ?? '', file: modules.get(m[1] ?? '') ?? `unknown module ${m[1] ?? ''}` });
   }
   return result;
 }
@@ -66,26 +67,39 @@ function exportsSymbol(source: string, symbol: string): boolean {
   return new RegExp(`export (?:async )?(?:function|const|let|class) ${symbol}\\b`).test(source);
 }
 
+function handlersIndex(specs: SystemSpecs): string {
+  return compileWiring(specs).find((f) => f.path === 'handlers-index.ts')?.content ?? '';
+}
+
 describe('generateServerEntry', () => {
-  it('imports a handler and setOrm from every capability', () => {
-    const entry = generateServerEntry(makeSpecs());
-    const imports = capabilityImports(entry.content);
-    expect(imports).toHaveLength(10);
-    expect(imports.map((i) => i.symbol)).toContain('setOrm');
-    expect(imports.map((i) => i.symbol)).toContain('handleCreateTodo');
+  it('holds no spec data: the same server.ts for any specs', () => {
+    const a = generateServerEntry(makeSpecs()).content;
+    const b = generateServerEntry(makeSpecs({ capabilities: [makeCapability('archive_todo')] })).content;
+    expect(a).toBe(b);
+    expect(a).not.toContain('./capabilities/');
+  });
+
+  it('registers routes through the generated handler registry', () => {
+    const content = generateServerEntry(makeSpecs()).content;
+    expect(content).toContain("import { registerCapabilities } from './generated/handlers-index.js';");
+    expect(content).toContain('  registerCapabilities(server, orm);');
+  });
+
+  it('carries the Scaffolded-By stamp of the given (or installed) version', () => {
+    expect(generateServerEntry(makeSpecs(), { version: '1.2.3' }).content).toContain('// Scaffolded-By: @sysmara/core@1.2.3\n');
+    expect(readScaffoldStamp(generateServerEntry(makeSpecs()).content)).toBe(readPackageVersion());
   });
 
   it.each([
     ['implement', true],
     ['--no-implement', false],
-  ])('every symbol imported by server.ts is exported by the %s scaffold', (_label, implement) => {
+  ])('every symbol the handler registry reads is exported by the %s scaffold', (_label, implement) => {
     const specs = makeSpecs();
-    const entry = generateServerEntry(specs);
     const files = new Map(scaffoldSpecs(specs, { implement }).files.map((f) => [f.path, f.content]));
 
-    const imports = capabilityImports(entry.content);
-    expect(imports.length).toBeGreaterThan(0);
-    for (const { symbol, file } of imports) {
+    const reads = registryReads(handlersIndex(specs));
+    expect(reads).toHaveLength(10);
+    for (const { symbol, file } of reads) {
       const content = files.get(file);
       expect(content, `missing scaffold file ${file}`).toBeDefined();
       expect(exportsSymbol(content ?? '', symbol), `${file} does not export ${symbol}`).toBe(true);
@@ -96,20 +110,19 @@ describe('generateServerEntry', () => {
 describe('generateServerEntry output', () => {
   it('pins the full server.ts for the default sqlite / sysmara-orm setup', () => {
     const specs = makeSpecs({ capabilities: [makeCapability('create_todo'), makeCapability('publish_todo')] });
-    expect(generateServerEntry(specs).content).toMatchInlineSnapshot(`
+    expect(generateServerEntry(specs, { version: '0.0.0-test' }).content).toMatchInlineSnapshot(`
       "// ============================================================
       // GENERATED SERVER ENTRY POINT
       // Edit Zone: editable — generated once, safe to modify
-      // Re-generate with: sysmara build
+      // Scaffolded-By: @sysmara/core@0.0.0-test
+      // Bootstrap only: capability routes come from ./generated/handlers-index.ts,
+      // which every \`sysmara build\` rewrites from the specs.
       // ============================================================
 
       import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor, resolveSqliteConnection } from '@sysmara/core';
       import type { DatabaseAdapterConfig } from '@sysmara/core';
       import * as path from 'node:path';
-
-      // Import capability handlers
-      import { handleCreateTodo, setOrm as setOrmCreateTodo } from './capabilities/create_todo.js';
-      import { handlePublishTodo, setOrm as setOrmPublishTodo } from './capabilities/publish_todo.js';
+      import { registerCapabilities } from './generated/handlers-index.js';
 
       async function main(): Promise<void> {
         // Load config
@@ -139,19 +152,14 @@ describe('generateServerEntry output', () => {
         await orm.connect();
         await orm.applySchema();
 
-        // Inject ORM into capability handlers
-        setOrmCreateTodo(orm);
-        setOrmPublishTodo(orm);
-
         // Create server; the runtime's headerActorExtractor reads X-Actor-Id / X-Actor-Roles.
         // It trusts the client — swap in your own actorExtractor for production auth.
         const port = config.port ?? 3000;
         const host = config.host ?? '0.0.0.0';
         const server = new SysmaraServer({ port, host, actorExtractor: headerActorExtractor });
 
-        // Register routes
-        server.post('/todos', 'create_todo', handleCreateTodo);
-        server.patch('/todos/:id/publish', 'publish_todo', handlePublishTodo);
+        // Register every capability route with its handler (and inject the ORM into each handler)
+        registerCapabilities(server, orm);
 
         // Graceful shutdown
         server.onShutdown(async () => {
@@ -185,13 +193,6 @@ describe('generateServerEntry output', () => {
     expect(content).toContain("connectionString: provider === 'sqlite' ? resolveSqliteConnection(rawConnection, process.cwd()) : rawConnection,");
   });
 
-  it('escapes route paths and capability names', () => {
-    const content = generateServerEntry(makeSpecs({
-      capabilities: [{ ...makeCapability('get_todo'), route: { method: 'GET', path: "/todos/it's/:id" } }],
-    })).content;
-    expect(content).toContain("server.get('/todos/it\\'s/:id', 'get_todo', handleGetTodo);");
-  });
-
   it('returns server.ts as the file path', () => {
     expect(generateServerEntry(makeSpecs()).path).toBe('server.ts');
   });
@@ -213,18 +214,5 @@ describe('generateServerEntry output', () => {
     const content = generateServerEntry(makeSpecs(), { db: 'mysql' }).content;
     expect(content).toContain("const provider = config.database?.provider ?? 'mysql';");
     expect(content).toContain("const rawConnection = config.database?.connectionString ?? '';");
-  });
-
-  it('emits one route registration per capability in spec order', () => {
-    const lines = generateServerEntry(makeSpecs()).content
-      .split('\n')
-      .filter((l) => l.startsWith('  server.') && !l.startsWith('  server.onShutdown'));
-    expect(lines).toEqual([
-      "  server.post('/todos', 'create_todo', handleCreateTodo);",
-      "  server.get('/todos/:id', 'get_todo', handleGetTodo);",
-      "  server.get('/todos', 'list_todos', handleListTodos);",
-      "  server.patch('/todos/:id/complete', 'complete_todo', handleCompleteTodo);",
-      "  server.delete('/todos/:id', 'delete_todo', handleDeleteTodo);",
-    ]);
   });
 });

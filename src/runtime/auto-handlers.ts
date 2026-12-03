@@ -160,7 +160,7 @@ function queryFieldValue(field: string, type: string, raw: string): unknown {
  * Picks the fields a create/update writes from a request body.
  *
  * Shared by the auto-wired handlers of `sysmara start` and the scaffolded
- * implement-mode handlers (which inline their {@link WritePlan}), so both
+ * implement-mode handlers (which read their {@link WritePlan} from the generated wiring), so both
  * accept, drop and reject the same keys. A body that is not a JSON object
  * counts as empty; `undefined` values are skipped.
  *
@@ -195,7 +195,7 @@ export function pickWritableInput(body: unknown, plan: WritePlan): Record<string
  * Picks the link-entity fields an associate writes from a request.
  *
  * Shared by the auto-wired associate handler of `sysmara start` and the
- * scaffolded implement-mode one (which inlines its {@link AssociationWritePlan}).
+ * scaffolded implement-mode one (which reads its {@link AssociationWritePlan} from the generated wiring).
  * The body must be a JSON object (absent counts as `{}`); keys that are neither
  * link-entity columns nor declared inputs are a 400; undeclared columns are
  * dropped; the owner foreign key is always taken from the route `:id` — a body
@@ -357,7 +357,7 @@ export const DEFAULT_MAX_LIMIT = 1000;
  * `order_dir`, and equality filters (every other key).
  *
  * Shared by the auto-wired list handler of `sysmara start` and the scaffolded
- * implement-mode one (which inlines its {@link ListQueryPlan}), so both accept
+ * implement-mode one (which reads its {@link ListQueryPlan} from the generated wiring), so both accept
  * and reject the same queries.
  *
  * @param query - The request query parameters.

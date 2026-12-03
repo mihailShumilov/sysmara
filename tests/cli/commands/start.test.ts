@@ -5,16 +5,14 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { commandStart } from '../../../src/cli/commands/start.js';
-import { scaffoldSpecs } from '../../../src/scaffold/scaffolder.js';
+import { loadGeneratedHandlers, writeGeneratedApp } from '../../helpers/generated-app.js';
 import { SysmaraORM } from '../../../src/database/adapters/sysmara-orm/orm.js';
 import { SysmaraError } from '../../../src/runtime/errors.js';
 import { constraintViolationError } from '../../../src/runtime/constraint-errors.js';
 import type { SysmaraServer } from '../../../src/runtime/server.js';
 import type { HandlerContext, SysmaraConfig, SystemSpecs } from '../../../src/types/index.js';
-
-const CORE_ENTRY = resolve(import.meta.dirname, '../../../src/index.ts');
 
 function makeSpecs(): SystemSpecs {
   const base = { module: 'content', input: [], output: [], invariants: [] };
@@ -299,25 +297,17 @@ beforeAll(async () => {
   if (!addr) throw new Error('server not listening');
   baseUrl = `http://127.0.0.1:${addr.port}`;
 
-  // Materialise the implement-mode app for the same specs and load its handlers.
-  const appDir = join(dir, 'app');
-  for (const file of scaffoldSpecs(specs, { implement: true }).files) {
-    if (!file.path.startsWith('capabilities/') && !file.path.startsWith('policies/')) continue;
-    const target = join(appDir, file.path);
-    await mkdir(join(target, '..'), { recursive: true });
-    await writeFile(target, file.content.replaceAll("'@sysmara/core'", `'${CORE_ENTRY}'`));
-  }
+  // Materialise the implement-mode app for the same specs (scaffolded handlers +
+  // generated wiring) and load its handlers through the generated registry.
+  const appDir = await writeGeneratedApp(dir, specs);
   generatedOrm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite' }, specs);
   await generatedOrm.connect();
   await generatedOrm.applySchema();
+  const handlers = await loadGeneratedHandlers(appDir, generatedOrm);
   for (const cap of specs.capabilities) {
-    const mod = (await import(join(appDir, 'capabilities', `${cap.name}.ts`))) as Record<string, unknown>;
-    const pascal = cap.name.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('');
-    const handler = mod[`handle${pascal}`];
-    const setOrm = mod.setOrm;
-    if (typeof handler !== 'function' || typeof setOrm !== 'function') throw new Error(`bad module for ${cap.name}`);
-    setOrm(generatedOrm);
-    generated.set(cap.name, handler as (ctx: HandlerContext) => Promise<unknown>);
+    const handlerModule = handlers[cap.name];
+    if (!handlerModule) throw new Error(`no generated handler for ${cap.name}`);
+    generated.set(cap.name, (ctx) => handlerModule.handle(ctx));
   }
 });
 

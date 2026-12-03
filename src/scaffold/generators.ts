@@ -98,7 +98,7 @@ export function generateCapabilityStub(
 import type { HandlerContext, SysmaraORM } from '@sysmara/core';
 import type { ${pascal}Input, ${pascal}Output } from '../generated/routes/${capability.name}.js';
 
-// Shared ORM instance, injected once at startup by app/server.ts
+// Shared ORM instance, injected once at startup (registerCapabilities in app/generated/handlers-index.ts)
 let orm: SysmaraORM | undefined;
 
 /** Set the shared ORM instance (call once at app startup). */

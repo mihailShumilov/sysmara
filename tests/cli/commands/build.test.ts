@@ -59,7 +59,8 @@ describe('commandBuild on a freshly initialised project', () => {
   it('scaffolds implement-mode handlers by default', async () => {
     await commandBuild(project.dir, project.config, true);
     const handler = await readFile(join(project.dir, 'app', 'capabilities', 'create_user.ts'), 'utf-8');
-    expect(handler).toContain("const repo = orm.repository<User>('user', 'create_user');");
+    expect(handler).toContain('const repo = orm.repository<User>(wiring.entity, wiring.capability);');
+    expect(handler).toContain("import { wiring } from '../generated/wiring/capabilities/create_user.js';");
   });
 
   it('scaffolds stub handlers with implement: false', async () => {

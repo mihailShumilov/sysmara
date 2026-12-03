@@ -86,7 +86,7 @@ const AUTO_FILLED_FIELDS: ReadonlySet<string> = new Set(['id', 'created_at', 'up
  * capability's *required* inputs are never defaulted — a request that omits
  * one is rejected by `validateRequiredInputs` (runtime) instead. Shared by the
  * auto-wired create handler and the scaffolded implement-mode create handler
- * (which inlines the result), so both store the same record.
+ * (which reads the result from the generated wiring), so both store the same record.
  *
  * @param entity - The entity being created, if known.
  * @param capability - The create capability; its required inputs get no default.
@@ -219,7 +219,7 @@ export interface CapabilityOutputs {
  * `null` means "the whole record" — when the capability declares no outputs,
  * or its outputs name no entity column (e.g. `output: [{ name: user, type: user }]`
  * or a `{ name: items, type: list }` wrapper). Shared by the auto-wired and the
- * scaffolded handlers (which inline the result), so both return the same fields.
+ * scaffolded handlers (which read the result from the generated wiring), so both return the same fields.
  *
  * @param entity - The entity whose records the capability returns, if known.
  * @param capability - The capability (or just its `output` list).

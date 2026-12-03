@@ -1,14 +1,15 @@
 /**
  * @module generators/server-entry
- * Generates a runnable server.ts entry point that auto-wires
- * all capability handlers to HTTP routes.
+ * Generates the editable, bootstrap-only server.ts entry point; capability
+ * routes are registered from the generated zone (see compiler/wiring-compiler).
  */
 
 import type { SystemSpecs } from '../types/index.js';
-import { resolveCapability } from '../model/capability-semantics.js';
 import type { DatabaseProvider } from '../database/adapter.js';
 import type { AdapterName } from '../database/adapter.js';
-import { toPascalCase, tsStringLiteral } from '../shared/naming.js';
+import { tsStringLiteral } from '../shared/naming.js';
+import { readPackageVersion } from '../shared/package-version.js';
+import { stampScaffold } from '../shared/scaffold-stamp.js';
 
 /** A generated text file with a relative path and string content. */
 interface GeneratedTextFile {
@@ -17,16 +18,25 @@ interface GeneratedTextFile {
 }
 
 /**
- * Generates a server.ts entry point that imports all scaffolded capability
- * handlers and registers them as routes on SysmaraServer.
+ * Generates the editable `app/server.ts`: bootstrap only — config, ORM,
+ * actor extractor, listen and shutdown. Routes are not listed here: they are
+ * registered by `registerCapabilities` from the generated zone
+ * (`app/generated/handlers-index.ts` and `app/generated/wiring/`), which
+ * every `sysmara build` rewrites — so capabilities added to the specs are
+ * served without regenerating or editing this file.
+ *
+ * @param _specs - The system specs (unused: the entry point holds no spec data).
+ * @param options - Database, ORM, connection string and port fallbacks, and
+ *   the `@sysmara/core` version for the scaffold stamp (defaults to the installed one).
  */
 export function generateServerEntry(
-  specs: SystemSpecs,
+  _specs: SystemSpecs,
   options: {
     db?: DatabaseProvider;
     orm?: AdapterName;
     connectionString?: string;
     port?: number;
+    version?: string;
   } = {},
 ): GeneratedTextFile {
   const db = options.db ?? 'sqlite';
@@ -34,44 +44,17 @@ export function generateServerEntry(
   const port = options.port ?? 3000;
   const connStr = options.connectionString ?? (db === 'sqlite' ? 'sqlite://./data.db' : '');
 
-  // Generate imports for each capability handler
-  const capImports = specs.capabilities
-    .map((cap) => {
-      const pascal = toPascalCase(cap.name);
-      return `import { handle${pascal}, setOrm as setOrm${pascal} } from ${tsStringLiteral(`./capabilities/${cap.name}.js`)};`;
-    })
-    .join('\n');
-
-  // Generate ORM setter calls
-  const ormSetters = specs.capabilities
-    .map((cap) => {
-      const pascal = toPascalCase(cap.name);
-      return `  setOrm${pascal}(orm);`;
-    })
-    .join('\n');
-
-  // Generate route registrations
-  const routeRegistrations = specs.capabilities
-    .map((cap) => {
-      const { method, path } = resolveCapability(cap, specs).route;
-      const pascal = toPascalCase(cap.name);
-      const methodLower = method.toLowerCase();
-      return `  server.${methodLower}(${tsStringLiteral(path)}, ${tsStringLiteral(cap.name)}, handle${pascal});`;
-    })
-    .join('\n');
-
   const content = `// ============================================================
 // GENERATED SERVER ENTRY POINT
 // Edit Zone: editable — generated once, safe to modify
-// Re-generate with: sysmara build
+// Bootstrap only: capability routes come from ./generated/handlers-index.ts,
+// which every \`sysmara build\` rewrites from the specs.
 // ============================================================
 
 import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor, resolveSqliteConnection } from '@sysmara/core';
 import type { DatabaseAdapterConfig } from '@sysmara/core';
 import * as path from 'node:path';
-
-// Import capability handlers
-${capImports}
+import { registerCapabilities } from './generated/handlers-index.js';
 
 async function main(): Promise<void> {
   // Load config
@@ -101,17 +84,14 @@ async function main(): Promise<void> {
   await orm.connect();
   await orm.applySchema();
 
-  // Inject ORM into capability handlers
-${ormSetters}
-
   // Create server; the runtime's headerActorExtractor reads X-Actor-Id / X-Actor-Roles.
   // It trusts the client — swap in your own actorExtractor for production auth.
   const port = config.port ?? ${port};
   const host = config.host ?? '0.0.0.0';
   const server = new SysmaraServer({ port, host, actorExtractor: headerActorExtractor });
 
-  // Register routes
-${routeRegistrations}
+  // Register every capability route with its handler (and inject the ORM into each handler)
+  registerCapabilities(server, orm);
 
   // Graceful shutdown
   server.onShutdown(async () => {
@@ -129,5 +109,5 @@ main().catch((err) => {
 });
 `;
 
-  return { path: 'server.ts', content };
+  return { path: 'server.ts', content: stampScaffold(content, options.version ?? readPackageVersion()) };
 }

@@ -139,7 +139,9 @@ describe('implement-mode app from `sysmara init` + `sysmara build`', () => {
     await expect(access(join(dir, entry ?? 'missing.js'))).resolves.toBeUndefined();
     const js = await readFile(join(dir, entry ?? 'missing.js'), 'utf-8');
     expect(js).toContain("from '@sysmara/core'");
-    expect(js).toContain("from './capabilities/create_user.js'");
+    // Bootstrap only: routes and handlers come from the generated zone
+    expect(js).toContain("from './generated/handlers-index.js'");
+    expect(js).not.toContain('./capabilities/');
     // The emitted entry is valid JavaScript for the running Node (syntax check only).
     expect(() => execFileSync(process.execPath, ['--check', join(dir, entry ?? 'missing.js')])).not.toThrow();
   }, 30_000);
@@ -269,9 +271,12 @@ describe('implement-mode handlers with names that need quoting', () => {
       await writeFile(target, file.content, 'utf-8');
     }
     expect(await typecheckApp(dir)).toEqual([]);
-    const close = await readFile(join(dir, 'app', 'capabilities', 'close_ticket.ts'), 'utf-8');
-    expect(close).toContain(`{ "review-state": "won't_fix" }`);
-    const create = await readFile(join(dir, 'app', 'capabilities', 'create_ticket.ts'), 'utf-8');
-    expect(create).toContain('validateRequiredInputs(["due-date"], input);');
+    // Spec values live in the generated wiring; the handlers only read it
+    const close = await readFile(join(dir, 'app', 'generated', 'wiring', 'capabilities', 'close_ticket.ts'), 'utf-8');
+    expect(close).toContain(`"transition": {\n    "field": "review-state",\n    "to": "won't_fix",\n  },`);
+    const create = await readFile(join(dir, 'app', 'generated', 'wiring', 'capabilities', 'create_ticket.ts'), 'utf-8');
+    expect(create).toContain(`"requiredInputs": [\n    "due-date",\n  ],`);
+    const handler = await readFile(join(dir, 'app', 'capabilities', 'create_ticket.ts'), 'utf-8');
+    expect(handler).toContain('validateRequiredInputs(wiring.requiredInputs, input);');
   }, 30_000);
 });

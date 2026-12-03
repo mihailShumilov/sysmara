@@ -4,7 +4,7 @@
  * the HTTP route that exposes it, and (for state changes) the field and value
  * it transitions to.
  *
- * Every consumer — `sysmara start`, the generated `server.ts`, implement-mode
+ * Every consumer — `sysmara start`, the generated wiring (`buildWiring`), implement-mode
  * scaffolding and `SysmaraORM.capability()` — resolves capabilities through
  * {@link resolveCapability}. Never re-derive verbs from capability names
  * elsewhere.

@@ -165,7 +165,7 @@ describe('scaffold stub mode', () => {
       import type { HandlerContext, SysmaraORM } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
 
-      // Shared ORM instance, injected once at startup by app/server.ts
+      // Shared ORM instance, injected once at startup (registerCapabilities in app/generated/handlers-index.ts)
       let orm: SysmaraORM | undefined;
 
       /** Set the shared ORM instance (call once at app startup). */
@@ -319,14 +319,16 @@ describe('scaffold implement mode: capability handlers', () => {
       // SCAFFOLD: capability:create_post
       // Edit Zone: editable — generated once, safe to modify
       // Source: system/capabilities.yaml
+      // Spec data (route, policies, plans, defaults, outputs) is read from the
+      // generated wiring, which every \`sysmara build\` rewrites from the specs.
       // ============================================================
 
       import type { HandlerContext } from '@sysmara/core';
       import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput, projectOutput } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
+      import { wiring } from '../generated/wiring/capabilities/create_post.js';
       import type { Post } from '../entities/post.js';
 
-      import { authorOnlyPolicy } from '../policies/author_only.js';
       import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';
 
       // Initialize ORM (in production, share a single instance across handlers)
@@ -340,7 +342,7 @@ describe('scaffold implement mode: capability handlers', () => {
         return orm;
       }
 
-      /** Set the shared ORM instance (call once at app startup). */
+      /** Set the shared ORM instance (called once at startup by registerCapabilities). */
       export function setOrm(instance: SysmaraORM): void {
         orm = instance;
       }
@@ -349,26 +351,22 @@ describe('scaffold implement mode: capability handlers', () => {
        * Capability create_post
        *
        * Module: content
-       * Entities: post
-       * Policies: author_only
-       * Invariants: post_title_not_empty
        */
       export async function handleCreatePost(ctx: HandlerContext): Promise<CreatePostOutput> {
         const input = ctx.body as CreatePostInput;
         const orm = getOrm(ctx);
 
-        enforcePolicies([authorOnlyPolicy], ctx.actor, policyContextFor(ctx));
+        // Policies from the specs (wiring.policies): a matching deny or no matching allow is a 403
+        enforcePolicies(wiring.policies, ctx.actor, policyContextFor(ctx));
 
-        // Reject a request that omits a required input (400), exactly as sysmara start does
-        validateRequiredInputs(["title"], input);
+        // A request that omits a required input is a 400, exactly as in sysmara start
+        validateRequiredInputs(wiring.requiredInputs, input);
 
-        // Other required post fields the request omits get their spec defaults (as in sysmara start)
-        const defaults: Record<string, unknown> = {"status":"draft","featured":false};
-        // Only declared capability inputs are written; keys unknown to the entity and the capability are a 400
-        const data = { ...defaults, ...pickWritableInput(input, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}}) };
+        // Required entity fields the request omits get their spec defaults; only declared
+        // capability inputs are written, and keys unknown to the entity and the capability are a 400
+        const data = { ...wiring.createDefaults, ...pickWritableInput(input, wiring.createPlan) };
 
-        // Create post using ORM repository
-        const repo = orm.repository<Post>('post', 'create_post');
+        const repo = orm.repository<Post>(wiring.entity, wiring.capability);
         const result = await repo.create(data as unknown as Partial<Post>);
 
         const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
@@ -376,7 +374,7 @@ describe('scaffold implement mode: capability handlers', () => {
           throw new Error(\`Invariant violation: \${postTitleNotEmptyViolation.message}\`);
         }
 
-        return projectOutput(result, ["id"]) as unknown as CreatePostOutput;
+        return projectOutput(result, wiring.outputFields) as unknown as CreatePostOutput;
       }
       "
     `);
@@ -389,6 +387,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import type { HandlerContext } from '@sysmara/core';",
         "import { SysmaraORM, authorizeRecord, projectOutput } from '@sysmara/core';",
         "import type { GetPostInput, GetPostOutput } from '../generated/routes/get_post.js';",
+        "import { wiring } from '../generated/wiring/capabilities/get_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
     `);
@@ -397,11 +396,11 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as GetPostInput;
         const orm = getOrm(ctx);
 
-        // Find post by ID; policies are enforced against the loaded record (403 before 400/404)
-        const repo = orm.repository<Post>('post', 'get_post');
-        const { record: result } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'read', entity: 'post' });
+        // Load the target record and enforce wiring.policies against it (403 before 400/404)
+        const repo = orm.repository<Post>(wiring.entity, wiring.capability);
+        const { record: result } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-        return projectOutput(result, ["id"]) as unknown as GetPostOutput;
+        return projectOutput(result, wiring.outputFields) as unknown as GetPostOutput;
       }
       "
     `);
@@ -412,8 +411,9 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, parseListQuery, projectOutput } from '@sysmara/core';",
+        "import { SysmaraORM, enforcePolicies, policyContextFor, parseListQuery, projectOutput } from '@sysmara/core';",
         "import type { ListPostsInput, ListPostsOutput } from '../generated/routes/list_posts.js';",
+        "import { wiring } from '../generated/wiring/capabilities/list_posts.js';",
         "import type { Post } from '../entities/post.js';",
       ]
     `);
@@ -422,13 +422,15 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as ListPostsInput;
         const orm = getOrm(ctx);
 
-        // List post records (use query params for GET requests)
-        const repo = orm.repository<Post>('post', 'list_posts');
-        // Same query parsing (filters on declared inputs only, pagination, ordering, 400 details) as sysmara start
-        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, {"entity":"post","filterable":["title"],"sortable":["id"],"types":{"title":"string"}});
+        // Policies from the specs (wiring.policies): a matching deny or no matching allow is a 403
+        enforcePolicies(wiring.policies, ctx.actor, policyContextFor(ctx));
+
+        const repo = orm.repository<Post>(wiring.entity, wiring.capability);
+        // Filters (declared inputs only), pagination and ordering, parsed as in sysmara start
+        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, wiring.listPlan);
         const results = await repo.findMany(filters as Partial<Post> | undefined, { limit, offset, orderBy, orderDir });
 
-        return { items: projectOutput(results, ["id"]), count: results.length, limit, offset } as unknown as ListPostsOutput;
+        return { items: projectOutput(results, wiring.outputFields), count: results.length, limit, offset } as unknown as ListPostsOutput;
       }
       "
     `);
@@ -441,6 +443,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import type { HandlerContext } from '@sysmara/core';",
         "import { SysmaraORM, authorizeRecord, pickWritableInput, projectOutput } from '@sysmara/core';",
         "import type { UpdatePostInput, UpdatePostOutput } from '../generated/routes/update_post.js';",
+        "import { wiring } from '../generated/wiring/capabilities/update_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';",
       ]
@@ -450,12 +453,12 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as UpdatePostInput;
         const orm = getOrm(ctx);
 
-        // Load the target post and enforce policies against it (403 before 400/404)
-        const repo = orm.repository<Post>('post', 'update_post');
-        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'post' });
+        // Load the target record and enforce wiring.policies against it (403 before 400/404)
+        const repo = orm.repository<Post>(wiring.entity, wiring.capability);
+        const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-        // Update post: only declared inputs (never id) are written, as in sysmara start
-        const data = pickWritableInput(ctx.body, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}});
+        // Only declared inputs (never id) are written, as in sysmara start
+        const data = pickWritableInput(ctx.body, wiring.updatePlan);
         const result = await repo.update(id, data as Partial<Post>);
 
         const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
@@ -463,7 +466,7 @@ describe('scaffold implement mode: capability handlers', () => {
           throw new Error(\`Invariant violation: \${postTitleNotEmptyViolation.message}\`);
         }
 
-        return projectOutput(result, ["id"]) as unknown as UpdatePostOutput;
+        return projectOutput(result, wiring.outputFields) as unknown as UpdatePostOutput;
       }
       "
     `);
@@ -476,6 +479,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import type { HandlerContext } from '@sysmara/core';",
         "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
         "import type { DeletePostInput, DeletePostOutput } from '../generated/routes/delete_post.js';",
+        "import { wiring } from '../generated/wiring/capabilities/delete_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
     `);
@@ -484,11 +488,10 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as DeletePostInput;
         const orm = getOrm(ctx);
 
-        // Load the target post and enforce policies against it (403 before 400/404)
-        const repo = orm.repository<Post>('post', 'delete_post');
-        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'delete', entity: 'post' });
+        // Load the target record and enforce wiring.policies against it (403 before 400/404)
+        const repo = orm.repository<Post>(wiring.entity, wiring.capability);
+        const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-        // Delete post
         await repo.delete(id);
 
         return { success: true, deleted: id } as unknown as DeletePostOutput;
@@ -502,8 +505,9 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeRecord, projectOutput } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord, transitionUpdate, projectOutput } from '@sysmara/core';",
         "import type { PublishPostInput, PublishPostOutput } from '../generated/routes/publish_post.js';",
+        "import { wiring } from '../generated/wiring/capabilities/publish_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
     `);
@@ -512,14 +516,14 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as PublishPostInput;
         const orm = getOrm(ctx);
 
-        // Load the target post and enforce policies against it (403 before 400/404)
-        const repo = orm.repository<Post>('post', 'publish_post');
-        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'transition', entity: 'post' });
+        // Load the target record and enforce wiring.policies against it (403 before 400/404)
+        const repo = orm.repository<Post>(wiring.entity, wiring.capability);
+        const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-        // Status transition: set post.status to 'published'
-        const result = await repo.update(id, { status: "published" } as unknown as Partial<Post>);
+        // Set only the transitioned field (wiring.transition); other body fields are ignored
+        const result = await repo.update(id, transitionUpdate(wiring) as Partial<Post>);
 
-        return projectOutput(result, ["id"]) as unknown as PublishPostOutput;
+        return projectOutput(result, wiring.outputFields) as unknown as PublishPostOutput;
       }
       "
     `);
@@ -530,8 +534,9 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeOptionalRecord, pickAssociationInput } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord, pickAssociationInput, projectOutput } from '@sysmara/core';",
         "import type { TagPostInput, TagPostOutput } from '../generated/routes/tag_post.js';",
+        "import { wiring } from '../generated/wiring/capabilities/tag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
       ]
@@ -541,17 +546,17 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as TagPostInput;
         const orm = getOrm(ctx);
 
-        // Load the target post and enforce policies against it (403 before 400/404)
-        const target = orm.repository<Post>('post', 'tag_post');
-        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'associate', entity: 'post' });
+        // Load the target record and enforce wiring.policies against it (403 before 400/404)
+        const target = orm.repository<Post>(wiring.entity, wiring.capability);
+        await authorizeOptionalRecord(wiring.policies, ctx, (recordId) => target.findById(recordId), wiring);
 
-        // Create association record in post_tag: only declared inputs are written and
-        // the owner foreign key comes from the route :id, never the body (as in sysmara start)
-        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null,"idParam":"id"});
-        const repo = orm.repository<PostTag>('post_tag', 'tag_post');
+        // Only declared inputs are written; the owner foreign key comes from the route :id,
+        // never the body (as in sysmara start)
+        const data = pickAssociationInput(ctx, wiring.associationPlan);
+        const repo = orm.repository<PostTag>(wiring.linkEntity, wiring.capability);
         const result = await repo.create(data as unknown as Partial<PostTag>);
 
-        return result as unknown as TagPostOutput;
+        return projectOutput(result, wiring.outputFields) as unknown as TagPostOutput;
       }
       "
     `);
@@ -564,6 +569,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import type { HandlerContext } from '@sysmara/core';",
         "import { SysmaraORM, authorizeOptionalRecord, resolveDissociationId } from '@sysmara/core';",
         "import type { UntagPostInput, UntagPostOutput } from '../generated/routes/untag_post.js';",
+        "import { wiring } from '../generated/wiring/capabilities/untag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
       ]
@@ -573,14 +579,14 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as UntagPostInput;
         const orm = getOrm(ctx);
 
-        // Load the target post and enforce policies against it (403 before 400/404)
-        const target = orm.repository<Post>('post', 'untag_post');
-        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'dissociate', entity: 'post' });
+        // Load the target record and enforce wiring.policies against it (403 before 400/404)
+        const target = orm.repository<Post>(wiring.entity, wiring.capability);
+        await authorizeOptionalRecord(wiring.policies, ctx, (recordId) => target.findById(recordId), wiring);
 
-        // Remove association record from post_tag named by the body id; it must
-        // belong to the :id post (else 404), exactly as in sysmara start
-        const repo = orm.repository<PostTag>('post_tag', 'untag_post');
-        const id = await resolveDissociationId(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null,"idParam":"id"}, (recordId) => repo.findById(recordId));
+        // Remove the link row named by the body id; it must belong to the :id owner (else 404),
+        // exactly as in sysmara start
+        const repo = orm.repository<PostTag>(wiring.linkEntity, wiring.capability);
+        const id = await resolveDissociationId(ctx, wiring.associationPlan, (recordId) => repo.findById(recordId));
         await repo.delete(id);
 
         return { success: true, deleted: id } as unknown as UntagPostOutput;
@@ -594,11 +600,13 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, validateRequiredInputs, pickWritableInput } from '@sysmara/core';",
+        "import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput, projectOutput } from '@sysmara/core';",
         "import type { CreateThingInput, CreateThingOutput } from '../generated/routes/create_thing.js';",
+        "import { wiring } from '../generated/wiring/capabilities/create_thing.js';",
       ]
     `);
-    expect(src).toContain("orm.repository<Unknown>('unknown', 'create_thing')");
+    expect(src).toContain('orm.repository<Record<string, unknown>>(wiring.entity, wiring.capability)');
+    expect(src).not.toContain('Unknown');
   });
 });
 
@@ -655,49 +663,24 @@ describe('scaffold implement mode: other files', () => {
       // SCAFFOLD: policy:author_only
       // Edit Zone: editable — generated once, safe to modify
       // Source: system/policies.yaml
+      // The policy itself is read from the generated policy table: edit the YAML,
+      // not this file, to change who is allowed.
       // ============================================================
 
       import type { ActorContext, PolicyEvaluationContext, PolicySpec } from '@sysmara/core';
       import { policyPermits } from '@sysmara/core';
+      import { policySpec } from '../generated/wiring/policies.js';
 
       /**
        * Only authors may write
        *
-       * Actor: user
-       * Effect: allow
-       * Capabilities: create_post
+       * As currently declared in the specs (a deny-all policy once it is removed from them).
        */
-      export const authorOnlyPolicy: PolicySpec = {
-        "name": "author_only",
-        "description": "Only authors may write",
-        "actor": "user",
-        "capabilities": [
-          "create_post"
-        ],
-        "conditions": [
-          {
-            "field": "actor.roles",
-            "operator": "in",
-            "value": [
-              "author",
-              "editor"
-            ]
-          },
-          {
-            "field": "actor.id",
-            "operator": "exists",
-            "value": ""
-          }
-        ],
-        "effect": "allow"
-      };
+      export const authorOnlyPolicy: PolicySpec = policySpec('author_only');
 
       /**
-       * Returns true when every condition holds.
-       *
-       * Conditions:
-       *   - actor.roles in [author, editor]
-       *   - actor.id exists
+       * Whether author_only lets the actor through on its own: an allow policy
+       * when every condition holds, a deny policy unless every condition holds.
        */
       export function enforceAuthorOnly(actor: ActorContext, context: PolicyEvaluationContext = {}): boolean {
         return policyPermits(authorOnlyPolicy, actor, context);
@@ -755,9 +738,12 @@ describe('scaffold implement mode: other files', () => {
       // SCAFFOLD: service:content
       // Edit Zone: editable — generated once, safe to modify
       // Source: system/modules.yaml
+      // Spec data is read from the generated wiring of each capability.
       // ============================================================
 
-      import { SysmaraORM, ValidationError, pickWritableInput, validateRequiredInputs } from '@sysmara/core';
+      import { SysmaraORM, ValidationError, pickWritableInput, transitionUpdate, validateRequiredInputs } from '@sysmara/core';
+      import { wiring as createPostWiring } from '../generated/wiring/capabilities/create_post.js';
+      import { wiring as publishPostWiring } from '../generated/wiring/capabilities/publish_post.js';
 
       /**
        * Service layer for the content module.
@@ -778,10 +764,9 @@ describe('scaffold implement mode: other files', () => {
          * Capability create_post
          */
         async createPost(input: unknown): Promise<unknown> {
-          validateRequiredInputs(["title"], input);
-          const defaults: Record<string, unknown> = {"status":"draft","featured":false};
-          const repo = this.orm.repository<Record<string, unknown>>('post', 'create_post');
-          return repo.create({ ...defaults, ...pickWritableInput(input, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}}) });
+          validateRequiredInputs(createPostWiring.requiredInputs, input);
+          const repo = this.orm.repository<Record<string, unknown>>(createPostWiring.entity, createPostWiring.capability);
+          return repo.create({ ...createPostWiring.createDefaults, ...pickWritableInput(input, createPostWiring.createPlan) });
         }
 
         /**
@@ -792,8 +777,8 @@ describe('scaffold implement mode: other files', () => {
           if (typeof id !== 'string' || id === '') {
             throw new ValidationError('Missing required field: id', { field: 'id' });
           }
-          const repo = this.orm.repository<Record<string, unknown>>('post', 'publish_post');
-          return repo.update(id, { status: "published" });
+          const repo = this.orm.repository<Record<string, unknown>>(publishPostWiring.entity, publishPostWiring.capability);
+          return repo.update(id, transitionUpdate(publishPostWiring));
         }
       }
       "

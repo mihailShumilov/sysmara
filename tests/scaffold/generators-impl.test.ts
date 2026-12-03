@@ -7,9 +7,12 @@ import {
 } from '../../src/scaffold/generators-impl.js';
 import type { CapabilitySpec, HandlerContext, SystemSpecs } from '../../src/types/index.js';
 import { ValidationError } from '../../src/runtime/errors.js';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { capabilityWiring } from '../../src/model/wiring.js';
+import { writeGeneratedApp } from '../helpers/generated-app.js';
+import { must } from '../helpers/assert.js';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
@@ -50,7 +53,7 @@ describe('generateEntityImpl', () => {
 });
 
 describe('generateCapabilityImpl', () => {
-  it('create handlers fill defaults for required entity fields the request omits, never for required inputs', () => {
+  it('create handlers read defaults, the write plan and required inputs from the wiring, never inline', () => {
     const specs = makeSpecs({
       entities: [{
         name: 'user', description: 'u', module: 'auth',
@@ -68,25 +71,30 @@ describe('generateCapabilityImpl', () => {
       output: [], policies: [], invariants: [],
     };
     const content = generateCapabilityImpl(cap, specs);
-    expect(content).toContain('const defaults: Record<string, unknown> = {"role":"user"};');
-    expect(content).toContain(
-      'const data = { ...defaults, ...pickWritableInput(input, {"entity":"user","writable":["email","role"],"known":["id","email","role","bio"],"types":{"email":"string","role":"string"}}) };',
-    );
+    expect(content).toContain('const data = { ...wiring.createDefaults, ...pickWritableInput(input, wiring.createPlan) };');
     expect(content).toContain('repo.create(data as unknown as Partial<User>)');
-    expect(content).toContain('validateRequiredInputs(["email"], input);');
+    expect(content).toContain('validateRequiredInputs(wiring.requiredInputs, input);');
     expect(content).toMatch(/import \{ [^}]*validateRequiredInputs[^}]* \} from '@sysmara\/core';/);
     // the check runs before the defaults are merged
-    expect(content.indexOf('validateRequiredInputs([')).toBeLessThan(content.indexOf('const data = { ...defaults'));
+    expect(content.indexOf('validateRequiredInputs(')).toBeLessThan(content.indexOf('const data = { ...wiring.createDefaults'));
+    // no spec data is frozen into the editable file
+    expect(content).not.toMatch(/"role"|"email"|'user'/);
+    // the wiring holds it: the role default, never a default for the required email input
+    const wiring = capabilityWiring(cap, specs);
+    expect(wiring.createDefaults).toEqual({ role: 'user' });
+    expect(wiring.requiredInputs).toEqual(['email']);
+    expect(wiring.createPlan).toEqual({ entity: 'user', writable: ['email', 'role'], known: ['id', 'email', 'role', 'bio'], types: { email: 'string', role: 'string' } });
   });
 
-  it('create handlers without required inputs neither check nor import validateRequiredInputs', () => {
+  it('create handlers check required inputs even when none are declared yet (a later one takes effect)', () => {
     const cap = {
       name: 'create_note', description: 'Creates a note', module: 'notes', entities: ['note'],
       input: [{ name: 'text', type: 'string', required: false }],
       output: [], policies: [], invariants: [],
     };
     const content = generateCapabilityImpl(cap, makeSpecs());
-    expect(content).not.toContain('validateRequiredInputs');
+    expect(content).toContain('validateRequiredInputs(wiring.requiredInputs, input);');
+    expect(capabilityWiring(cap, makeSpecs()).requiredInputs).toEqual([]);
   });
 
   it('generates ORM-based create handler for create_ capability', () => {
@@ -105,8 +113,9 @@ describe('generateCapabilityImpl', () => {
     const content = generateCapabilityImpl(cap, specs);
     expect(content).toContain('SysmaraORM');
     expect(content).toContain('repo.create');
-    expect(content).toContain("import { adminPolicy } from '../policies/admin_policy.js';");
-    expect(content).toContain('enforcePolicies([adminPolicy], ctx.actor, policyContextFor(ctx));');
+    // Policies come from the wiring, so policies added to the capability later are enforced too
+    expect(content).not.toContain('../policies/');
+    expect(content).toContain('enforcePolicies(wiring.policies, ctx.actor, policyContextFor(ctx));');
     expect(content).toContain('validateEmailUnique');
     expect(content).not.toContain('throw new Error(\'Not implemented');
   });
@@ -201,7 +210,7 @@ describe('generateCapabilityImpl', () => {
 });
 
 describe('generatePolicyImpl', () => {
-  it('generates real condition checks for role-based policies', () => {
+  it('reads the policy from the generated policy table and keeps an editable hook', () => {
     const policy = {
       name: 'admin_policy',
       description: 'Only admins',
@@ -214,14 +223,14 @@ describe('generatePolicyImpl', () => {
     };
 
     const content = generatePolicyImpl(policy);
-    expect(content).toContain('export const adminPolicy: PolicySpec = {');
+    expect(content).toContain("import { policySpec } from '../generated/wiring/policies.js';");
+    expect(content).toContain("export const adminPolicy: PolicySpec = policySpec('admin_policy');");
     expect(content).toContain('return policyPermits(adminPolicy, actor, context);');
-    expect(content).toContain(' *   - actor.role in [admin]');
     expect(content).not.toContain('void actor');
     expect(content).not.toContain('TODO');
   });
 
-  it('embeds the policy spec verbatim so the runtime evaluates exactly what the YAML says', () => {
+  it('freezes no policy data, so YAML edits take effect on the next build', () => {
     const policy = {
       name: 'no_banned',
       description: 'Banned users are blocked',
@@ -231,9 +240,9 @@ describe('generatePolicyImpl', () => {
       effect: 'deny' as const,
     };
     const content = generatePolicyImpl(policy);
-    const literal = /export const noBannedPolicy: PolicySpec = (\{[\s\S]*?\n\});/.exec(content)?.[1];
-    expect(JSON.parse(literal ?? 'null')).toEqual(policy);
-    expect(content).toContain('Returns false (deny) when every condition holds, true otherwise.');
+    expect(content).not.toMatch(/has_role|"banned"|'banned'|conditions|effect: /);
+    // The same file for an edited policy of the same name
+    expect(generatePolicyImpl({ ...policy, effect: 'allow', conditions: [] })).toBe(content);
   });
 });
 
@@ -296,7 +305,6 @@ describe('generateServiceImpl', () => {
 });
 
 describe('generateCapabilityImpl id handling at runtime', () => {
-  const CORE_ENTRY = resolve(__dirname, '../../src/index.ts');
   let dir: string;
 
   beforeEach(async () => {
@@ -318,7 +326,7 @@ describe('generateCapabilityImpl id handling at runtime', () => {
     calls: Array<[string, string, unknown?]>;
   }
 
-  /** Writes the generated handler to disk with `@sysmara/core` pointing at src, then imports it. */
+  /** Writes the generated app (handler + wiring) with `@sysmara/core` pointing at src, then imports the handler. */
   async function loadHandler(name: string): Promise<LoadedHandler> {
     const cap: CapabilitySpec = {
       name, description: name, module: 'content', entities: ['post'],
@@ -332,10 +340,9 @@ describe('generateCapabilityImpl id handling at runtime', () => {
         { name: 'status', type: 'string', required: false },
       ],
     };
-    const src = generateCapabilityImpl(cap, makeSpecs({ entities: [post] })).replaceAll("'@sysmara/core'", JSON.stringify(CORE_ENTRY));
-    const file = join(dir, `${name}.ts`);
-    await writeFile(file, src, 'utf-8');
-    const mod = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+    const specs = makeSpecs({ entities: [post], capabilities: [cap] });
+    const appDir = await writeGeneratedApp(dir, specs);
+    const mod = (await import(pathToFileURL(join(appDir, 'capabilities', `${name}.ts`)).href)) as Record<string, unknown>;
     const calls: Array<[string, string, unknown?]> = [];
     const repo: FakeRepo = {
       findById: async (id) => { calls.push(['findById', id]); return { id }; },
@@ -434,7 +441,9 @@ describe('generated literals are escaped', () => {
     if (!mod) throw new Error('no module');
     const src = generateServiceImpl(mod, specs);
     expect(syntaxErrors(src)).toEqual([]);
-    expect(src).toContain('{ "review-state": "it\'s approved" }');
+    expect(src).toContain('return repo.update(id, transitionUpdate(approvePostWiring));');
+    // the transition itself is in the wiring, escaped by the wiring compiler
+    expect(capabilityWiring(must(specs.capabilities[0], 'capability'), specs).transition).toEqual({ field: 'review-state', to: "it's approved" });
   });
 
   it('service classes apply the capability write plans', () => {
@@ -457,9 +466,9 @@ describe('generated literals are escaped', () => {
     if (!mod) throw new Error('no module');
     const src = generateServiceImpl(mod, specs);
     expect(syntaxErrors(src)).toEqual([]);
-    expect(src).toContain('validateRequiredInputs(["title"], input);');
-    expect(src).toContain('pickWritableInput(input, {"entity":"post","writable":["title"]');
-    expect(src).toContain('pickWritableInput(data, {"entity":"post","writable":["title"]');
+    expect(src).toContain('validateRequiredInputs(createPostWiring.requiredInputs, input);');
+    expect(src).toContain('pickWritableInput(input, createPostWiring.createPlan)');
+    expect(src).toContain('pickWritableInput(data, updatePostWiring.updatePlan)');
     expect(src).not.toContain('repo.create(input as');
   });
 });

@@ -3,7 +3,7 @@
  *
  * Four modules consume capability semantics resolved by
  * model/capability-semantics.ts (`resolveCapability`):
- *   - generators/server-entry.ts  (route in the generated server.ts)
+ *   - compiler/wiring-compiler.ts (route table generated into app/generated/wiring)
  *   - cli/commands/start.ts       (route registered by `sysmara start` + handler operation)
  *   - scaffold/generators-impl.ts (operation of the implement-mode handler)
  *   - sysmara-orm/orm.ts          (operation logged by `SysmaraORM.capability()`)
@@ -15,7 +15,9 @@ import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateServerEntry } from '../../src/generators/server-entry.js';
+import { compileWiring } from '../../src/compiler/wiring-compiler.js';
+import { capabilityWiring } from '../../src/model/wiring.js';
+import type { CapabilityWiring } from '../../src/model/wiring.js';
 import { generateCapabilityImpl } from '../../src/scaffold/generators-impl.js';
 import { commandStart } from '../../src/cli/commands/start.js';
 import { createCapabilityHandler } from '../../src/runtime/auto-handlers.js';
@@ -165,19 +167,31 @@ function makeConfig(overrides: Partial<SysmaraConfig> = {}): SysmaraConfig {
   };
 }
 
-/** Classifies an implement-mode handler by the operation comment it emits. */
-function implOperation(source: string): string {
-  const status = /Status transition: set \w+\.status to '(\w+)'/.exec(source);
-  if (status) return `status:${status[1] ?? ''}`;
-  if (/throw new NotImplementedError/.test(source)) return 'custom';
-  if (/\/\/ Create association record/.test(source)) return 'associate';
-  if (/\/\/ Remove association record/.test(source)) return 'dissociate';
-  if (/\/\/ Create \w+ using ORM/.test(source)) return 'create';
-  if (/\/\/ Find \w+ by ID/.test(source)) return 'read';
-  if (/\/\/ List \w+ records/.test(source)) return 'list';
-  if (/\/\/ Update \w+/.test(source)) return 'update';
-  if (/\/\/ Delete \w+/.test(source)) return 'delete';
+/**
+ * Classifies an implement-mode handler by the runtime helpers its body calls;
+ * a transition's target value is the one in its generated wiring.
+ */
+function implOperation(source: string, wiring: CapabilityWiring): string {
+  if (source.includes('transitionUpdate(wiring)')) return `status:${wiring.transition?.to ?? ''}`;
+  if (source.includes('throw new NotImplementedError')) return 'custom';
+  if (source.includes('pickAssociationInput(ctx, wiring.associationPlan)')) return 'associate';
+  if (source.includes('resolveDissociationId(ctx, wiring.associationPlan')) return 'dissociate';
+  if (source.includes('pickWritableInput(input, wiring.createPlan)')) return 'create';
+  if (source.includes('const { record: result } = await authorizeRecord(')) return 'read';
+  if (source.includes('parseListQuery(ctx.query, wiring.listPlan)')) return 'list';
+  if (source.includes('pickWritableInput(ctx.body, wiring.updatePlan)')) return 'update';
+  if (source.includes('await repo.delete(id);')) return 'delete';
   return 'unknown';
+}
+
+/** The generated route table (`wiring/index.ts`), parsed from its source: capability → `METHOD /path`. */
+function generatedRouteTable(specs: SystemSpecs): Map<string, string> {
+  const index = compileWiring(specs).find((f) => f.path === 'wiring/index.ts')?.content ?? '';
+  const routes = new Map<string, string>();
+  for (const m of index.matchAll(/"capability": "([^"]+)",\n\s+"method": "(\w+)",\n\s+"path": "([^"]+)",/g)) {
+    routes.set(m[1] ?? '', `${m[2] ?? ''} ${m[3] ?? ''}`);
+  }
+  return routes;
 }
 
 /** Runs a `createCapabilityHandler` handler against a recording fake ORM. */
@@ -231,11 +245,7 @@ let startRoutes: Map<string, string>;
 let orm: SysmaraORM;
 
 beforeAll(async () => {
-  const entry = generateServerEntry(specs).content;
-  serverEntryRoutes = new Map();
-  for (const m of entry.matchAll(/^ {2}server\.(\w+)\('([^']+)', '([^']+)', handle\w+\);$/gm)) {
-    serverEntryRoutes.set(m[3] ?? '', `${(m[1] ?? '').toUpperCase()} ${m[2] ?? ''}`);
-  }
+  serverEntryRoutes = generatedRouteTable(specs);
 
   dir = await mkdtemp(join(tmpdir(), 'sysmara-conventions-'));
   await mkdir(join(dir, 'system'));
@@ -269,7 +279,7 @@ describe('capability conventions (per-module behaviour)', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it.each(CONVENTIONS)('generateServerEntry routes %s to %s', (name, route) => {
+  it.each(CONVENTIONS)('the generated route table routes %s to %s', (name, route) => {
     expect(serverEntryRoutes.get(name)).toBe(route);
   });
 
@@ -288,7 +298,8 @@ describe('capability conventions (per-module behaviour)', () => {
   });
 
   it.each(CONVENTIONS)('generateCapabilityImpl for %s emits the expected operation', (name, _se, _st, _calls, implOp) => {
-    expect(implOperation(generateCapabilityImpl(makeCapability(name), specs))).toBe(implOp);
+    const cap = makeCapability(name);
+    expect(implOperation(generateCapabilityImpl(cap, specs), capabilityWiring(cap, specs))).toBe(implOp);
   });
 
   it.each(CONVENTIONS.filter((row) => row[5] !== 'throws'))(
@@ -337,7 +348,7 @@ describe('capability conventions (per-module behaviour)', () => {
 });
 
 describe('capability conventions (agreement between modules)', () => {
-  it('commandStart registers the same route as generateServerEntry for every capability', () => {
+  it('commandStart registers the same route as the generated route table for every capability', () => {
     for (const [name] of CONVENTIONS) {
       expect(startRoutes.get(name), name).toBe(serverEntryRoutes.get(name));
     }
@@ -350,7 +361,7 @@ describe('capability conventions (agreement between modules)', () => {
     }
   });
 
-  it('every PATCH /:id/<verb> route in server-entry is backed by a status-transition handler', () => {
+  it('every PATCH /:id/<verb> route in the generated route table is backed by a status-transition handler', () => {
     for (const [name, route, , , implOp] of CONVENTIONS) {
       if (/^PATCH \/\w+\/:id\/\w+$/.test(route)) {
         expect(implOp, name).toMatch(/^status:/);

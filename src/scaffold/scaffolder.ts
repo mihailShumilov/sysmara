@@ -5,6 +5,8 @@
  */
 
 import type { SystemSpecs } from '../types/index.js';
+import { readPackageVersion } from '../shared/package-version.js';
+import { stampScaffold } from '../shared/scaffold-stamp.js';
 import {
   generateEntityStub,
   generateCapabilityStub,
@@ -46,14 +48,19 @@ export interface ScaffoldOutput {
  * Options for scaffold generation.
  *
  * @property implement - When true, generate working implementations instead of TODO stubs.
+ * @property version - The `@sysmara/core` version recorded in each file's
+ *   `// Scaffolded-By:` stamp (defaults to the installed package's version).
  */
 export interface ScaffoldOptions {
   implement?: boolean;
+  version?: string;
 }
 
 /**
  * Generates starter TypeScript implementation files for all entities, capabilities,
  * policies, invariants, and module services defined in the system specs.
+ * Every file carries a `// Scaffolded-By: @sysmara/core@<version>` stamp
+ * (see shared/scaffold-stamp), checked by `sysmara doctor` (AX505).
  *
  * @param specs - The parsed system specifications.
  * @param options - Generation options. When `implement` is true, generates real logic.
@@ -109,5 +116,6 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
     });
   }
 
-  return { files };
+  const version = options.version ?? readPackageVersion();
+  return { files: files.map((file) => ({ ...file, content: stampScaffold(file.content, version) })) };
 }

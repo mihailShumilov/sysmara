@@ -3,48 +3,27 @@
  * Per-operation handler-body emitters for implement-mode capability handlers
  * ({@link generateCapabilityImpl} in `./generators-impl`). One entry per
  * {@link CapabilityOperation}; the record type makes the table exhaustive.
+ *
+ * Bodies contain no spec data: every route, policy, plan, default and
+ * projection is read from the capability's generated wiring
+ * (`app/generated/wiring/capabilities/<name>.ts`, imported as `wiring`), so a
+ * spec change takes effect on the next `sysmara build` without editing the
+ * handler. The body shape depends only on the operation.
  */
 
-import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
-import type { AssociationWritePlan, ListQueryPlan, WritePlan } from '../model/capability-plans.js';
-import { toPascalCase, tsPropertyKey, tsStringLiteral } from '../shared/naming.js';
-
-/** Runtime helpers that load the target record and enforce policies against it. */
-export type AuthorizeHelper = 'authorizeRecord' | 'authorizeOptionalRecord';
+import type { CapabilityOperation } from '../types/index.js';
 
 /** Everything an emitter needs to render a handler body. */
 export interface HandlerBodyContext {
   capabilityName: string;
   /** PascalCase capability name (prefix of the generated Input/Output types). */
   pascal: string;
-  /** The entity the handler targets (the owner for associations). */
-  primaryEntity: string;
-  entityPascal: string;
-  /** The entity whose rows associate/dissociate write (the link entity). */
-  associationEntity: string;
-  /** Up-front `enforcePolicies(...)` call, or '' when the capability has no policies. */
-  policyCode: string;
+  /** The record type of the target entity (the owner for associations). */
+  entityType: string;
+  /** The record type of the link entity associate/dissociate write. */
+  linkType: string;
   /** Invariant checks for writes, or ''. */
   invariantCode: string;
-  /** Create defaults for required entity fields (see `createDefaults` in runtime/auto-handlers). */
-  createDefaults: Record<string, unknown>;
-  /** Names of the capability's required inputs (checked by `validateRequiredInputs` on create). */
-  requiredInputs: readonly string[];
-  /** Fields a create may write (see `capabilityWritePlan` in runtime/auto-handlers). */
-  createPlan: WritePlan;
-  /** Fields an update may write (never `id`). */
-  updatePlan: WritePlan;
-  /** Fields an associate may write into the link entity (see `associationWritePlan`). */
-  associationPlan: AssociationWritePlan;
-  /** Query parameters a list accepts (see `listQueryPlan`). */
-  listPlan: ListQueryPlan;
-  /** Fields responses are limited to (see `outputProjection`), or `null` for whole records. */
-  outputFields: string[] | null;
-  /** Comment line preceding record-targeting bodies. */
-  targetComment: string;
-  transition?: CapabilityTransition;
-  /** Renders the `authorize*(...)` call against the repository in `repoVar`. */
-  authorizeCall(fn: AuthorizeHelper, repoVar: string): string;
 }
 
 /**
@@ -54,154 +33,133 @@ export interface HandlerBodyContext {
  * (e.g. delete and dissociate both return `{ success: true, deleted: <id> }`).
  */
 export interface OperationEmitter {
-  /** Authorization helper the body calls; when absent, policies are enforced up front via `policyCode`. */
-  authorize?: AuthorizeHelper;
-  /** Extra `@sysmara/core` value imports the body needs, in import order. */
-  imports?: readonly string[] | ((ctx: HandlerBodyContext) => readonly string[]);
+  /** `@sysmara/core` value imports the body needs, in import order. */
+  imports: readonly string[];
   body(ctx: HandlerBodyContext): string;
 }
 
 /** Operations with an emitter (all of them; `custom` emits a 501 TODO stub). */
 export type EmittedOperation = CapabilityOperation;
 
-/** `expr` limited to the declared output fields (as in sysmara start), or `expr` itself. */
-function projected(c: HandlerBodyContext, expr: string): string {
-  return c.outputFields === null ? expr : `projectOutput(${expr}, ${JSON.stringify(c.outputFields)})`;
+/** The repository of the target entity, as every body declares it. */
+function targetRepo(c: HandlerBodyContext, name = 'repo'): string {
+  return `  const ${name} = orm.repository<${c.entityType}>(wiring.entity, wiring.capability);`;
 }
 
-/** `projectOutput` when the handler projects its response. */
-function projectionImports(c: HandlerBodyContext): string[] {
-  return c.outputFields === null ? [] : ['projectOutput'];
+/** The repository of the link entity (associate/dissociate). */
+function linkRepo(c: HandlerBodyContext): string {
+  return `  const repo = orm.repository<${c.linkType}>(wiring.linkEntity, wiring.capability);`;
 }
 
-/**
- * The required-input check a create body starts with (after policies, so a
- * 403 wins over a 400), or '' when the capability has no required inputs.
- */
-function requiredInputsCode(required: readonly string[]): string {
-  if (required.length === 0) return '';
-  const names = required.map((name) => JSON.stringify(name)).join(', ');
-  return `  // Reject a request that omits a required input (400), exactly as sysmara start does
-  validateRequiredInputs([${names}], input);
-
+const POLICIES_UP_FRONT = `  // Policies from the specs (wiring.policies): a matching deny or no matching allow is a 403
+  enforcePolicies(wiring.policies, ctx.actor, policyContextFor(ctx));
 `;
+
+const TARGET_COMMENT = `  // Load the target record and enforce wiring.policies against it (403 before 400/404)
+`;
+
+/** `expr` limited to the declared output fields (`null` in the wiring keeps whole records). */
+function projected(expr: string): string {
+  return `projectOutput(${expr}, wiring.outputFields)`;
 }
 
 /** Handler-body emitters keyed by operation. */
 export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmitter>> = {
   create: {
-    imports: (c) => [
-      ...(c.requiredInputs.length > 0 ? ['validateRequiredInputs', 'pickWritableInput'] : ['pickWritableInput']),
-      ...projectionImports(c),
-    ],
-    body: (c) => `${c.policyCode}${requiredInputsCode(c.requiredInputs)}  // Other required ${c.primaryEntity} fields the request omits get their spec defaults (as in sysmara start)
-  const defaults: Record<string, unknown> = ${JSON.stringify(c.createDefaults)};
-  // Only declared capability inputs are written; keys unknown to the entity and the capability are a 400
-  const data = { ...defaults, ...pickWritableInput(input, ${JSON.stringify(c.createPlan)}) };
+    imports: ['enforcePolicies', 'policyContextFor', 'validateRequiredInputs', 'pickWritableInput', 'projectOutput'],
+    body: (c) => `${POLICIES_UP_FRONT}
+  // A request that omits a required input is a 400, exactly as in sysmara start
+  validateRequiredInputs(wiring.requiredInputs, input);
 
-  // Create ${c.primaryEntity} using ORM repository
-  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const result = await repo.create(data as unknown as Partial<${c.entityPascal}>);
+  // Required entity fields the request omits get their spec defaults; only declared
+  // capability inputs are written, and keys unknown to the entity and the capability are a 400
+  const data = { ...wiring.createDefaults, ...pickWritableInput(input, wiring.createPlan) };
+
+${targetRepo(c)}
+  const result = await repo.create(data as unknown as Partial<${c.entityType}>);
 ${c.invariantCode}
-  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
+  return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
   read: {
-    authorize: 'authorizeRecord',
-    imports: projectionImports,
-    body: (c) => `  // Find ${c.primaryEntity} by ID; policies are enforced against the loaded record (403 before 400/404)
-  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const { record: result } = await ${c.authorizeCall('authorizeRecord', 'repo')};
+    imports: ['authorizeRecord', 'projectOutput'],
+    body: (c) => `${TARGET_COMMENT}${targetRepo(c)}
+  const { record: result } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
+  return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
   list: {
-    imports: (c) => ['parseListQuery', ...projectionImports(c)],
-    body: (c) => `${c.policyCode}  // List ${c.primaryEntity} records (use query params for GET requests)
-  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  // Same query parsing (filters on declared inputs only, pagination, ordering, 400 details) as sysmara start
-  const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, ${JSON.stringify(c.listPlan)});
-  const results = await repo.findMany(filters as Partial<${c.entityPascal}> | undefined, { limit, offset, orderBy, orderDir });
+    imports: ['enforcePolicies', 'policyContextFor', 'parseListQuery', 'projectOutput'],
+    body: (c) => `${POLICIES_UP_FRONT}
+${targetRepo(c)}
+  // Filters (declared inputs only), pagination and ordering, parsed as in sysmara start
+  const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, wiring.listPlan);
+  const results = await repo.findMany(filters as Partial<${c.entityType}> | undefined, { limit, offset, orderBy, orderDir });
 
-  return { items: ${projected(c, 'results')}, count: results.length, limit, offset } as unknown as ${c.pascal}Output;`,
+  return { items: ${projected('results')}, count: results.length, limit, offset } as unknown as ${c.pascal}Output;`,
   },
 
   update: {
-    authorize: 'authorizeRecord',
-    imports: (c) => ['pickWritableInput', ...projectionImports(c)],
-    body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
+    imports: ['authorizeRecord', 'pickWritableInput', 'projectOutput'],
+    body: (c) => `${TARGET_COMMENT}${targetRepo(c)}
+  const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-  // Update ${c.primaryEntity}: only declared inputs (never id) are written, as in sysmara start
-  const data = pickWritableInput(ctx.body, ${JSON.stringify(c.updatePlan)});
-  const result = await repo.update(id, data as Partial<${c.entityPascal}>);
+  // Only declared inputs (never id) are written, as in sysmara start
+  const data = pickWritableInput(ctx.body, wiring.updatePlan);
+  const result = await repo.update(id, data as Partial<${c.entityType}>);
 ${c.invariantCode}
-  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
+  return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
   delete: {
-    authorize: 'authorizeRecord',
-    body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
+    imports: ['authorizeRecord'],
+    body: (c) => `${TARGET_COMMENT}${targetRepo(c)}
+  const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-  // Delete ${c.primaryEntity}
   await repo.delete(id);
 
   return { success: true, deleted: id } as unknown as ${c.pascal}Output;`,
   },
 
   transition: {
-    authorize: 'authorizeRecord',
-    imports: projectionImports,
-    body: (c) => {
-      const transitionField = c.transition?.field ?? 'status';
-      const targetStatus = c.transition?.to ?? 'updated';
-      return `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
+    imports: ['authorizeRecord', 'transitionUpdate', 'projectOutput'],
+    body: (c) => `${TARGET_COMMENT}${targetRepo(c)}
+  const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
-  // Status transition: set ${c.primaryEntity}.${transitionField} to '${targetStatus}'
-  const result = await repo.update(id, { ${tsPropertyKey(transitionField)}: ${JSON.stringify(targetStatus)} } as unknown as Partial<${c.entityPascal}>);
+  // Set only the transitioned field (wiring.transition); other body fields are ignored
+  const result = await repo.update(id, transitionUpdate(wiring) as Partial<${c.entityType}>);
 ${c.invariantCode}
-  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`;
-    },
+  return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
-  // For operations like tag_post — create an association record
+  // E.g. tag_post: create a row of the link entity for the :id owner
   associate: {
-    authorize: 'authorizeOptionalRecord',
-    imports: (c) => ['pickAssociationInput', ...projectionImports(c)],
-    body: (c) => {
-      const assocPascal = toPascalCase(c.associationEntity);
-      return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  await ${c.authorizeCall('authorizeOptionalRecord', 'target')};
+    imports: ['authorizeOptionalRecord', 'pickAssociationInput', 'projectOutput'],
+    body: (c) => `${TARGET_COMMENT}${targetRepo(c, 'target')}
+  await authorizeOptionalRecord(wiring.policies, ctx, (recordId) => target.findById(recordId), wiring);
 
-  // Create association record in ${c.associationEntity}: only declared inputs are written and
-  // the owner foreign key comes from the route :id, never the body (as in sysmara start)
-  const data = pickAssociationInput(ctx, ${JSON.stringify(c.associationPlan)});
-  const repo = orm.repository<${assocPascal}>(${tsStringLiteral(c.associationEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const result = await repo.create(data as unknown as Partial<${assocPascal}>);
+  // Only declared inputs are written; the owner foreign key comes from the route :id,
+  // never the body (as in sysmara start)
+  const data = pickAssociationInput(ctx, wiring.associationPlan);
+${linkRepo(c)}
+  const result = await repo.create(data as unknown as Partial<${c.linkType}>);
 
-  return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`;
-    },
+  return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
   dissociate: {
-    authorize: 'authorizeOptionalRecord',
-    imports: ['resolveDissociationId'],
-    body: (c) => {
-      const assocPascal = toPascalCase(c.associationEntity);
-      return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
-  await ${c.authorizeCall('authorizeOptionalRecord', 'target')};
+    imports: ['authorizeOptionalRecord', 'resolveDissociationId'],
+    body: (c) => `${TARGET_COMMENT}${targetRepo(c, 'target')}
+  await authorizeOptionalRecord(wiring.policies, ctx, (recordId) => target.findById(recordId), wiring);
 
-  // Remove association record from ${c.associationEntity} named by the body id; it must
-  // belong to the :id ${c.primaryEntity} (else 404), exactly as in sysmara start
-  const repo = orm.repository<${assocPascal}>(${tsStringLiteral(c.associationEntity)}, ${tsStringLiteral(c.capabilityName)});
-  const id = await resolveDissociationId(ctx, ${JSON.stringify(c.associationPlan)}, (recordId) => repo.findById(recordId));
+  // Remove the link row named by the body id; it must belong to the :id owner (else 404),
+  // exactly as in sysmara start
+${linkRepo(c)}
+  const id = await resolveDissociationId(ctx, wiring.associationPlan, (recordId) => repo.findById(recordId));
   await repo.delete(id);
 
-  return { success: true, deleted: id } as unknown as ${c.pascal}Output;`;
-    },
+  return { success: true, deleted: id } as unknown as ${c.pascal}Output;`,
   },
 
   // No verb rule and no declared operation: no generic behaviour to generate
@@ -209,9 +167,10 @@ ${c.invariantCode}
     imports: ['NotImplementedError'],
     body: (c) => `  // TODO: implement ${c.capabilityName}. A custom capability has no generic behaviour, so until
   // this handler is written it answers 501 NOT_IMPLEMENTED, exactly as sysmara start does.
-  // Enforce its policies (enforcePolicies) and limit the response to its declared outputs.
+  // Enforce its policies (enforcePolicies(wiring.policies, ...)) and limit the response to
+  // its declared outputs (projectOutput(result, wiring.outputFields)).
   void input;
   void orm;
-  throw new NotImplementedError(${JSON.stringify(c.capabilityName)});`,
+  throw new NotImplementedError(wiring.capability);`,
   },
 };
