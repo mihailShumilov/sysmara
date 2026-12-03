@@ -569,13 +569,75 @@ function compareSqlValues(a: unknown, b: unknown): number {
   return 0;
 }
 
+/** A `FOREIGN KEY (column) REFERENCES refTable (refColumn)` constraint of `table`. */
+interface ForeignKey {
+  table: string;
+  column: string;
+  refTable: string;
+  refColumn: string;
+}
+
+/** `CREATE TABLE [IF NOT EXISTS] "name"` — group 1 is the table name. */
+const CREATE_TABLE_PATTERN = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?(\w+)["`]?/gi;
+
+/** `FOREIGN KEY ("col") REFERENCES "table" ("col")` — groups: column, referenced table, referenced column. */
+const FOREIGN_KEY_PATTERN = /FOREIGN\s+KEY\s*\(\s*["`]?(\w+)["`]?\s*\)\s*REFERENCES\s+["`]?(\w+)["`]?\s*\(\s*["`]?(\w+)["`]?\s*\)/gi;
+
+/**
+ * Parses the FOREIGN KEY constraints declared by the CREATE TABLE statements in `sql`.
+ *
+ * @param sql - A DDL script (e.g. the output of generateSchema)
+ * @returns The constraints, attributed to the table whose statement declares them
+ */
+function parseForeignKeys(sql: string): ForeignKey[] {
+  const starts = [...sql.matchAll(CREATE_TABLE_PATTERN)];
+  const keys: ForeignKey[] = [];
+  starts.forEach((start, i) => {
+    const table = start[1];
+    if (table === undefined) return;
+    const body = sql.slice(start.index, starts[i + 1]?.index ?? sql.length);
+    for (const fk of body.matchAll(FOREIGN_KEY_PATTERN)) {
+      const [, column, refTable, refColumn] = fk;
+      if (column !== undefined && refTable !== undefined && refColumn !== undefined) {
+        keys.push({ table, column, refTable, refColumn });
+      }
+    }
+  });
+  return keys;
+}
+
+/**
+ * The error a real driver raises for a FOREIGN KEY violation, using the
+ * emulated provider's error code so runtime/constraint-errors maps it to 409.
+ */
+function foreignKeyError(provider: DatabaseProvider, referenced: boolean): Error {
+  const code = provider === 'postgresql'
+    ? '23503'
+    : provider === 'mysql'
+      ? (referenced ? 'ER_ROW_IS_REFERENCED_2' : 'ER_NO_REFERENCED_ROW_2')
+      : 'SQLITE_CONSTRAINT_FOREIGNKEY';
+  return Object.assign(new Error('FOREIGN KEY constraint failed'), { code });
+}
+
+/** True when `value` is a non-NULL reference (NULL references are never checked). */
+function isReference(value: unknown): boolean {
+  return value !== null && value !== undefined;
+}
+
 /**
  * In-memory driver for testing and development when no database is available.
  * Stores data in plain JavaScript Maps.
+ *
+ * FOREIGN KEY constraints declared in the DDL passed to {@link exec} are
+ * enforced like SQLite enforces them (no ON DELETE action, i.e. restrict): an
+ * insert or update must reference an existing row, and a referenced row can be
+ * neither deleted nor have its referenced column changed. Violations throw an
+ * error carrying the emulated provider's FK error code.
  */
 export class InMemoryDriver implements DatabaseDriver {
   readonly provider: DatabaseProvider;
   private tables = new Map<string, Row[]>();
+  private foreignKeys: ForeignKey[] = [];
   private connected = false;
   private autoId = 0;
 
@@ -589,6 +651,7 @@ export class InMemoryDriver implements DatabaseDriver {
 
   async disconnect(): Promise<void> {
     this.tables.clear();
+    this.foreignKeys = [];
     this.connected = false;
   }
 
@@ -623,6 +686,45 @@ export class InMemoryDriver implements DatabaseDriver {
       const name = match[1];
       if (name !== undefined && !this.tables.has(name)) {
         this.tables.set(name, []);
+      }
+    }
+    for (const fk of parseForeignKeys(sql)) {
+      const known = this.foreignKeys.some((k) =>
+        k.table === fk.table && k.column === fk.column && k.refTable === fk.refTable && k.refColumn === fk.refColumn);
+      if (!known) this.foreignKeys.push(fk);
+    }
+  }
+
+  /**
+   * Throws unless every non-NULL reference `row` (of `tableName`) holds exists.
+   * `pending` overrides the stored rows of a table (rows as they will be after the write).
+   */
+  private assertReferencesExist(tableName: string, row: Row, pending?: { table: string; rows: Row[] }): void {
+    for (const fk of this.foreignKeys) {
+      if (fk.table !== tableName || !isReference(row[fk.column])) continue;
+      const parents = pending?.table === fk.refTable ? pending.rows : this.tables.get(fk.refTable);
+      // A referenced table the driver has never seen cannot be checked (SQLite would fail on it).
+      if (parents === undefined) continue;
+      if (!parents.some((parent) => parent[fk.refColumn] === row[fk.column])) {
+        throw foreignKeyError(this.provider, false);
+      }
+    }
+  }
+
+  /**
+   * Throws if a row of another (or the same) table still references a value of
+   * `tableName` that is absent from `remaining` (the table's rows after the write;
+   * a self-referencing table is checked against `remaining` itself).
+   */
+  private assertNotReferenced(tableName: string, before: Row[], remaining: Row[]): void {
+    for (const fk of this.foreignKeys) {
+      if (fk.refTable !== tableName) continue;
+      const kept = new Set(remaining.map((row) => row[fk.refColumn]));
+      const removed = new Set(before.map((row) => row[fk.refColumn]).filter((value) => !kept.has(value)));
+      if (removed.size === 0) continue;
+      const children = fk.table === tableName ? remaining : (this.tables.get(fk.table) ?? []);
+      if (children.some((child) => isReference(child[fk.column]) && removed.has(child[fk.column]))) {
+        throw foreignKeyError(this.provider, true);
       }
     }
   }
@@ -758,6 +860,8 @@ export class InMemoryDriver implements DatabaseDriver {
       row.updated_at = new Date().toISOString();
     }
 
+    // A self-reference may point at the row being inserted.
+    this.assertReferencesExist(tableName, row, { table: tableName, rows: [...table, row] });
     table.push(row);
     this.tables.set(tableName, table);
 
@@ -784,6 +888,13 @@ export class InMemoryDriver implements DatabaseDriver {
     }
 
     const matches = this.wherePredicate(parsed[2], sql, params);
+    // Compute the table as it will be, check constraints, then commit (a rejected update changes nothing).
+    const next = table.map((row) => (matches(row) ? { ...row, ...updates } : row));
+    for (const [i, row] of next.entries()) {
+      if (row !== table[i]) this.assertReferencesExist(tableName, row, { table: tableName, rows: next });
+    }
+    this.assertNotReferenced(tableName, table, next);
+
     const updatedRows: Row[] = [];
     for (const row of table) {
       if (matches(row)) {
@@ -808,6 +919,7 @@ export class InMemoryDriver implements DatabaseDriver {
 
     const matches = this.wherePredicate(parsed[1], sql, params);
     const remaining = table.filter((row) => !matches(row));
+    this.assertNotReferenced(tableName, table, remaining);
     this.tables.set(tableName, remaining);
 
     return { rows: [], rowCount: table.length - remaining.length };

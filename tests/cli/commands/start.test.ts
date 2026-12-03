@@ -10,6 +10,7 @@ import { commandStart } from '../../../src/cli/commands/start.js';
 import { scaffoldSpecs } from '../../../src/scaffold/scaffolder.js';
 import { SysmaraORM } from '../../../src/database/adapters/sysmara-orm/orm.js';
 import { SysmaraError } from '../../../src/runtime/errors.js';
+import { constraintViolationError } from '../../../src/runtime/constraint-errors.js';
 import type { SysmaraServer } from '../../../src/runtime/server.js';
 import type { HandlerContext, SysmaraConfig, SystemSpecs } from '../../../src/types/index.js';
 
@@ -353,7 +354,9 @@ describe('auto-wired and generated handlers agree on data effects', () => {
       });
       return 200;
     } catch (err) {
-      if (err instanceof SysmaraError) return err.statusCode;
+      // SysmaraServer maps database constraint errors the same way for generated apps.
+      const known = err instanceof SysmaraError ? err : constraintViolationError(err);
+      if (known) return known.statusCode;
       throw err;
     }
   }
@@ -440,11 +443,27 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     return [fromGenerated, json];
   }
 
+  it('delete of a still-linked post is refused with 409 CONFLICT in both (foreign key)', async () => {
+    await seed();
+    const link = { id: 'pt5', post_id: 'p1', tag_id: 't5' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p1/tag', link)).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/tag', link)).toBe(200);
+
+    expect(await viaGenerated('delete_post', 'DELETE', '/posts/p1', {})).toBe(409);
+    const res = await fetch(`${baseUrl}/posts/p1`, { method: 'DELETE', headers: { 'x-actor-id': 'u1' } });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('CONFLICT');
+  });
+
   it('delete responds with the same body in both: { success: true, deleted: <id> }', async () => {
     await seed();
-    // p4 has no post_tag rows (an earlier case links p1, which a real SQLite FK would refuse to drop).
-    const [fromGenerated, fromStart] = await bothResponses('delete_post', 'DELETE', '/posts/p4', null);
-    expect(fromGenerated).toEqual({ success: true, deleted: 'p4' });
+    // Unlink p1 everywhere first (earlier tests tag it), then both apps drop it.
+    for (const linkId of ['pt5', 'p1']) {
+      await viaGenerated('untag_post', 'POST', '/posts/p1/untag', { id: linkId });
+      await viaStart('POST', '/posts/p1/untag', { id: linkId });
+    }
+    const [fromGenerated, fromStart] = await bothResponses('delete_post', 'DELETE', '/posts/p1', null);
+    expect(fromGenerated).toEqual({ success: true, deleted: 'p1' });
     expect(fromStart).toEqual(fromGenerated);
   });
 

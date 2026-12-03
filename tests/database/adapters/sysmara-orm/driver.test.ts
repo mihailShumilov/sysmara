@@ -310,6 +310,83 @@ describe('InMemoryDriver', () => {
   });
 });
 
+describe('InMemoryDriver foreign keys', () => {
+  const insertUser = 'INSERT INTO "user" ("id", "email") VALUES ($1, $2) RETURNING *';
+  const insertPost = 'INSERT INTO "post" ("id", "user_id") VALUES ($1, $2) RETURNING *';
+
+  /** Runs `sql` and returns the thrown error's code, or 'ok'. */
+  async function outcome(driver: { query(sql: string, params?: unknown[]): Promise<unknown> }, sql: string, params: unknown[]): Promise<string> {
+    try {
+      await driver.query(sql, params);
+      return 'ok';
+    } catch (err) {
+      return String((err as { code?: unknown }).code);
+    }
+  }
+
+  /** The same statements against the in-memory driver and real SQLite, which must agree. */
+  const STEPS: Array<[string, string, unknown[], string]> = [
+    ['insert a parent', insertUser, ['u1', 'a@x'], 'ok'],
+    ['insert a child referencing it', insertPost, ['p1', 'u1'], 'ok'],
+    ['insert a child referencing a missing parent', insertPost, ['p2', 'ghost'], 'SQLITE_CONSTRAINT_FOREIGNKEY'],
+    ['repoint a child at a missing parent', 'UPDATE "post" SET "user_id" = $1 WHERE "id" = $2 RETURNING *', ['ghost', 'p1'], 'SQLITE_CONSTRAINT_FOREIGNKEY'],
+    ['change a referenced parent id', 'UPDATE "user" SET "id" = $1 WHERE "id" = $2 RETURNING *', ['u9', 'u1'], 'SQLITE_CONSTRAINT_FOREIGNKEY'],
+    ['delete a referenced parent', 'DELETE FROM "user" WHERE "id" = $1', ['u1'], 'SQLITE_CONSTRAINT_FOREIGNKEY'],
+    ['delete the child', 'DELETE FROM "post" WHERE "id" = $1', ['p1'], 'ok'],
+    ['delete the now unreferenced parent', 'DELETE FROM "user" WHERE "id" = $1', ['u1'], 'ok'],
+  ];
+
+  it('enforces the FOREIGN KEY constraints of the schema it was given, exactly like SQLite', async () => {
+    const memory = new InMemoryDriver();
+    const sqlite = new SqliteDriver(':memory:');
+    for (const driver of [memory, sqlite]) {
+      await driver.connect();
+      await driver.exec(generateSchema(makeSpecs(), 'sqlite'));
+    }
+    for (const [label, sql, params, expected] of STEPS) {
+      expect(await outcome(sqlite, sql, params), `sqlite: ${label}`).toBe(expected);
+      expect(await outcome(memory, sql, params), `memory: ${label}`).toBe(expected);
+    }
+    // Rejected writes leave no trace
+    expect((await memory.query('SELECT * FROM "post"')).rows).toEqual([]);
+    expect((await memory.query('SELECT * FROM "user"')).rows).toEqual([]);
+    await sqlite.disconnect();
+  });
+
+  it('allows NULL references and tables without a known schema', async () => {
+    const driver = new InMemoryDriver();
+    await driver.connect();
+    await driver.exec(generateSchema(makeSpecs(), 'sqlite'));
+    expect(await outcome(driver, insertPost, ['p1', null], )).toBe('ok');
+    // A table that was never declared has no constraints
+    expect(await outcome(driver, 'INSERT INTO "loose" ("id", "user_id") VALUES ($1, $2)', ['l1', 'ghost'])).toBe('ok');
+  });
+
+  it('allows deleting a self-referencing parent together with its children', async () => {
+    const driver = new InMemoryDriver();
+    await driver.connect();
+    await driver.exec(`CREATE TABLE "node" ("id" TEXT PRIMARY KEY, "kind" TEXT, "parent_id" TEXT,
+      CONSTRAINT fk_node_node FOREIGN KEY ("parent_id") REFERENCES "node" ("id"));`);
+    await driver.query('INSERT INTO "node" ("id", "kind", "parent_id") VALUES ($1, $2, $3)', ['n1', 'tree', null]);
+    await driver.query('INSERT INTO "node" ("id", "kind", "parent_id") VALUES ($1, $2, $3)', ['n2', 'tree', 'n1']);
+    expect(await outcome(driver, 'DELETE FROM "node" WHERE "id" = $1', ['n1'])).toBe('SQLITE_CONSTRAINT_FOREIGNKEY');
+    expect(await outcome(driver, 'DELETE FROM "node" WHERE "kind" = $1', ['tree'])).toBe('ok');
+  });
+
+  it.each([
+    ['postgresql', '23503', '23503'],
+    ['mysql', 'ER_NO_REFERENCED_ROW_2', 'ER_ROW_IS_REFERENCED_2'],
+  ] as const)('reports %s error codes when emulating that provider', async (provider, insertCode, deleteCode) => {
+    const driver = new InMemoryDriver(provider);
+    await driver.connect();
+    await driver.exec(generateSchema(makeSpecs(), provider));
+    expect(await outcome(driver, insertPost, ['p1', 'ghost'])).toBe(insertCode);
+    await driver.query(insertUser, ['u1', 'a@x']);
+    await driver.query(insertPost, ['p1', 'u1']);
+    expect(await outcome(driver, 'DELETE FROM "user" WHERE "id" = $1', ['u1'])).toBe(deleteCode);
+  });
+});
+
 describe('SqliteDriver', () => {
   let driver: SqliteDriver;
 
