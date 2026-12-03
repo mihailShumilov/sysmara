@@ -356,6 +356,8 @@ capabilities:
       - Restores inventory
 
   - name: process_payment
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Process payment for an order
     module: orders
     entities:
@@ -413,6 +415,8 @@ capabilities:
       - stock_must_be_positive
 
   - name: check_stock
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Check current stock availability for a product
     module: inventory
     entities:
@@ -498,6 +502,8 @@ capabilities:
     idempotent: true
 
   - name: send_order_confirmation
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Email the customer an order confirmation with items, totals and payment status
     module: orders
     entities:

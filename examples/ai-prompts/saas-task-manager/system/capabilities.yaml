@@ -414,6 +414,8 @@ capabilities:
       - comment_body_required
 
   - name: send_task_notification
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Notify the task assignee (or the workspace) that a task was created or assigned
     module: tasks
     entities:
@@ -434,6 +436,8 @@ capabilities:
     invariants: []
 
   - name: send_welcome
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Send a welcome message to the members of a newly created workspace
     module: workspaces
     entities:

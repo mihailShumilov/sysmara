@@ -239,6 +239,8 @@ capabilities:
       - subscription_must_have_workspace
 
   - name: upgrade_subscription
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Upgrade a subscription to a higher-tier plan
     module: billing
     entities:
@@ -266,6 +268,8 @@ capabilities:
       - no_duplicate_active_subscription
 
   - name: downgrade_subscription
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Downgrade a subscription to a lower-tier plan
     module: billing
     entities:
@@ -294,6 +298,8 @@ capabilities:
       - cannot_downgrade_with_unpaid_invoices
 
   - name: generate_invoice
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Generate a billing invoice for a subscription period
     module: billing
     entities:
@@ -317,6 +323,10 @@ capabilities:
       - invoice_must_have_subscription
 
   - name: void_invoice
+    operation: transition
+    transition:
+      field: status
+      to: void
     description: Void an existing invoice, marking it as cancelled
     module: billing
     entities:
@@ -410,6 +420,8 @@ capabilities:
       - workspace_must_have_owner
 
   - name: notify_workspace_welcome
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Send a welcome notification to the owner of a newly created workspace
     module: workspaces
     entities:
@@ -430,6 +442,8 @@ capabilities:
     invariants: []
 
   - name: notify_ownership_transferred
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Notify a user that workspace ownership was transferred to or from them
     module: workspaces
     entities:
@@ -458,6 +472,8 @@ capabilities:
     invariants: []
 
   - name: notify_invoice_issued
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Email a newly issued invoice to the workspace owner
     module: billing
     entities:
@@ -479,6 +495,8 @@ capabilities:
       - invoice_must_have_subscription
 
   - name: process_payment
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Charge the payment method on file for an issued invoice and mark it paid
     module: billing
     entities:

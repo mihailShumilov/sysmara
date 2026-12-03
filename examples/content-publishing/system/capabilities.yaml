@@ -284,6 +284,8 @@ capabilities:
     invariants: []
 
   - name: notify_author
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Notify an article's author about a lifecycle change (e.g. archival)
     module: content
     entities:
@@ -465,6 +467,8 @@ capabilities:
     invariants: []
 
   - name: detect_comment_spam
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Run automated spam detection on a new comment and flag likely spam for moderation
     module: engagement
     entities:
@@ -485,6 +489,8 @@ capabilities:
     invariants: []
 
   - name: upload_media
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Upload a media asset and optionally attach it to an article
     module: content
     entities:

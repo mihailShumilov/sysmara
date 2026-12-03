@@ -218,6 +218,10 @@ capabilities:
       - audit_log_entry
 
   - name: escalate_request
+    operation: transition
+    transition:
+      field: status
+      to: escalated
     module: approvals
     description: Escalate a request to a higher authority when current reviewer cannot decide
     entities: [approval_request, approval_step]
@@ -262,6 +266,8 @@ capabilities:
       - deployment_requires_admin_final_approval
 
   - name: advance_approval_request
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     module: approvals
     description: After a step is decided, activate the next pending step or finalize the request when no steps remain
     entities: [approval_request, approval_step]
@@ -280,6 +286,8 @@ capabilities:
       - approval_steps_must_be_sequential
 
   - name: notify_reviewers
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     module: approvals
     description: Notify the reviewers assigned to the currently active approval step
     entities: [approval_request, approval_step]
@@ -298,6 +306,8 @@ capabilities:
 
   # ── Audit Module ───────────────────────────────────────────────────────
   - name: record_audit_entry
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     module: audit
     description: Append an immutable entry to the audit trail
     entities: [audit_log]
@@ -476,6 +486,8 @@ capabilities:
       - audit_log_entry
 
   - name: notify_export_ready
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     module: resources
     description: Send the requester the download link for a completed protected-data export
     entities: [protected_resource]

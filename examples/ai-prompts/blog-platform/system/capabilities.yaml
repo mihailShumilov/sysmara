@@ -632,6 +632,8 @@ capabilities:
       - Notifies admin
 
   - name: notify_editor_review
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Notify editors that a post has been submitted and is awaiting review
     module: content
     entities:
@@ -651,6 +653,8 @@ capabilities:
     invariants: []
 
   - name: notify_new_post
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Notify the editorial team that a new draft post was created
     module: content
     entities:
@@ -670,6 +674,8 @@ capabilities:
     invariants: []
 
   - name: notify_comment_approved
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Notify a commenter that their comment was approved and is now visible
     module: engagement
     entities:

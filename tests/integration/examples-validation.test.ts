@@ -82,6 +82,15 @@ describe('all example projects', () => {
       expect(unevaluable).toEqual([]);
     });
 
+    it('declares an operation for every capability without a verb rule (no AX703)', async () => {
+      const { specs } = await loadExampleSpecs(name);
+      if (!specs) throw new Error(`no specs parsed for ${name}`);
+      const undeclared = runDiagnostics(specs)
+        .diagnostics.filter((d) => d.code === 'AX703')
+        .map((d) => d.source);
+      expect(undeclared).toEqual([]);
+    });
+
     it('builds a graph and compiles capabilities', async () => {
       const { specs } = await loadExampleSpecs(name);
       if (!specs) throw new Error(`no specs parsed for ${name}`);
