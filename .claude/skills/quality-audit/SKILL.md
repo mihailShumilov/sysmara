@@ -43,6 +43,7 @@ Make one backlog item per commit (`refactor: …`, `perf: …`, `chore(lint): �
 - **Two cycle detectors each**: `detectModuleCycles` in `spec/validator.ts` and `boundaries/engine.ts`; `detectCycles` in `safety/zone-validator.ts` and `diagnostics/engine.ts`.
 - **Long functions**: `crossValidate` (about 300 lines), `commandInit` (about 290), `buildSystemGraph` (about 230), `main` in `cli/index.ts` (about 210), `generateChangePlan` (about 200).
 - **God files**: `diagnostics/engine.ts` (780 lines) and `sysmara-orm/driver.ts` (621 lines, four driver classes).
-- **Type escapes**: 14 `as unknown as` and about 31 `!` in `src/`. Lint has 266 errors, 43 of them in `src/`.
+- **Type escapes**: 14 `as unknown as` in `src/`. ESLint is at 0 errors (Wave F, from 213) and gated in CI, so no `!` remain.
+- **Tooling scan (Wave F, via `npx`, not installed)**: madge found no circular imports in `src/`; jscpd found 20 clones, 225 duplicated lines (1.13%); knip reported 1 unused file (`src/shared/index.ts`), 16 unused exports and 19 unused exported types in internal barrels.
 - **Slow dequeue**: `queue.shift()` in the `impact/analyzer.ts` BFS.
 - **Unfinished migrations**: TypeORM migration up/down are still TODO (`database/adapters/typeorm.ts:273,277`).

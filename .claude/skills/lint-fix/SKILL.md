@@ -13,6 +13,10 @@ npx eslint src tests -f json | node -e 'let d="";process.stdin.on("data",c=>d+=c
 ```
 The baseline when this skill was written was 266 errors: 239 `no-non-null-assertion`, 25 `no-unused-vars` and 2 `prefer-const`. 43 of them are in `src/`.
 
+**Status (Wave F): 0 errors, gated.** From 213 (188 `no-non-null-assertion`, 24 `no-unused-vars`, 1 `prefer-const`). `npm run lint` uses `--max-warnings 0` and runs in `ci.yml` and `release.yml`, together with `npm run build`. Keep it at zero: new code must not add `!`.
+
+Test helpers live in `tests/helpers/assert.ts`: `must(x, what?)` returns `x` or throws, and `omit(obj, key)` replaces `const { key: _, ...rest } = obj`. Inside an `expect(...)` whose matcher compares against a concrete value (`toBe('x')`, `toContain('x')`, `toHaveLength(n)`), `x?.prop` is enough, because `undefined` fails the matcher. Use `must()` when the value is passed on, iterated, mutated, or compared with another value that could also be `undefined`.
+
 ## Batches (commit each one separately, and keep tests green after each)
 1. Run `npx eslint --fix src tests`, then `npm run typecheck && npm test`. Commit as `chore(lint): autofix`.
 2. **Unused variables.** Delete them, or prefix intentionally unused parameters with `_`. Commit as `chore(lint): remove unused vars`.
@@ -28,7 +32,9 @@ The baseline when this skill was written was 266 errors: 239 `no-non-null-assert
 4. **`!` in `tests/`.** Use `expect(x).toBeDefined()` and then `x?.…`, or a test helper `must(x)`. Don't disable the rule for tests without the user's approval.
 
 ## Gate it (once it's at zero; config changes go in their own commit)
-- `core/.github/workflows/ci.yml`: add `- run: npm run lint` and `- run: npm run build` after typecheck.
+- Done: `core/.github/workflows/ci.yml` runs `npm run lint` after typecheck and `npm run build` after tests; `release.yml` runs lint before test/build/publish.
+- Done: `tsconfig.json` has `noImplicitOverride`, `noImplicitReturns` and `noFallthroughCasesInSwitch`.
+- Pending user approval (new devDependencies): `knip`, `madge`, `jscpd` as `quality:deadcode`, `quality:cycles` and `quality:dupes` scripts and a CI `quality` job. knip entry points: `src/index.ts`, the subpath barrels (`src/{runtime,spec,graph,compiler,diagnostics}/index.ts`), `src/cli/index.ts` and `tests/**/*.test.ts`; ignore `examples/**` and `benchmarks/**`. jscpd threshold: 1.5 (measured 1.13%).
 - Rules to consider next, one at a time, each going to zero before it's enforced:
   - `@typescript-eslint/switch-exhaustiveness-check` and `no-floating-promises` (these need `parserOptions: { projectService: true }`)
   - `consistent-type-imports`

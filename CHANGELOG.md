@@ -102,6 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Internal: stricter TypeScript and CI gates** (no behaviour change): ESLint is at zero errors (non-null assertions replaced with real narrowing in `src/` and tests), `tsconfig.json` enables `noImplicitOverride`, `noImplicitReturns` and `noFallthroughCasesInSwitch`, `npm run lint` fails on any warning, CI now runs lint and build on every push and pull request, and the release workflow runs lint before publishing
 - **Generated artifacts are ordered by code point**: names whose locale collation differs from code point order now sort differently. Upper case sorts before lower case (`Zeta` before `alpha`), and `_` sorts after digits and capitals. Expect a one-time reordering diff in `.framework/system-graph.json`, `system-map.json` and change plans for such names; after that the order no longer changes between machines
 - **No `-- Generated at:` header in SysMARA ORM SQL**: `schema.sql` and migration scripts no longer record the generation time. Migration file names still carry their timestamp
 - **New runtime exports**: `validateRequiredInputs()`, `requiredInputNames()` and the `CapabilityInputs` type. `createDefaults()` takes an optional second argument, the capability, whose required inputs it leaves out
