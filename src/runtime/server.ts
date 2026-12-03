@@ -8,7 +8,7 @@
 import * as http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ActorContext, HandlerContext, RouteSpec } from '../types/index.js';
-import { Router } from './router.js';
+import { Router, decodeUrlComponent } from './router.js';
 import type { Handler } from './router.js';
 import { PayloadTooLargeError, SysmaraError } from './errors.js';
 import { constraintViolationError } from './constraint-errors.js';
@@ -62,6 +62,7 @@ function defaultActorExtractor(_req: IncomingMessage): Promise<ActorContext> {
  *
  * @param qs - The raw query string (without the leading `?`).
  * @returns A record mapping each decoded key to its decoded value.
+ * @throws BadRequestError (HTTP 400) when a key or value is not valid percent-encoding.
  */
 function parseQueryString(qs: string): Record<string, string> {
   const result: Record<string, string> = {};
@@ -71,10 +72,10 @@ function parseQueryString(qs: string): Record<string, string> {
   for (const pair of qs.split('&')) {
     const eqIndex = pair.indexOf('=');
     if (eqIndex === -1) {
-      result[decodeURIComponent(pair)] = '';
+      result[decodeUrlComponent(pair)] = '';
     } else {
-      const key = decodeURIComponent(pair.slice(0, eqIndex));
-      const value = decodeURIComponent(pair.slice(eqIndex + 1));
+      const key = decodeUrlComponent(pair.slice(0, eqIndex));
+      const value = decodeUrlComponent(pair.slice(eqIndex + 1));
       result[key] = value;
     }
   }
@@ -288,7 +289,16 @@ export class SysmaraServer {
   async start(): Promise<void> {
     return new Promise<void>((resolve) => {
       this.server = http.createServer((req, res) => {
-        void this.handleRequest(req, res);
+        // handleRequest answers every error itself; this is the last line of defence
+        // so a bug in it can never become an unhandled rejection that kills the process.
+        this.handleRequest(req, res).catch((err: unknown) => {
+          this.logger.error('Request pipeline failure', { error: err instanceof Error ? err.message : String(err) });
+          if (!res.headersSent) {
+            sendJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'Internal server error', capability: null } });
+          } else {
+            res.destroy();
+          }
+        });
       });
 
       this.server.listen(this.options.port, this.options.host, () => {
@@ -399,50 +409,31 @@ export class SysmaraServer {
     });
   }
 
+  /**
+   * The request pipeline: URL parsing, routing, body parsing, actor
+   * extraction and the handler, all inside one try block, so any error —
+   * including a malformed URL — becomes a JSON error response.
+   */
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method ?? 'GET').toUpperCase();
     const rawUrl = req.url ?? '/';
-
-    // Parse URL and query string
     const questionIndex = rawUrl.indexOf('?');
     const pathname = questionIndex === -1 ? rawUrl : rawUrl.slice(0, questionIndex);
-    const queryString = questionIndex === -1 ? '' : rawUrl.slice(questionIndex + 1);
-    const query = parseQueryString(queryString);
-
-    this.logger.debug('Incoming request', { method, path: pathname });
-
-    // Match route
-    const result = this.router.match(method, pathname);
-
-    if (!result) {
-      // Check if any route matches the path with a different method
-      const allMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-      // Each probe only scans that method's routes; the request method already missed.
-      const allowedMethods = allMethods.filter((m) => m !== method && this.router.match(m, pathname) !== null);
-
-      if (allowedMethods.length > 0) {
-        sendJson(res, 405, {
-          error: {
-            code: 'METHOD_NOT_ALLOWED',
-            message: `Method ${method} not allowed. Allowed: ${allowedMethods.join(', ')}`,
-            capability: null,
-          },
-        });
-      } else {
-        sendJson(res, 404, {
-          error: {
-            code: 'NOT_FOUND',
-            message: 'Route not found',
-            capability: null,
-          },
-        });
-      }
-      return;
-    }
-
-    const { route, params } = result;
+    let capability: string | null = null;
 
     try {
+      const query = parseQueryString(questionIndex === -1 ? '' : rawUrl.slice(questionIndex + 1));
+      this.logger.debug('Incoming request', { method, path: pathname });
+
+      const result = this.router.match(method, pathname);
+      if (!result) {
+        this.sendRouteMiss(res, method, pathname);
+        return;
+      }
+
+      const { route, params } = result;
+      capability = route.capability;
+
       // Parse body for methods that have one
       let body: unknown = null;
       if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
@@ -455,7 +446,7 @@ export class SysmaraServer {
               error: {
                 code: 'BAD_REQUEST',
                 message: 'Invalid JSON body',
-                capability: route.capability,
+                capability,
               },
             });
             return;
@@ -466,7 +457,6 @@ export class SysmaraServer {
       // Extract actor
       const actor = await this.options.actorExtractor(req);
 
-      // Build handler context
       const ctx: HandlerContext = {
         params,
         query,
@@ -476,45 +466,78 @@ export class SysmaraServer {
         request: { method, path: pathname },
       };
 
-      // Call handler
       const responseData = await route.handler(ctx);
-
       sendJson(res, 200, responseData);
     } catch (err) {
-      if (err instanceof PayloadTooLargeError) {
-        // Stop accepting the oversized upload: close the connection once the 413 is sent.
-        res.setHeader('Connection', 'close');
-        res.once('finish', () => {
-          req.destroy();
-        });
-      }
-      // Database constraint violations (NOT NULL/CHECK → 400, UNIQUE/FK → 409) are client errors.
-      const known = err instanceof SysmaraError ? err : constraintViolationError(err);
-      if (known) {
-        sendJson(res, known.statusCode, {
-          error: {
-            code: known.code,
-            message: known.message,
-            capability: route.capability,
-            ...(known.details ? { details: known.details } : {}),
-          },
-        });
-      } else {
-        const message = err instanceof Error ? err.message : String(err);
-        this.logger.error('Unhandled error', {
-          error: message,
-          method,
-          path: pathname,
-          capability: route.capability,
-        });
-        sendJson(res, 500, {
-          error: {
-            code: 'INTERNAL_ERROR',
-            message: 'Internal server error',
-            capability: route.capability,
-          },
-        });
-      }
+      this.sendError(req, res, err, { method, path: pathname, capability });
     }
+  }
+
+  /** Answers a request no route matched: 405 when another method matches the path, else 404. */
+  private sendRouteMiss(res: ServerResponse, method: string, pathname: string): void {
+    // Each probe only scans that method's routes; the request method already missed.
+    const allowedMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].filter(
+      (m) => m !== method && this.router.match(m, pathname) !== null,
+    );
+    if (allowedMethods.length > 0) {
+      sendJson(res, 405, {
+        error: {
+          code: 'METHOD_NOT_ALLOWED',
+          message: `Method ${method} not allowed. Allowed: ${allowedMethods.join(', ')}`,
+          capability: null,
+        },
+      });
+    } else {
+      sendJson(res, 404, {
+        error: {
+          code: 'NOT_FOUND',
+          message: 'Route not found',
+          capability: null,
+        },
+      });
+    }
+  }
+
+  /** Turns an error thrown anywhere in the pipeline into a JSON error response. */
+  private sendError(
+    req: IncomingMessage,
+    res: ServerResponse,
+    err: unknown,
+    request: { method: string; path: string; capability: string | null },
+  ): void {
+    if (err instanceof PayloadTooLargeError) {
+      // Stop accepting the oversized upload: close the connection once the 413 is sent.
+      res.setHeader('Connection', 'close');
+      res.once('finish', () => {
+        req.destroy();
+      });
+    }
+    if (res.headersSent) {
+      // The response already started (e.g. serialization failed mid-way): just drop the connection.
+      res.destroy();
+      return;
+    }
+    // Database constraint violations (NOT NULL/CHECK → 400, UNIQUE/FK → 409) are client errors.
+    const known = err instanceof SysmaraError ? err : constraintViolationError(err);
+    if (known) {
+      sendJson(res, known.statusCode, {
+        error: {
+          code: known.code,
+          message: known.message,
+          capability: request.capability,
+          ...(known.details ? { details: known.details } : {}),
+        },
+      });
+      return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    this.logger.error('Unhandled error', { error: message, ...request });
+    sendJson(res, 500, {
+      error: {
+        code: 'INTERNAL_ERROR',
+        message: 'Internal server error',
+        capability: request.capability,
+      },
+    });
   }
 }

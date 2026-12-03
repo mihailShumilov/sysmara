@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Router } from '../../src/runtime/router.js';
+import { BadRequestError } from '../../src/runtime/errors.js';
 import type { HandlerContext } from '../../src/types/index.js';
 
 const dummyHandler = async (_ctx: HandlerContext) => ({ ok: true });
@@ -145,13 +146,13 @@ describe('Router', () => {
       expect(capOf(router, 'GET', '/users/1/extra')).toBeNull();
     });
 
-    it('URI-decodes parameters and throws on malformed encoding', () => {
+    it('URI-decodes parameters and throws BadRequestError on malformed encoding', () => {
       const router = new Router();
       router.add('GET', '/files/:name', 'file', dummyHandler);
       router.add('GET', '/static%20path', 'static', dummyHandler);
       expect(router.match('GET', '/files/a%20b')?.params).toEqual({ name: 'a b' });
       expect(capOf(router, 'GET', '/static%20path')).toBe('static');
-      expect(() => router.match('GET', '/files/%E0%A4%A')).toThrow(URIError);
+      expect(() => router.match('GET', '/files/%E0%A4%A')).toThrow(BadRequestError);
     });
 
     it('strips the query string before matching static routes', () => {
@@ -195,5 +196,14 @@ describe('Router', () => {
     for (let i = 0; i < n; i++) router.add('GET', `/r${i}`, `cap${i}`, dummyHandler);
     for (let i = 0; i < n; i++) expect(router.match('GET', `/r${i}`)?.route.capability).toBe(`cap${i}`);
     expect(performance.now() - start).toBeLessThan(1500);
+  });
+});
+
+describe('Router with malformed escapes', () => {
+  it('throws BadRequestError for a parameter that is not valid percent-encoding', () => {
+    const router = new Router();
+    router.add('GET', '/items/:id', 'get_item', async () => null);
+    expect(() => router.match('GET', '/items/%E0%A4%A')).toThrow(BadRequestError);
+    expect(router.match('GET', '/items/a%20b')?.params).toEqual({ id: 'a b' });
   });
 });

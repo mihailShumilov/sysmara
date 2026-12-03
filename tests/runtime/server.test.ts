@@ -356,3 +356,68 @@ describe('SysmaraServer lifecycle', () => {
     expect(process.listeners('SIGTERM')).not.toContain(ours);
   });
 });
+
+describe('SysmaraServer with malformed URLs', () => {
+  let server: SysmaraServer | null = null;
+  const crashes: unknown[] = [];
+  const onCrash = (err: unknown): void => {
+    crashes.push(err);
+  };
+
+  afterEach(async () => {
+    process.off('unhandledRejection', onCrash);
+    crashes.length = 0;
+    if (server) {
+      await server.stop();
+      server = null;
+    }
+  });
+
+  async function startWith(setup: (s: SysmaraServer) => void = () => {}, actorThrows = false): Promise<string> {
+    process.on('unhandledRejection', onCrash);
+    server = new SysmaraServer({
+      port: 0,
+      host: '127.0.0.1',
+      logLevel: 'error',
+      ...(actorThrows ? { actorExtractor: () => Promise.reject(new Error('auth backend down')) } : {}),
+    });
+    setup(server);
+    await server.start();
+    const addr = server.getAddress();
+    if (!addr) throw new Error('no address');
+    return `http://127.0.0.1:${addr.port}`;
+  }
+
+  it.each(['/health?x=%E0%A4%A', '/health?%ZZ=1', '/health?bad%'])(
+    'GET %s answers 400 BAD_REQUEST and the server keeps running',
+    async (path) => {
+      const base = await startWith();
+      const res = await fetch(`${base}${path}`);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('BAD_REQUEST');
+      await new Promise((r) => setTimeout(r, 20));
+      expect(crashes).toEqual([]);
+      expect((await fetch(`${base}/health`)).status).toBe(200);
+    },
+  );
+
+  it('a malformed escape in a path parameter answers 400 BAD_REQUEST', async () => {
+    const handler = vi.fn(async () => ({ ok: true }));
+    const base = await startWith((s) => s.get('/items/:id', 'get_item', handler));
+    const res = await fetch(`${base}/items/%E0%A4%A`);
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: { code: string; capability: unknown } };
+    expect(json.error.code).toBe('BAD_REQUEST');
+    expect(handler).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(crashes).toEqual([]);
+  });
+
+  it('a failing actor extractor answers 500 instead of crashing', async () => {
+    const base = await startWith(() => {}, true);
+    const res = await fetch(`${base}/health`);
+    expect(res.status).toBe(500);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(crashes).toEqual([]);
+  });
+});

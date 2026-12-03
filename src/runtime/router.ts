@@ -6,6 +6,22 @@
  */
 
 import type { HandlerContext } from '../types/index.js';
+import { BadRequestError } from './errors.js';
+
+/**
+ * Percent-decodes one URL component (a path parameter, query key or value).
+ *
+ * @param value - The raw component.
+ * @returns The decoded text.
+ * @throws BadRequestError (HTTP 400) when the component is not valid percent-encoding (e.g. `%E0%A4%A`).
+ */
+export function decodeUrlComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new BadRequestError('Malformed URL: invalid percent-encoding');
+  }
+}
 
 /**
  * An async function that handles a matched HTTP request.
@@ -143,6 +159,7 @@ export class Router {
    * Finds the first route matching the given HTTP method and URL path.
    * Query strings are stripped before matching. Path parameters are extracted and URI-decoded.
    *
+   * @throws BadRequestError (HTTP 400) when a matched path parameter is not valid percent-encoding.
    * @param method - HTTP method (case-insensitive).
    * @param url - Request URL path, optionally including a query string.
    * @returns The matched route and extracted path parameters, or `null` if no route matches.
@@ -166,7 +183,7 @@ export class Router {
           const name = route.paramNames[i];
           const value = m[i + 1];
           if (name !== undefined && value !== undefined) {
-            params[name] = decodeURIComponent(value);
+            params[name] = decodeUrlComponent(value);
           }
         }
         return { route, params };
