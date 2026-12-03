@@ -13,7 +13,7 @@ import { scaffoldSpecs } from '../../src/scaffold/scaffolder.js';
 import { scalingRatio, LINEAR_SCALING_BOUND } from '../helpers/scaling.js';
 import { syntheticSpecs } from '../helpers/synthetic-specs.js';
 
-describe('complexity guards (t(4n) / t(n), best of 3)', () => {
+describe('complexity guards (t(4n) / t(n), best of 5 interleaved)', () => {
   it('buildWiring is linear (association resolution uses one entity index)', () => {
     const ratio = scalingRatio((n) => {
       const specs = syntheticSpecs(n);
