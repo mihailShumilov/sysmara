@@ -163,7 +163,9 @@ export class SysmaraORM {
   /**
    * Executes a capability as a database operation. Resolves the capability
    * from specs, validates the input against the capability contract, and
-   * routes to the appropriate entity operation.
+   * routes to the appropriate entity operation. Results match the capability
+   * handlers: a status transition sets only its field (other input fields are
+   * ignored), and delete/dissociate return `{ success: true, deleted: <id> }`.
    *
    * @param name - The capability name to execute
    * @param input - The input data matching the capability's input contract
@@ -222,19 +224,21 @@ export class SysmaraORM {
         break;
       }
       case 'transition': {
-        const { id, ...data } = input;
+        // Like the capability handlers, a transition sets only its field; other input fields are ignored.
         const transition = resolved.transition ?? { field: 'status', to: 'updated' };
-        result = await repo.update(id as string, { ...data, [transition.field]: transition.to });
+        result = await repo.update(input.id as string, { [transition.field]: transition.to });
         break;
       }
       case 'delete': {
-        await repo.delete(input.id as string);
-        result = { success: true };
+        const id = input.id as string;
+        await repo.delete(id);
+        result = { success: true, deleted: id };
         break;
       }
       case 'dissociate': {
-        await assocRepo().delete(input.id as string);
-        result = { success: true };
+        const id = input.id as string;
+        await assocRepo().delete(id);
+        result = { success: true, deleted: id };
         break;
       }
     }

@@ -156,7 +156,7 @@ describe('SysmaraORM.repository and capability()', () => {
     expect(created).toMatchObject({ id: 't1', title: 'a' });
     expect(await orm.capability('get_todo', { id: 't1' })).toMatchObject({ title: 'a' });
     expect(await orm.capability('update_todo', { id: 't1', title: 'b' })).toMatchObject({ title: 'b' });
-    expect(await orm.capability('delete_todo', { id: 't1' })).toEqual({ success: true });
+    expect(await orm.capability('delete_todo', { id: 't1' })).toEqual({ success: true, deleted: 't1' });
     expect(await orm.capability('get_todo', { id: 't1' })).toBeNull();
   });
 
@@ -175,5 +175,58 @@ describe('SysmaraORM.repository and capability()', () => {
     ]);
     expect(log[1]?.sql_template).toBe('-- capability: create_todo → entity: todo');
     expect(log[1]?.affected_fields).toEqual(['title']);
+  });
+});
+
+describe('SysmaraORM.capability() agrees with the capability handlers', () => {
+  let orm: SysmaraORM;
+  const specs = makeSpecs({
+    entities: [
+      {
+        name: 'todo', description: 'x', module: 'tasks',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'title', type: 'string', required: true },
+          { name: 'status', type: 'string', required: false },
+        ],
+      },
+      {
+        name: 'todo_tag', description: 'x', module: 'tasks',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'todo_id', type: 'string', required: false },
+          { name: 'tag', type: 'string', required: false },
+        ],
+      },
+    ],
+    capabilities: [
+      makeCapability('create_todo'),
+      makeCapability('get_todo'),
+      makeCapability('publish_todo'),
+      makeCapability('tag_todo', { entities: ['todo', 'todo_tag'] }),
+      makeCapability('untag_todo', { entities: ['todo', 'todo_tag'] }),
+    ],
+  });
+
+  beforeEach(async () => {
+    orm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite', connectionString: 'sqlite://:memory:' }, specs);
+    await orm.connect();
+    await orm.applySchema();
+    await orm.capability('create_todo', { id: 't1', title: 'Original', status: 'draft' });
+  });
+
+  afterEach(async () => {
+    await orm.disconnect();
+  });
+
+  it('a transition sets only its field and ignores other input fields', async () => {
+    const result = await orm.capability('publish_todo', { id: 't1', title: 'Sneaky', status: 'draft' });
+    expect(result).toMatchObject({ id: 't1', title: 'Original', status: 'published' });
+    expect(await orm.capability('get_todo', { id: 't1' })).toMatchObject({ title: 'Original', status: 'published' });
+  });
+
+  it('dissociate returns { success: true, deleted: <id> }', async () => {
+    await orm.capability('tag_todo', { id: 'tt1', todo_id: 't1', tag: 'urgent' });
+    expect(await orm.capability('untag_todo', { id: 'tt1' })).toEqual({ success: true, deleted: 'tt1' });
   });
 });

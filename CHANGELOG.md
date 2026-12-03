@@ -92,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`SysmaraORM.capability()` agrees with the capability handlers**: a status transition now sets only the transition field and ignores other input fields (it used to merge them into the update), and delete/dissociate return `{ success: true, deleted: <id> }` instead of `{ success: true }`
 - **Generated delete/dissociate handlers return `deleted`**: newly scaffolded handlers return `{ success: true, deleted: <id> }`. Handlers already in `app/capabilities/` are editable and are not regenerated, so add `deleted: id` by hand if clients need it
 - **ecommerce-api example**: `send_cancellation_notification` no longer declares an `order_id` input. The order comes only from the route `:id` (`POST /orders/:id/cancellation-notification`), so the request body is empty
 - **BREAKING — association routes**: `associate`/`dissociate` capabilities whose first entity is a join entity move from `/<join plural>/:id/<verb>` to `/<owner plural>/:id/<verb>`. Examples: `tag_post` with `[post_tag, post, tag]` → `/posts/:id/tag`, and `invite_member` with `[workspace_member, workspace]` → `/workspaces/:id/invite`. blog-platform's `untag_post` now lists `[post_tag, post, tag]` and routes to `/posts/:id/untag`
