@@ -16,7 +16,8 @@ import type {
   GeneratedFileEntry,
   Diagnostic,
 } from '../types/index.js';
-import { toPascalCase, mapFieldType } from '../scaffold/type-utils.js';
+import { mapFieldType } from '../scaffold/type-utils.js';
+import { toPascalCase } from '../shared/naming.js';
 
 /**
  * The result returned by {@link compileCapabilities}.

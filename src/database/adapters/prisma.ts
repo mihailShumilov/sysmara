@@ -8,30 +8,7 @@
 import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
-
-/**
- * Converts a snake_case or kebab-case name to PascalCase for Prisma model names.
- *
- * @param name - The input name (e.g., "user", "billing_cycle")
- * @returns PascalCase string (e.g., "User", "BillingCycle")
- */
-function toPascalCase(name: string): string {
-  return name
-    .split(/[-_]/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-}
-
-/**
- * Converts a snake_case or kebab-case name to camelCase.
- *
- * @param name - The input name
- * @returns camelCase string
- */
-function toCamelCase(name: string): string {
-  const pascal = toPascalCase(name);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
+import { toPascalCase, toCamelCase, pluralize } from '../../shared/naming.js';
 
 /**
  * Maps a SysMARA field type to a Prisma scalar type.
@@ -136,18 +113,6 @@ function renderPrismaEnum(prismaEnum: PrismaEnum): string {
     return ident === value ? `  ${ident}` : `  ${ident}  @map(${JSON.stringify(value)})`;
   });
   return `enum ${prismaEnum.name} {\n${lines.join('\n')}\n}`;
-}
-
-/**
- * Pluralizes an English noun well enough for relation field names.
- *
- * @param word - The singular word (camelCase)
- * @returns The plural form
- */
-function pluralize(word: string): string {
-  if (/[^aeiou]y$/i.test(word)) return `${word.slice(0, -1)}ies`;
-  if (/(s|x|z|ch|sh)$/i.test(word)) return `${word}es`;
-  return `${word}s`;
 }
 
 /**

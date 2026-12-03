@@ -13,7 +13,8 @@ import type {
   ModuleSpec,
   SystemSpecs,
 } from '../types/index.js';
-import { toPascalCase, toCamelCase, mapFieldType } from './type-utils.js';
+import { mapFieldType } from './type-utils.js';
+import { toPascalCase, toCamelCase } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 
 /**

@@ -8,30 +8,7 @@
 import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
-
-/**
- * Converts a snake_case or kebab-case name to PascalCase.
- *
- * @param name - The input name
- * @returns PascalCase string
- */
-function toPascalCase(name: string): string {
-  return name
-    .split(/[-_]/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-}
-
-/**
- * Converts a snake_case or kebab-case name to camelCase.
- *
- * @param name - The input name
- * @returns camelCase string
- */
-function toCamelCase(name: string): string {
-  const pascal = toPascalCase(name);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
+import { toPascalCase, toCamelCase } from '../../shared/naming.js';
 
 /**
  * Maps a SysMARA field type to a Drizzle column builder call for PostgreSQL.

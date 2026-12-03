@@ -8,18 +8,12 @@ import type { SystemSpecs } from '../types/index.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import type { DatabaseProvider } from '../database/adapter.js';
 import type { AdapterName } from '../database/adapter.js';
+import { toPascalCase } from '../shared/naming.js';
 
 /** A generated text file with a relative path and string content. */
 interface GeneratedTextFile {
   path: string;
   content: string;
-}
-
-function toPascalCase(name: string): string {
-  return name
-    .split(/[_-]/)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join('');
 }
 
 /**

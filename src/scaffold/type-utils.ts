@@ -4,29 +4,7 @@
  * and the scaffold generator to convert spec types to TypeScript.
  */
 
-/**
- * Converts a hyphen- or underscore-delimited string to PascalCase.
- *
- * @param str - The input string (e.g., `"create-order"` or `"create_order"`).
- * @returns The PascalCase version of the string (e.g., `"CreateOrder"`).
- */
-export function toPascalCase(str: string): string {
-  return str
-    .split(/[-_]/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-}
-
-/**
- * Converts a hyphen- or underscore-delimited string to camelCase.
- *
- * @param str - The input string (e.g., `"create-order"` or `"create_order"`).
- * @returns The camelCase version of the string (e.g., `"createOrder"`).
- */
-export function toCamelCase(str: string): string {
-  const pascal = toPascalCase(str);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
+export { toPascalCase, toCamelCase } from '../shared/naming.js';
 
 /**
  * Maps a specification-level type name to its TypeScript equivalent.

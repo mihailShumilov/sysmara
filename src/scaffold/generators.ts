@@ -12,7 +12,8 @@ import type {
   ModuleSpec,
   SystemSpecs,
 } from '../types/index.js';
-import { toPascalCase, toCamelCase, mapFieldType } from './type-utils.js';
+import { mapFieldType } from './type-utils.js';
+import { toPascalCase, toCamelCase } from '../shared/naming.js';
 
 /**
  * Generates a starter TypeScript entity file with an interface, type alias,
