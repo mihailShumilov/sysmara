@@ -33,6 +33,9 @@ export class SysmaraRepository<T> {
   /** Capability invariants that apply to this entity, resolved once per repository. */
   private invariantsChecked: readonly string[];
 
+  /** Boolean-typed columns, whose 1/0 values (SQLite, MySQL) are read back as booleans. */
+  private booleanFields: readonly string[];
+
   /**
    * Creates a new SysmaraRepository.
    *
@@ -57,6 +60,9 @@ export class SysmaraRepository<T> {
       throw new Error(`Entity "${entityName}" not found in system specs.`);
     }
     this.entity = found;
+    this.booleanFields = found.fields
+      .filter((f) => ['boolean', 'bool'].includes(f.type.toLowerCase()))
+      .map((f) => f.name);
     this.queryBuilder = new CapabilityQueryBuilder(specs);
     this.invariantsChecked = invariantsChecked ?? resolveInvariantsChecked(specs, capability, entityName);
   }
@@ -72,7 +78,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? null;
+    const result = this.fromRow(qr.rows[0]) ?? null;
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
     return result;
@@ -92,7 +98,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? null;
+    const result = this.fromRow(qr.rows[0]) ?? null;
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
     return result;
@@ -118,7 +124,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const results = qr.rows as T[];
+    const results = qr.rows.map((row) => this.fromRow(row) as T);
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, results.length);
     return results;
@@ -144,7 +150,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? (row as T);
+    const result = this.fromRow(qr.rows[0] ?? row) as T;
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
     return result;
@@ -168,7 +174,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = qr.rows[0] as T | undefined;
+    const result = this.fromRow(qr.rows[0]);
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
     if (result === undefined) {
@@ -193,6 +199,22 @@ export class SysmaraRepository<T> {
     if (qr.rowCount === 0) {
       throw new NotFoundError(`${this.entityName} "${id}" not found`);
     }
+  }
+
+  /**
+   * Converts a driver row to an entity record: boolean columns stored as
+   * `1`/`0` (SQLite `INTEGER`, MySQL `TINYINT(1)`) become `true`/`false`, so
+   * every provider returns the same values (and policies see booleans).
+   */
+  private fromRow(row: unknown): T | undefined {
+    if (row === undefined || row === null) return undefined;
+    if (this.booleanFields.length === 0 || typeof row !== 'object') return row as T;
+    const record: Record<string, unknown> = { ...(row as Record<string, unknown>) };
+    for (const name of this.booleanFields) {
+      const value = record[name];
+      if (typeof value === 'number' || typeof value === 'bigint') record[name] = Number(value) !== 0;
+    }
+    return record as T;
   }
 
   /** Whether {@link create} fills an absent `id` (string/uuid id fields only). */

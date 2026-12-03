@@ -154,16 +154,35 @@ function isScalar(value: unknown): value is string | number | boolean {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
 
+/**
+ * The truth value of a value that represents a boolean: `true`/`false`, the
+ * numbers `1`/`0` (how SQLite and MySQL store booleans) and the strings
+ * `'true'`/`'false'` (how policy values spell them); `undefined` otherwise.
+ */
+function asBoolean(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (value === 1 || value === 'true') return true;
+  if (value === 0 || value === 'false') return false;
+  return undefined;
+}
+
+/** Scalar equality: by string form, and booleans by truth value (`true` ≡ `1` ≡ `'true'`). */
+function scalarEquals(left: string | number | boolean, right: string | number | boolean): boolean {
+  if (String(left) === String(right)) return true;
+  const truth = asBoolean(left);
+  return truth !== undefined && truth === asBoolean(right);
+}
+
 /** Equality between a resolved field (scalar or role list) and a resolved value. */
 function equals(left: unknown, right: unknown): boolean {
   if (left === undefined || left === null || right === undefined || right === null) return false;
-  if (Array.isArray(left)) return isScalar(right) && left.map(String).includes(String(right));
-  return isScalar(left) && isScalar(right) && String(left) === String(right);
+  if (!isScalar(right)) return false;
+  if (Array.isArray(left)) return left.some((item) => isScalar(item) && scalarEquals(item, right));
+  return isScalar(left) && scalarEquals(left, right);
 }
 
-function inList(left: unknown, values: readonly string[]): boolean {
-  if (Array.isArray(left)) return left.some((item) => values.includes(String(item)));
-  return isScalar(left) && values.includes(String(left));
+function inList(left: unknown, values: readonly unknown[]): boolean {
+  return values.some((value) => equals(left, value));
 }
 
 /**

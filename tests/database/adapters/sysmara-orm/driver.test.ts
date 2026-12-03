@@ -408,6 +408,13 @@ describe('SqliteDriver', () => {
     await expect(fresh.exec('SELECT 1')).rejects.toThrow('SQLite driver not connected');
   });
 
+  it('binds booleans as 1/0 (better-sqlite3 cannot bind booleans)', async () => {
+    await driver.query('INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3)', ['t1', 'a', true]);
+    await driver.query('INSERT INTO "todo" ("id", "title", "rank") VALUES ($1, $2, $3)', ['t2', 'b', false]);
+    const { rows } = await driver.query('SELECT "id", "rank" FROM "todo" WHERE "rank" = $1', [true]);
+    expect(rows).toEqual([{ id: 't1', rank: 1 }]);
+  });
+
   it('returns the inserted row for INSERT ... RETURNING *', async () => {
     const { rows, rowCount } = await driver.query('INSERT INTO "todo" ("id", "title") VALUES ($1, $2) RETURNING *', ['t1', 'a']);
     expect(rowCount).toBe(1);
@@ -594,6 +601,13 @@ describe('MysqlDriver (fake pool)', () => {
     const result = await driver.query('SELECT * FROM "t" WHERE "b" = $2 AND "a" = $1', ['A', 'B']);
     expect(result).toEqual({ rows: [{ id: 1 }], rowCount: 1 });
     expect(fake.calls).toEqual([{ sql: 'SELECT * FROM `t` WHERE `b` = ? AND `a` = ?', params: ['B', 'A'] }]);
+  });
+
+  it('sends booleans as 1/0', async () => {
+    const fake = makeFakePool([[], []]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    await driver.query('SELECT * FROM "t" WHERE "a" = $1 AND "b" = $2', [true, false]);
+    expect(fake.calls[0]?.params).toEqual([1, 0]);
   });
 
   it('reports affectedRows as rowCount for non-array results (e.g. OkPacket)', async () => {

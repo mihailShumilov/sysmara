@@ -70,6 +70,16 @@ function convertPlaceholders(sql: string): string {
 }
 
 /**
+ * Converts parameter values the MySQL/SQLite client libraries cannot bind as
+ * booleans: `true`/`false` become `1`/`0` (better-sqlite3 rejects booleans;
+ * MySQL stores them in `TINYINT(1)` anyway). Reads convert them back — see
+ * the repository, which knows which columns are booleans.
+ */
+function bindableParams(params: unknown[]): unknown[] {
+  return params.map((value) => (typeof value === 'boolean' ? (value ? 1 : 0) : value));
+}
+
+/**
  * Reorders params for MySQL/SQLite when converting from $N placeholders.
  * PostgreSQL $1, $2 can be in any order, so we need to map them correctly.
  */
@@ -295,7 +305,7 @@ export class MysqlDriver implements DatabaseDriver {
   private async run(sql: string, params: unknown[]): Promise<QueryResult & { insertId?: unknown }> {
     const pool = this.pool as { query(sql: string, params: unknown[]): Promise<[unknown, unknown]> };
 
-    const reorderedParams = reorderParams(sql, params);
+    const reorderedParams = bindableParams(reorderParams(sql, params));
     const convertedSql = convertPlaceholders(sql);
     const mysqlSql = toMysqlStatements(convertedSql).join('; ');
 
@@ -463,7 +473,7 @@ export class SqliteDriver implements DatabaseDriver {
     if (!this.db) throw new Error('SQLite driver not connected');
 
     const stmt = this.prepare(convertPlaceholders(sql));
-    const reorderedParams = reorderParams(sql, params);
+    const reorderedParams = bindableParams(reorderParams(sql, params));
 
     // Statements that return data (SELECT, WITH, ... RETURNING) use all();
     // SQLite >= 3.35 executes RETURNING natively.

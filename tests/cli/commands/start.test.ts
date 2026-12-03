@@ -29,6 +29,7 @@ function makeSpecs(): SystemSpecs {
           { name: 'title', type: 'string', required: false },
           { name: 'status', type: 'string', required: true },
           { name: 'author_id', type: 'string', required: false },
+          { name: 'pinned', type: 'boolean', required: false },
         ],
       },
       {
@@ -108,6 +109,11 @@ function makeSpecs(): SystemSpecs {
         ],
       },
       { ...base, name: 'get_comment', description: 'Read a comment', entities: ['comment'], policies: [] },
+      {
+        ...base, name: 'pin_post_flag', description: 'Pin (boolean)', entities: ['post'], policies: ['pinned_frozen'],
+        operation: 'update', route: { method: 'PUT', path: '/posts/:id/pin' },
+        input: [{ name: 'pinned', type: 'boolean', required: false }],
+      },
       // Custom: no verb rule and no declared operation → 501 until implemented
       { ...base, name: 'rebuild_post_index', description: 'Custom', entities: ['post'], policies: [] },
       {
@@ -172,6 +178,14 @@ function makeSpecs(): SystemSpecs {
         capabilities: ['archive_post'],
         conditions: [{ field: 'actor.id', operator: 'is_owner', value: 'author_id' }],
         effect: 'allow',
+      },
+      {
+        name: 'pinned_frozen',
+        description: 'Pinned posts cannot be re-pinned (deny on a boolean column)',
+        actor: 'any',
+        capabilities: ['pin_post_flag'],
+        conditions: [{ field: 'resource.pinned', operator: 'eq', value: 'true' }],
+        effect: 'deny',
       },
       {
         name: 'hidden_posts_invisible',
@@ -850,5 +864,45 @@ describe('custom capabilities, output projection and list filters agree in both 
     const started = await startCall('GET', '/posts?author_id=u1');
     expect(gen).toEqual({ status: 400, value: { code: 'VALIDATION_ERROR', details: { entity: 'post', fields: ['author_id'] } } });
     expect(started).toEqual(gen);
+  });
+});
+
+describe('booleans round-trip and drive policies identically in both apps', () => {
+  it('a boolean written as true reads back as true, and a deny on it fires in both', async () => {
+    const handler = generated.get('pin_post_flag');
+    const create = generated.get('create_post');
+    if (!handler || !create) throw new Error('missing generated handlers');
+    const actor = { id: 'u1', roles: ['editor'], attributes: {} };
+    const call = async (h: (c: HandlerContext) => Promise<unknown>, ctx: Partial<HandlerContext>): Promise<{ status: number; value: unknown }> => {
+      try {
+        return { status: 200, value: await h({ params: {}, query: {}, body: null, actor, capability: 'x', ...ctx }) };
+      } catch (err) {
+        if (err instanceof SysmaraError) return { status: err.statusCode, value: null };
+        throw err;
+      }
+    };
+    const http = async (method: string, path: string, body: unknown): Promise<{ status: number; value: unknown }> => {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: { 'x-actor-id': 'u1', 'x-actor-roles': 'editor', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, value: res.status === 200 ? await res.json() : null };
+    };
+
+    expect((await call(create, { body: { id: 'pin1', title: 'Pin me' } })).status).toBe(200);
+    expect((await http('POST', '/posts', { id: 'pin1', title: 'Pin me' })).status).toBe(200);
+
+    const gen = await call(handler, { params: { id: 'pin1' }, body: { pinned: true } });
+    const started = await http('PUT', '/posts/pin1/pin', { pinned: true });
+    expect(gen.status).toBe(200);
+    // (the in-memory driver of the generated app adds timestamps, so compare the fields that matter)
+    for (const result of [gen, started]) {
+      expect(result).toMatchObject({ status: 200, value: { id: 'pin1', title: 'Pin me', pinned: true } });
+    }
+
+    // pinned is now true: the deny fires in both
+    expect((await call(handler, { params: { id: 'pin1' }, body: { pinned: false } })).status).toBe(403);
+    expect((await http('PUT', '/posts/pin1/pin', { pinned: false })).status).toBe(403);
   });
 });

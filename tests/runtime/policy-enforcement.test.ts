@@ -359,3 +359,36 @@ describe('associationRecordId', () => {
     expect(associationRecordId(ctxWith({}, {}), true)).toBeUndefined();
   });
 });
+
+describe('boolean comparisons', () => {
+  const actor = { id: 'u1', roles: [], attributes: {} };
+  const lockedDeny = (value: string): PolicySpec => ({
+    name: 'locked', description: 'l', actor: 'any', capabilities: [], effect: 'deny',
+    conditions: [{ field: 'resource.locked', operator: 'eq', value }],
+  });
+
+  it.each([true, 1, 'true'])('a boolean column stored as %j equals "true"', (locked) => {
+    expect(() => enforcePolicies([lockedDeny('true')], actor, { resource: { locked } })).toThrow(ForbiddenError);
+  });
+
+  it.each([false, 0, 'false'])('a boolean column stored as %j equals "false" but not "true"', (locked) => {
+    expect(() => enforcePolicies([lockedDeny('true')], actor, { resource: { locked } })).not.toThrow();
+    expect(() => enforcePolicies([lockedDeny('false')], actor, { resource: { locked } })).toThrow(ForbiddenError);
+  });
+
+  it('does not treat other numbers or strings as booleans', () => {
+    expect(() => enforcePolicies([lockedDeny('true')], actor, { resource: { locked: 2 } })).not.toThrow();
+    expect(() => enforcePolicies([lockedDeny('true')], actor, { resource: { locked: '1' } })).not.toThrow();
+    expect(() => enforcePolicies([lockedDeny('true')], actor, { resource: { locked: 'yes' } })).not.toThrow();
+  });
+
+  it('applies to in / neq as well', () => {
+    const inPolicy: PolicySpec = {
+      name: 'p', description: 'p', actor: 'any', capabilities: [], effect: 'deny',
+      conditions: [{ field: 'resource.locked', operator: 'in', value: ['true'] }],
+    };
+    expect(() => enforcePolicies([inPolicy], actor, { resource: { locked: 1 } })).toThrow(ForbiddenError);
+    const neqPolicy: PolicySpec = { ...inPolicy, conditions: [{ field: 'resource.locked', operator: 'neq', value: 'false' }] };
+    expect(() => enforcePolicies([neqPolicy], actor, { resource: { locked: 0 } })).not.toThrow();
+  });
+});

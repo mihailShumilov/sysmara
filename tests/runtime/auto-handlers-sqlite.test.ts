@@ -7,7 +7,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createCapabilityHandler, resolveDissociationId } from '../../src/runtime/auto-handlers.js';
 import type { AssociationWritePlan } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
-import { NotFoundError, NotImplementedError, ValidationError } from '../../src/runtime/errors.js';
+import { ForbiddenError, NotFoundError, NotImplementedError, ValidationError } from '../../src/runtime/errors.js';
+import type { DatabaseDriver, QueryResult } from '../../src/database/adapters/sysmara-orm/driver.js';
 import type { CapabilitySpec, EntitySpec, HandlerContext, PolicySpec, SystemSpecs } from '../../src/types/index.js';
 
 function cap(overrides: Partial<CapabilitySpec> & { name: string }): CapabilitySpec {
@@ -66,12 +67,27 @@ const policies: PolicySpec[] = [
     conditions: [{ field: 'actor.id', operator: 'is_owner', value: 'owner_id' }],
     effect: 'allow',
   },
+  {
+    name: 'not_locked',
+    description: 'Locked workspaces cannot be edited',
+    actor: 'user',
+    capabilities: [],
+    conditions: [{ field: 'resource.locked', operator: 'eq', value: 'true' }],
+    effect: 'deny',
+  },
 ];
 
 const ws = ['workspace', 'workspace_member', 'user'];
 const capabilities: CapabilitySpec[] = [
   cap({ name: 'kick_workspace', entities: ws, input: [{ name: 'id', type: 'string', required: true }], policies: ['workspace_owner'] }),
   cap({ name: 'unlink_workspace', entities: ['workspace'], policies: ['workspace_owner'] }),
+  cap({
+    name: 'update_workspace',
+    entities: ['workspace'],
+    input: [{ name: 'name', type: 'string', required: false }, { name: 'locked', type: 'boolean', required: false }],
+    policies: ['workspace_owner', 'not_locked'],
+  }),
+  cap({ name: 'get_workspace', entities: ['workspace'] }),
   // A custom capability (no CRUD verb) with no policies of its own.
   cap({ name: 'reset_password', entities: ['user'], input: [{ name: 'id', type: 'string', required: true }] }),
   cap({
@@ -226,6 +242,56 @@ describe('list filters are restricted to declared inputs', () => {
     const err = await handler('list_users')(ctx({ query: { order_by: 'password_hash' } })).catch((e: unknown) => e);
     expect(err).toMatchObject({ statusCode: 400, details: { entity: 'user', fields: ['password_hash'] } });
     await expect(handler('list_users')(ctx({ query: { order_by: 'name', order_dir: 'desc' } }))).resolves.toMatchObject({ count: 1 });
+  });
+});
+
+describe('booleans round-trip on SQLite', () => {
+  it('writing locked=true is accepted (not a 500 TypeError) and reads back as a boolean', async () => {
+    const update = handler('update_workspace');
+    await expect(update(ctx({ params: { id: 'wa' }, body: { locked: true }, actor: alice }))).resolves.toMatchObject({ id: 'wa', locked: true });
+    await expect(handler('get_workspace')(ctx({ params: { id: 'wa' } }))).resolves.toMatchObject({ locked: true });
+    await expect(handler('get_workspace')(ctx({ params: { id: 'wb' } }))).resolves.toMatchObject({ locked: null });
+  });
+
+  it('a locked workspace is denied by not_locked', async () => {
+    const update = handler('update_workspace');
+    await update(ctx({ params: { id: 'wa' }, body: { locked: true }, actor: alice }));
+    await expect(update(ctx({ params: { id: 'wa' }, body: { name: 'changed' }, actor: alice }))).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it('false is stored and read back as false and does not trigger the deny', async () => {
+    const update = handler('update_workspace');
+    await expect(update(ctx({ params: { id: 'wa' }, body: { locked: false }, actor: alice }))).resolves.toMatchObject({ locked: false });
+    await expect(update(ctx({ params: { id: 'wa' }, body: { name: 'ok' }, actor: alice }))).resolves.toMatchObject({ name: 'ok' });
+  });
+});
+
+describe('a deny on a boolean column fires on every provider', () => {
+  /** A driver returning the workspace row as the provider's client library reports it. */
+  function providerDriver(provider: DatabaseDriver['provider'], locked: unknown): DatabaseDriver {
+    return {
+      provider,
+      connect: () => Promise.resolve(),
+      disconnect: () => Promise.resolve(),
+      exec: () => Promise.resolve(),
+      isConnected: () => true,
+      query: (): Promise<QueryResult> =>
+        Promise.resolve({ rows: [{ id: 'wa', name: 'A', owner_id: 'alice', locked }], rowCount: 1 }),
+    };
+  }
+
+  // pg returns BOOLEAN as true; mysql2 returns TINYINT(1) as 1; better-sqlite3 returns INTEGER 1
+  it.each([
+    ['postgresql', true],
+    ['mysql', 1],
+    ['sqlite', 1],
+  ] as const)('%s (locked stored as %s)', async (provider, locked) => {
+    const providerOrm = new SysmaraORM({ adapter: 'sysmara-orm', provider }, specs);
+    providerOrm.setDriver(providerDriver(provider, locked));
+    const c = capabilities.find((x) => x.name === 'update_workspace');
+    if (!c) throw new Error('update_workspace');
+    const update = createCapabilityHandler(c, providerOrm, specs);
+    await expect(update(ctx({ params: { id: 'wa' }, body: { name: 'x' }, actor: alice }))).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 
