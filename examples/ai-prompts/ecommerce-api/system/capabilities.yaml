@@ -521,7 +521,8 @@ capabilities:
     description: Email the customer that their order was cancelled and any payment refunded
     module: orders
     # :id is the cancelled order; it is loaded before policies run, so
-    # order_owner_policy can compare the actor with its customer_id.
+    # order_owner_policy can compare the actor with its customer_id. The
+    # route parameter is the only order id, so the body takes no input.
     operation: custom
     route:
       method: POST
@@ -529,11 +530,7 @@ capabilities:
     entities:
       - order
       - customer
-    input:
-      - name: order_id
-        type: uuid
-        required: true
-        description: ID of the cancelled order
+    input: []
     output:
       - name: sent
         type: boolean

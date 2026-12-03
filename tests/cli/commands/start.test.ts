@@ -397,4 +397,50 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', {})).toBe(400);
     expect(await viaStart('POST', '/posts/p1/untag', {})).toBe(400);
   });
+
+  /** Runs one request against both apps and returns both response bodies. */
+  async function bothResponses(
+    name: string,
+    method: string,
+    path: string,
+    body: Record<string, unknown> | null,
+  ): Promise<[unknown, unknown]> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    const id = /^\/\w+\/(\w+)/.exec(path)?.[1];
+    const fromGenerated = await handler({
+      params: id ? { id } : {},
+      query: {},
+      body,
+      actor: { id: 'u1', roles: ['editor'], attributes: {} },
+      capability: name,
+      request: { method, path },
+    });
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'x-actor-id': 'u1', 'x-actor-roles': 'editor', 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const json: unknown = await res.json();
+    expect(res.status, JSON.stringify(json)).toBe(200);
+    return [fromGenerated, json];
+  }
+
+  it('delete responds with the same body in both: { success: true, deleted: <id> }', async () => {
+    await seed();
+    // p4 has no post_tag rows (an earlier case links p1, which a real SQLite FK would refuse to drop).
+    const [fromGenerated, fromStart] = await bothResponses('delete_post', 'DELETE', '/posts/p4', null);
+    expect(fromGenerated).toEqual({ success: true, deleted: 'p4' });
+    expect(fromStart).toEqual(fromGenerated);
+  });
+
+  it('dissociate responds with the same body in both: { success: true, deleted: <id> }', async () => {
+    await seed();
+    const link = { id: 'pt9', post_id: 'p1', tag_id: 't9' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p1/tag', link)).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/tag', link)).toBe(200);
+    const [fromGenerated, fromStart] = await bothResponses('untag_post', 'POST', '/posts/p1/untag', { id: 'pt9' });
+    expect(fromGenerated).toEqual({ success: true, deleted: 'pt9' });
+    expect(fromStart).toEqual(fromGenerated);
+  });
 });

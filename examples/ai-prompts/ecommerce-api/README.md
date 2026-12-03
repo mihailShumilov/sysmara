@@ -65,5 +65,5 @@ From the one-line prompt, SysMARA produced:
 
 Policies are enforced the same way by `sysmara start` and the generated `app/server.ts`: a matching `deny` wins, otherwise at least one listed `allow` must match, and anything undefined fails closed. Callers are identified by the `X-Actor-Id` and `X-Actor-Roles` headers. Ownership policies use `is_owner` against the record the capability targets. That record is loaded by `:id` (or a body `id`) **before** policies are evaluated, so an actor who does not own it gets 403 whether or not it exists.
 
-- `order_owner_policy` (`actor.id is_owner resource.customer_id`) guards `get_order`, `cancel_order` (`PATCH /orders/:id/cancel`) and `send_cancellation_notification` (custom, `POST /orders/:id/cancellation-notification`).
+- `order_owner_policy` (`actor.id is_owner resource.customer_id`) guards `get_order`, `cancel_order` (`PATCH /orders/:id/cancel`) and `send_cancellation_notification` (custom, `POST /orders/:id/cancellation-notification`; the order is identified only by `:id`, so the request body is empty).
 - `customer_owner_policy` (`actor.id is_owner resource.id`) lets customers read only their own profile through `get_customer`.

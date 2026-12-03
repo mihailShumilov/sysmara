@@ -493,7 +493,7 @@ describe('scaffold implement mode: capability handlers', () => {
         // Delete post
         await repo.delete(id);
 
-        return { success: true } as unknown as DeletePostOutput;
+        return { success: true, deleted: id } as unknown as DeletePostOutput;
       }
       "
     `);
@@ -585,7 +585,7 @@ describe('scaffold implement mode: capability handlers', () => {
         }
         await repo.delete(id);
 
-        return { success: true } as unknown as UntagPostOutput;
+        return { success: true, deleted: id } as unknown as UntagPostOutput;
       }
       "
     `);

@@ -34,7 +34,12 @@ export interface HandlerBodyContext {
   authorizeCall(fn: AuthorizeHelper, repoVar: string): string;
 }
 
-/** How one operation kind is emitted. */
+/**
+ * How one operation kind is emitted.
+ *
+ * Response bodies match the auto-wired handlers in `runtime/auto-handlers.ts`
+ * (e.g. delete and dissociate both return `{ success: true, deleted: <id> }`).
+ */
 export interface OperationEmitter {
   /** Authorization helper the body calls; when absent, policies are enforced up front via `policyCode`. */
   authorize?: AuthorizeHelper;
@@ -106,7 +111,7 @@ ${c.invariantCode}
   // Delete ${c.primaryEntity}
   await repo.delete(id);
 
-  return { success: true } as unknown as ${c.pascal}Output;`,
+  return { success: true, deleted: id } as unknown as ${c.pascal}Output;`,
   },
 
   transition: {
@@ -152,7 +157,7 @@ ${c.invariantCode}
   const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
 ${c.resolveIdCode}  await repo.delete(id);
 
-  return { success: true } as unknown as ${c.pascal}Output;`;
+  return { success: true, deleted: id } as unknown as ${c.pascal}Output;`;
     },
   },
 };

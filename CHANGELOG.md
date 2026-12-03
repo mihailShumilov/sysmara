@@ -63,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`is_owner` did not compare against the record**: it now compares the condition `field` (normally `actor.id`) with the owner field named by `value` on the loaded record (`resource.author_id`, or the bare `author_id` as shorthand), and never matches when there is no record or no owner field
 - **`headerActorExtractor` was not exported** although documented as part of the root API; the generated `server.ts` carried its own copy. It is now exported from `@sysmara/core`, the generated server imports it, and it uses the first value of repeated headers, treats an empty `X-Actor-Id` as `anonymous` and drops empty role entries
 - **Flow validation asked for a compensation on every step with `onFailure: compensate`**: `FlowExecutor.validate()` warned, and `BOOTSTRAP.md` said it was required, although that strategy undoes the steps that completed *before* the failing one and the failing step's own compensation never runs. The warning is gone. A `compensation` is the undo action for its own step and runs when a later step fails with `onFailure: compensate`, whatever its own `onFailure` is
+- **Delete responses disagreed**: `sysmara start` answered delete and dissociate with `{ success: true, deleted: <id> }`, but generated implement-mode handlers returned `{ success: true }`. Generated delete and dissociate handlers now return `{ success: true, deleted: <id> }` too. The `sysmara start` parity tests compare these response bodies
 
 ### Added
 
@@ -91,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Generated delete/dissociate handlers return `deleted`**: newly scaffolded handlers return `{ success: true, deleted: <id> }`. Handlers already in `app/capabilities/` are editable and are not regenerated, so add `deleted: id` by hand if clients need it
+- **ecommerce-api example**: `send_cancellation_notification` no longer declares an `order_id` input. The order comes only from the route `:id` (`POST /orders/:id/cancellation-notification`), so the request body is empty
 - **BREAKING — association routes**: `associate`/`dissociate` capabilities whose first entity is a join entity move from `/<join plural>/:id/<verb>` to `/<owner plural>/:id/<verb>`. Examples: `tag_post` with `[post_tag, post, tag]` → `/posts/:id/tag`, and `invite_member` with `[workspace_member, workspace]` → `/workspaces/:id/invite`. blog-platform's `untag_post` now lists `[post_tag, post, tag]` and routes to `/posts/:id/untag`
 - **BREAKING — dissociate needs a body `id`** naming the association row, unless the association entity is the target itself. Status transitions in `sysmara start` ignore body fields other than the transitioned one
 - **Generated project scripts**: `build` also compiles with `tsc`, and `start`/`dev` run `dist/app/server.js`. Existing projects keep their `package.json`, so update the scripts by hand
