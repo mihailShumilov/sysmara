@@ -70,7 +70,9 @@ system map, route handlers, and test scaffolds.
 If there are errors, read the diagnostic output, fix the YAML specs, and
 rebuild. Repeat until `sysmara build` completes with 0 errors.
 For AX701 (two capabilities on the same route), rename one or give it an
-explicit `route`.
+explicit `route`. For AX702 (a policy reads resource.* data that is never
+loaded), read input.*/query.* instead, give the capability a /<plural>/:id/...
+route, or move the field onto the target entity.
 ```
 
 ### Step 5: AI Compiles Route Handlers

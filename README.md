@@ -124,7 +124,17 @@ SysMARA Server
 
 ### Alternative: Build generates a server entry point
 
-`sysmara build` also generates `app/server.ts` — a standalone entry point that imports all scaffolded capability handlers and registers them as routes. You can customize this file and run it directly with `node` or `tsx` for production deployments.
+`sysmara build` also generates `app/server.ts` — a standalone entry point that imports all scaffolded capability handlers and registers them as routes. You can customize it. The generated project compiles it with TypeScript and runs the compiled output, so it works on every supported Node version (>= 20) without a TypeScript loader:
+
+| Script | Runs |
+|---|---|
+| `npm run build` | `sysmara build && tsc -p tsconfig.json` (emits `dist/app/server.js`; generated vitest scaffolds are excluded) |
+| `npm start` | `NODE_ENV=production node dist/app/server.js` |
+| `npm run dev` | `npm run build && node --watch dist/app/server.js` (plus `docker compose up -d` for PostgreSQL/MySQL) |
+| `npm run watch` | `tsc -p tsconfig.json --watch`; run it next to `npm run dev` to recompile on save |
+| `npm run typecheck` | `tsc -p tsconfig.json --noEmit` |
+
+`typescript` and `@types/node` are devDependencies of the generated project, and the generated `Dockerfile` runs the same build and starts `dist/app/server.js`.
 
 ### Run diagnostics
 
@@ -457,9 +467,13 @@ By default they are inferred from the capability name. Prefixes are matched with
 | `update_`, `edit_`, `modify_` | `update` | `PUT /<plural>/:id` |
 | `delete_`, `remove_`, `deactivate_` | `delete` | `DELETE /<plural>/:id` |
 | `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, `unflag_`, `suspend_`, `activate_`, `close_`, `reopen_`, `cancel_`, `verify_`, `complete_`, `assign_`, `block_`, `unblock_`, `ban_`, `unban_`, `lock_`, `unlock_`, `pin_`, `unpin_`, `feature_`, `unfeature_`, `hide_`, `unhide_` | `transition` (sets `status`, e.g. `publish_` → `published`, `submit_*_for_review` → `in_review`) | `PATCH /<plural>/:id/<verb>` |
-| `tag_`, `link_`, `invite_` | `associate` (creates a record in the second entity) | `POST /<plural>/:id/<verb>` |
-| `untag_`, `unlink_`, `kick_` | `dissociate` (deletes from the second entity) | `POST /<plural>/:id/<verb>` |
+| `tag_`, `link_`, `invite_` | `associate` (creates a record in the link entity) | `POST /<owner plural>/:id/<verb>` |
+| `untag_`, `unlink_`, `kick_` | `dissociate` (deletes the link record named by the body `id`) | `POST /<owner plural>/:id/<verb>` |
 | anything else | `custom` | `POST /<name-with-dashes>` |
+
+Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` returns `{ owner, link }`.
+
+A status transition sets only its field (`status` by default). Other body fields are ignored; use an update capability to edit them.
 
 When the name does not say what the capability does, declare it. Explicit fields always override inference:
 
@@ -515,7 +529,18 @@ Condition fields resolve as follows:
 - `input.*`, `params.*`, `query.*` and `request.*` resolve against the request.
 - `action` is the capability name.
 
-String values with one of those prefixes are references, for example `value: actor.id`. `has_role` matches any of the listed roles, and `exists` with `"false"` requires the field to be absent. `resource.*` conditions match only when the caller supplies the resource, so they do not match in auto-wired or scaffolded handlers.
+String values with one of those prefixes are references, for example `value: actor.id`. `has_role` matches any of the listed roles, and `exists` with `"false"` requires the field to be absent.
+
+`resource.*` resolves against the record the capability targets. `read`, `update`, `delete`, `transition`, `associate`, `dissociate` and `custom` capabilities load that record **before** policies run: the row of the first entity (for associations, the owning entity) whose id is the `:id` route parameter, or a body `id` (not for associations). `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403), then missing id (400), then missing record (404), so callers without permission cannot probe which ids exist. Only that row is loaded: `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are never loaded.
+
+**Absent values.** When a condition's field, or a reference in its value, resolves to nothing (`undefined` or `null`), the condition is **false for every operator except `exists: false`**. This includes `neq` and `not_in`. So an `allow` condition on absent data never grants access, and a `deny` condition on absent data never fires. A deny cannot lock everyone out, `super_admin` included, just because the data it inspects was not loaded. An empty string or an empty role list is present, not absent.
+
+**AX702** (warning) reports `resource.*` paths that can never see data:
+- on `create` or `list` capabilities, which load no record;
+- on record capabilities whose route has no `:id` parameter and whose input has no `id` field;
+- relation paths, meaning more than one segment after `resource.`.
+
+It checks condition fields, reference values and bare `is_owner` field names. To fix it, read `input.*`, `query.*` or `actor.*` instead, give the capability a `/<plural>/:id/...` route, or store the value on the target entity itself.
 
 ### Invariant
 
@@ -549,7 +574,7 @@ invariants:
 - Change Plan Protocol with risk classification and impact analysis
 - CLI commands: init, add, validate, build, graph, compile, scaffold, start, doctor, explain, impact, plan, check boundaries, db, flow
 - **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server, and **enforces capability policies** (403 on violation), with the same semantics as generated handlers
-- **Single source of capability semantics** — `resolveCapability()` drives the routes and operations of `sysmara start`, the generated server, the scaffolding and the ORM. Optional explicit `operation`, `route` and `transition` spec fields override name inference, and AX701 catches route collisions
+- **Single source of capability semantics** — `resolveCapability()` drives the routes and operations of `sysmara start`, the generated server, the scaffolding and the ORM. Optional explicit `operation`, `route` and `transition` spec fields override name inference, AX701 catches route collisions, and AX702 catches policy conditions that can never be evaluated
 - **Real database drivers** — PostgreSQL (`pg`), MySQL (`mysql2`), SQLite (`better-sqlite3`), in-memory fallback
 - **Server entry point generation** — `sysmara build` generates `app/server.ts` with all routes wired (including status-transition and association routes)
 - **Proper error mapping** — policy violations return 403, not found returns 404 (including scaffolded read and status-transition handlers), validation returns 400, oversized request bodies return 413 (in both `sysmara start` and generated handlers)

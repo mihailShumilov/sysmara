@@ -162,9 +162,11 @@ The capability name decides the operation and the HTTP route. `sysmara start`, t
 | `update_`, `edit_`, `modify_` | `update` | `PUT /<plural>/:id` |
 | `delete_`, `remove_`, `deactivate_` | `delete` | `DELETE /<plural>/:id` |
 | `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, `unflag_`, `suspend_`, `activate_`, `close_`, `reopen_`, `cancel_`, `verify_`, `complete_`, `assign_`, `block_`, `unblock_`, `ban_`, `unban_`, `lock_`, `unlock_`, `pin_`, `unpin_`, `feature_`, `unfeature_`, `hide_`, `unhide_` | `transition`: sets `status` (`publish_` → `published`, `approve_` → `approved`, `submit_*_for_review` → `in_review`, …) | `PATCH /<plural>/:id/<verb>` |
-| `tag_`, `link_`, `invite_` | `associate`: creates a record in the **second** entity | `POST /<plural>/:id/<verb>` |
-| `untag_`, `unlink_`, `kick_` | `dissociate`: deletes from the second entity | `POST /<plural>/:id/<verb>` |
+| `tag_`, `link_`, `invite_` | `associate`: creates a record in the **link** entity | `POST /<owner plural>/:id/<verb>` |
+| `untag_`, `unlink_`, `kick_` | `dissociate`: deletes the link record named by the body `id` | `POST /<owner plural>/:id/<verb>` |
 | anything else | `custom` | `POST /<name-with-dashes>` |
+
+Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` returns `{ owner, link }`. A status transition sets only its field; other body fields are ignored.
 
 For each entity you typically need:
 ```
@@ -227,6 +229,9 @@ policies:
 - Order: load record → policies (403) → missing id (400) → missing record (404). An actor who is not permitted gets 403 whether or not the record exists. Only a `deny` that depends on the record's own data can reveal to the denied actor that the record exists
 - `create` and `list` have no record: `resource.*` resolves to nothing there. An `allow` on `resource.*` never matches (nobody gets in through it) and a `deny` on `resource.*` never fires. For lists, require the owner filter instead: `query.author_id eq actor.id` only lets callers list with `?author_id=<their id>`, and list handlers filter by query parameters
 - `resource` is the primary entity's own row. Relation paths such as `resource.workspace.owner_id` are not loaded: they resolve to nothing, so an `allow` on them never matches and a `deny` on them never fires. Put the owner field on the entity itself or check it in the handler
+- **Absent values**: a condition whose field or referenced value resolves to nothing is false for every operator except `exists: false`, including `neq` and `not_in`. A deny never fires on data that was not loaded
+- A `custom` capability loads its record only when its route has `:id` (or its input has an `id` field). Give it an explicit route such as `POST /<plural>/:id/<action>`
+- **AX702** (warning) flags every `resource.*` path that can never see data: on create/list capabilities, on routes without `:id` and without an `id` input, and relation paths
 
 ### Step 6: Write Invariant Specs
 
@@ -442,7 +447,7 @@ Before reporting completion, verify:
 - [ ] Module `entities` and `capabilities` lists match what's declared in the spec files
 - [ ] Flow triggers and step actions reference existing capabilities
 - [ ] No two capabilities resolve to the same route (`sysmara diagnose` reports no AX701)
-- [ ] Every non-public capability lists at least one `allow` policy; `resource.*` conditions are only used on capabilities that target an existing record
+- [ ] Every non-public capability lists at least one `allow` policy; `resource.*` conditions are only used on capabilities that target an existing record (`sysmara diagnose` reports no AX702)
 - [ ] Database container starts (`docker compose up -d`) — skip for SQLite
 - [ ] Database schema generated in `app/database/`
 - [ ] Tests pass

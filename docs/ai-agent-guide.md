@@ -70,11 +70,11 @@ Every capability resolves to an **operation** (`create`, `read`, `list`, `update
 | `update_`, `edit_`, `modify_` | `update` | `PUT /<plural>/:id` |
 | `delete_`, `remove_`, `deactivate_` | `delete` | `DELETE /<plural>/:id` |
 | `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `cancel_`, `complete_`, `assign_`, … (28 status verbs) | `transition` (sets `status`) | `PATCH /<plural>/:id/<verb>` |
-| `tag_`, `link_`, `invite_` | `associate` | `POST /<plural>/:id/<verb>` |
-| `untag_`, `unlink_`, `kick_` | `dissociate` | `POST /<plural>/:id/<verb>` |
+| `tag_`, `link_`, `invite_` | `associate` | `POST /<owner plural>/:id/<verb>` |
+| `untag_`, `unlink_`, `kick_` | `dissociate` | `POST /<owner plural>/:id/<verb>` |
 | anything else | `custom` | `POST /<name-with-dashes>` |
 
-`<plural>` is the first entry of `entities` plus `s`. The full list of status verbs and their target values is in [BOOTSTRAP.md](../BOOTSTRAP.md#step-4-write-capability-specs).
+`<plural>` is the first entry of `entities` plus `s`. For associations it is the owning entity: `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`, and rows go to the link entity `post_tag` (see `resolveAssociation()`). The full list of status verbs and their target values is in [BOOTSTRAP.md](../BOOTSTRAP.md#step-4-write-capability-specs).
 
 When a name does not describe what a capability does, declare it. These optional fields always override inference:
 
@@ -95,7 +95,7 @@ The same runtime (`enforcePolicies` / `authorizeRecord` in `@sysmara/core`) auth
 - **Deny wins**: a listed `deny` policy whose conditions all match forbids the request.
 - **Allows are OR-ed**: if a capability lists `allow` policies, at least one must match. With no policies the capability is open.
 - **Fail-closed**: undefined policy names and unknown operators never grant access. A violation is HTTP 403 `FORBIDDEN` (`Policy violation: <name>`).
-- **Resource conditions**: capabilities that target an existing record (`read`, `update`, `delete`, `transition`, `associate`, `dissociate`, `custom`) load the record of their first entity by `:id` (or a body `id`) **before** policies run, and expose it as `resource.*`. `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403) → missing id (400) → missing record (404), so unauthorized callers cannot probe which ids exist. `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are not loaded. In both cases `allow` conditions on them never match and `deny` conditions on them never fire.
+- **Resource conditions**: capabilities that target an existing record (`read`, `update`, `delete`, `transition`, `associate`, `dissociate`, `custom`) load the record of their first entity by `:id` (or a body `id`) **before** policies run, and expose it as `resource.*`. `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403) → missing id (400) → missing record (404), so unauthorized callers cannot probe which ids exist. `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are not loaded. In both cases `allow` conditions on them never match and `deny` conditions on them never fire: a condition on an absent value is false for every operator except `exists: false`, including `neq` and `not_in`. **AX702** (warning) reports such conditions, and also `resource.*` on routes without `:id` (and no `id` input).
 - Enforcement follows each capability's own `policies` array.
 
 Actors come from the `X-Actor-Id` / `X-Actor-Roles` headers (`headerActorExtractor`). Replace that extractor for production authentication.
