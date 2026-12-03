@@ -9,15 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Security: `npm pack` shipped secrets and stray files**: `package.json` had no `files` whitelist and `.npmignore` re-included everything not listed, so the tarball contained `benchmarks/.env` (live API keys), `coverage/`, stale `dist/benchmarks/`, the tracked `.astro/` type stubs, `knip.json` and `tsconfig.test.json`. The package now publishes only `dist/`, `README.md`, `LICENSE`, `BOOTSTRAP.md` and `CHANGELOG.md` (plus `package.json`); `.npmignore` is gone, `.astro/` is untracked and ignored, `npm run build` cleans `dist/` first (`prebuild`), and CI fails if `npm pack --dry-run --json` lists a `.env` file or anything outside that whitelist (`npm run check:pack`)
+- **Security: mass assignment in create/update** (BREAKING, see *Changed*): `sysmara start` and generated implement-mode handlers wrote every entity column present in the request body, including owner fields read by `is_owner` policies, so the owner of a post could hand it to someone else with `PUT /posts/:id {"author_id": "u2"}`. Creates and updates now write only the capability's declared `input` fields that are entity columns (never `id` on update); other entity columns are dropped
+- **Unknown query/body fields returned 500**: the ORM query builder rejected an unknown `WHERE`, `ORDER BY`, `INSERT` or `UPDATE` field with a plain `Error`, so `GET /<plural>?unknown=x`, `?order_by=nope` and create/update bodies with unknown keys answered 500. They are now 400 `VALIDATION_ERROR` with `details: { entity, fields }`, in `sysmara start` and generated apps
+- **MySQL create returned no id**: with the `UUID()` column default, MySQL reports `insertId: 0` and has no `RETURNING`, so the repository fell back to the input and returned a record without its id. `SysmaraRepository.create()` now generates a missing id with `crypto.randomUUID()` when the entity's `id` is a `string`/`uuid` field, on every provider, and every provider returns the stored row
+- **Generated code broke on names that are not identifiers**: a dashed field name (`due-date`) or a quote in `transition.to` (`won't_fix`) produced TypeScript that did not compile. Entity/input interfaces, entity validators, transition updates and required-input lists now quote such names (`"due-date"`, `obj["due-date"]`, JSON string literals)
+- **Associate accepted any JSON body**: `sysmara start` cast the body of an associate request to an object; a JSON array or primitive reached the database. Both `sysmara start` and generated handlers now answer 400 `VALIDATION_ERROR` (`details: { field: 'body' }`); an absent body still counts as `{}`
+- **Generated list handlers validated pagination differently**: they had their own `limit`/`offset` checks with a different message and no `details.field`. They now use the runtime `parsePaginationParam`, so a bad `limit`/`offset` answers the same 400 as `sysmara start`
+- **`sysmara build --help` ran a build**: only the first argument was checked for `--help`. `--help`/`-h` anywhere now prints help and exits 0 without running the command, `--version`/`-v` anywhere prints the version, and flags a command does not accept are reported as a warning on stderr (and ignored) instead of being dropped silently. `flow run` also accepts `--input=<json>`
+- **`sysmara init --no-implement` was ignored**: `commandInit` accepted the option but never read it, so the next `sysmara build` wrote working handlers. It now writes the TODO stubs for the starter specs into `app/` (a later build never overwrites them), the generated npm `build` / `sysmara:build` scripts run `sysmara build --no-implement`, and the printed next step says so
 - **Security: zod memory exhaustion (GHSA-mrhx-c7xc-m3w5, high)**: the only runtime dependency, zod, is upgraded from 3.25 to 4.6.7. Zod 3 validated every element of an oversized collection before checking its size constraint, so a large input could exhaust memory; zod 4.6.6+ rejects it with a single size issue. `npm audit --omit=dev` now reports 0 vulnerabilities. A regression test pins that a 200,000-element array against a `.max(10)` schema fails with one `too_big` issue
-- **Generated create handlers accepted missing required inputs**: implement-mode create handlers never checked required inputs, and since create defaults were added they silently stored a default instead (e.g. `email: ""`). They now call the new runtime helper `validateRequiredInputs()`, the same check `sysmara start` uses, and answer 400 `VALIDATION_ERROR` (`Missing required field: <name>`) after policies and before any write. `createDefaults(entity, capability)` no longer defaults a capability's required inputs, so a default can never mask a missing one.. Update and transition handlers are unchanged: they apply no defaults, and their required inputs usually include the record id, which the route `:id` supplies. Handlers already in `app/capabilities/` are editable and are not regenerated; add `validateRequiredInputs([...], input)` by hand
+- **Generated create handlers accepted missing required inputs**: implement-mode create handlers never checked required inputs, and since create defaults were added they silently stored a default instead (e.g. `email: ""`). They now call the new runtime helper `validateRequiredInputs()`, the same check `sysmara start` uses, and answer 400 `VALIDATION_ERROR` (`Missing required field: <name>`) after policies and before any write. `createDefaults(entity, capability)` no longer defaults a capability's required inputs, so a default can never mask a missing one. Update and transition handlers are unchanged: they apply no defaults, and their required inputs usually include the record id, which the route `:id` supplies. Handlers already in `app/capabilities/` are editable and are not regenerated; add `validateRequiredInputs([...], input)` by hand
 - **Builds were not reproducible**: every `sysmara build` rewrote `.framework/*.json` with a new timestamp, and the SysMARA ORM `schema.sql` and migration SQL headers had a `-- Generated at:` line. `generatedAt` in `system-graph.json`, `system-map.json` and `generated-manifest.json`, and `timestamp` in `diagnostics.json`, now come from `SOURCE_DATE_EPOCH` (seconds since the epoch) when it is set; a malformed value is an error. Generated source files no longer contain a timestamp, so their manifest checksums only change when their content does. Two builds with `SOURCE_DATE_EPOCH` set produce byte-identical trees
 - **Output order depended on the locale**: the system graph, system map and change plans were sorted with `localeCompare`, so `LANG`/`LC_ALL` or the ICU build could reorder them. They are now sorted by Unicode code point (`compareCodePoints`)
 - **`sysmara start` failed on a fresh `init --db sqlite` project**: the config points at `file:./data/dev.db`, nothing created `./data`, and better-sqlite3 refused to open the file ("Cannot open database because the directory does not exist"). The SQLite driver now creates the database file's parent directory before opening it, and `sysmara start` resolves a relative SQLite path against the project root instead of the process working directory
 - **Create returned 500 when an optional input was a required entity field**: on a fresh `init`, `POST /users` without `role` (an optional input of `create_user`, but a required `user` field) failed the NOT NULL constraint. A create now applies the default of every required entity field the request omits, whether or not the capability declares it as an input, in both `sysmara start` and implement-mode generated create handlers (which inline the computed defaults)
 - **Database constraint violations returned 500**: `SysmaraServer` now maps them, for every driver, to client errors. NOT NULL and CHECK become 400 `VALIDATION_ERROR`; UNIQUE / PRIMARY KEY and FOREIGN KEY become 409 `CONFLICT`. `details.constraint` names the kind and `details.field` the column when the driver reports it; the database message is not echoed. Recognised codes: SQLite extended result codes, PostgreSQL SQLSTATE `23502`/`23514`/`23505`/`23503`, and MySQL `ER_BAD_NULL_ERROR`, `ER_NO_DEFAULT_FOR_FIELD`, `ER_CHECK_CONSTRAINT_VIOLATED`, `ER_DUP_ENTRY`, `ER_NO_REFERENCED_ROW[_2]`, `ER_ROW_IS_REFERENCED[_2]`
 - **The in-memory driver ignored foreign keys** while SQLite enforces them, so tests on the in-memory store accepted writes a real database refuses. It now enforces the `FOREIGN KEY` constraints declared in the DDL passed to `exec()` like SQLite does (restrict): inserts and updates must reference an existing row, and a referenced row cannot be deleted or have its key changed. Violations carry the emulated provider's FK error code, so `SysmaraServer` answers 409 `CONFLICT`
-
 - **Generated apps could not start**: the generated `package.json` ran `node app/server.js`, but `sysmara build` emits `app/server.ts`. `npm run build` now runs `sysmara build && tsc -p tsconfig.json`, and `npm start`, `npm run dev` and the generated `Dockerfile` run `dist/app/server.js`. The generated project gets `typescript` and `@types/node` as devDependencies plus `watch` and `typecheck` scripts. The generated tsconfig excludes `app/**/*.test.ts`, so vitest scaffolds do not break the build
 - **`neq` / `not_in` matched absent values** (security): a condition on a value that was not there held for `neq`/`not_in`. A deny policy on data that was never loaded therefore fired for everyone; admin-approvals' `deployment_requires_two_approvals` blocked even `super_admin`. A condition whose field, or a referenced value, resolves to nothing (`undefined`/`null`) is now false for every operator except `exists: false`
 - **Example policies that could never be evaluated**: saas-billing, admin-approvals, content-publishing and ecommerce-api used relation paths, `resource.*` on create/list capabilities, or custom routes without `:id`. They now read the target row's own fields or `input.*`/`query.*`, and their custom capabilities have `/<plural>/:id/...` routes. admin-approvals adds `approval_step.requester_id` and `approval_request.approved_step_count`, and `super_admin` can deploy a request with two approved steps. `examples-validation` checks that the examples report no AX702 and pins these outcomes
@@ -60,14 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CHECK constraints escape quotes in enum/pattern values and ignore non-numeric bounds
 - Prisma and Drizzle schemas emit enums for enum-constrained fields
 - **`FlowExecutor.validate` missed unknown compensations**: it only checked a step's `compensation` when that step's own `onFailure` was `compensate`, but a failing step compensates every completed step. Every declared compensation is now validated and listed in `capabilitiesRequired`, consistent with `AX210` / `UNRESOLVED_COMPENSATION_REF`
-
 - **SQLite `UPDATE ... RETURNING *` returned the wrong rows**: the SQLite driver emulated `RETURNING` by re-selecting with only the statement's last parameter, so updates with several `WHERE` parameters, or that changed the column they filter on, returned no rows or the wrong ones. It now uses SQLite's native `RETURNING` (SQLite 3.35+, bundled with every supported `better-sqlite3`). `WITH ... SELECT` and lowercase `returning` queries, which used to throw, now return rows
 - **`sysmara start` ignored capability policies** (security): the same specs were authorized differently depending on the launch path: the generated implement-mode server enforced policies, `sysmara start` served every capability to everyone. `sysmara start` handlers now enforce policies and return 403 `FORBIDDEN` (`Policy violation: <name>`), using the same runtime as generated handlers
 - **Generated deny policies always forbade**: a scaffolded `deny` policy enforcer returned `false` whether or not its conditions matched, so any capability listing a deny policy was unreachable. Deny policies now block only when their conditions match
 - **Generated role checks never matched**: `eq`/`neq` conditions on `actor.role` compared a property that `ActorContext` does not have; `caller.*`, `resource.*` and `input.*` fields were all read from the actor. Conditions now resolve against the actor's role list, attributes and the request (see *Changed*)
 - **`ban_`/`unban_`, `lock_`/`unlock_`, `pin_`/`unpin_`, `feature_`/`unfeature_`, `hide_`/`unhide_` handlers only read the record** although the generated server routed them as `PATCH` status transitions; they now set the status (`banned`/`active`, `locked`/`unlocked`, `pinned`/`unpinned`, `featured`/`unfeatured`, `hidden`/`visible`)
 - **Every example project failed validation** after flow validation became strict (AX207/AX210, plus an unsupported `format` constraint in `ai-prompts/blog-platform` and an AX304 boundary violation in `admin-approvals`). Flow steps now reference real capabilities; missing notification/side-effect capabilities were added to their modules and policies, and compensations undo the step they belong to. `tests/integration/examples-validation.test.ts` now checks every project under `examples/` (including `examples/ai-prompts/*`) and fails on any error
-
 - **Deny policies on `resource.*` never fired** (security): neither `sysmara start` nor generated handlers loaded the target record before evaluating policies, so `resource.*` conditions never matched. `allow` policies on the resource therefore always forbade (safe), but `deny` policies on the resource never applied (unsafe). Capabilities that act on an existing record (`read`, `update`, `delete`, `transition`, `associate`, `dissociate`, and `custom`, which is handled as a read) now load the record first and evaluate policies with it as `resource`. Order: load → policies (403) → missing id (400) → missing record (404), so actors who are not permitted get 403 whether or not the record exists
 - **`is_owner` did not compare against the record**: it now compares the condition `field` (normally `actor.id`) with the owner field named by `value` on the loaded record (`resource.author_id`, or the bare `author_id` as shorthand), and never matches when there is no record or no owner field
 - **`headerActorExtractor` was not exported** although documented as part of the root API; the generated `server.ts` carried its own copy. It is now exported from `@sysmara/core`, the generated server imports it, and it uses the first value of repeated headers, treats an empty `X-Actor-Id` as `anonymous` and drops empty role entries
@@ -76,6 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `capabilityWritePlan(entity, capability, 'create' | 'update')`, `pickWritableInput(body, plan)` and the `WritePlan` type: the shared mass-assignment guard of `sysmara start` and generated create/update handlers. `requireObjectBody(body)`: rejects a non-object JSON body with 400 (`details: { field: 'body' }`)
+- `tsPropertyKey()` / `tsPropertyAccess()` in `src/shared/naming.ts` for quoting non-identifier names in generated code
+- `resolveInvocation()` / `unknownFlags()` in `src/cli/args.ts`; `sysmara help` lists `--help, -h`
+- `generatePackageJson()` takes an optional fourth argument `{ implement?: boolean }`; `implement: false` writes `sysmara build --no-implement` build scripts
+- `scripts/check-pack.mjs` (`npm run check:pack`): fails when the npm tarball would contain a `.env` file or anything outside the publish whitelist
 - `ConflictError` (HTTP 409, code `CONFLICT`), and `constraintKind(err)` / `constraintViolationError(err)`, which classify a driver error as a NOT NULL, CHECK, UNIQUE or FOREIGN KEY violation and map it to `ValidationError` or `ConflictError`. All are exported from the package root
 - `createDefaults(entity)`: the defaults a create applies for required entity fields the request omits (shared by `sysmara start` and generated create handlers). `resolveSqliteConnection(connectionString, baseDir)`: resolves a relative SQLite file path against a directory. Both are exported from the package root
 - Diagnostic `AX702` (warning) reports policy conditions that can never be evaluated. These are `resource.*` paths on create/list capabilities, on record capabilities without an `:id` route or `id` input, and relation paths (more than one segment after `resource.`). It checks fields, reference values and bare `is_owner` field names
@@ -103,6 +114,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING — create/update write only declared capability inputs**: request-body fields that are not declared in the capability's `input` list are no longer persisted by `sysmara start` or newly scaffolded implement-mode handlers (handlers already in `app/capabilities/` are not regenerated). Declare every field a client may set as an input, including a client-chosen `id` on create (otherwise one is generated). Body keys that are neither entity columns nor declared inputs are a 400, and an update with nothing writable is a 400
+- **Create ids are generated by the repository**: for `string`/`uuid` ids, `SysmaraRepository.create()` fills a missing `id` with a UUID on every provider (the in-memory driver's `mem_<n>_<ts>` ids and the database column default are no longer used for ORM creates)
+- **Unknown CLI flags warn**: a flag a command does not accept prints `Warning: Unknown option --<flag> for "<command>" (ignored)` on stderr. A trailing valueless flag is now recorded instead of dropped
 - **BREAKING for consumers using the exported zod schemas or their types directly: zod 3 → 4** (`zod` `^3.24.4` → `^4.6.7`). The schemas exported from `@sysmara/core` and `@sysmara/core/spec` (`entitySpecSchema`, `sysmaraConfigSchema`, `changePlanSchema`, ...) are now zod 4 schemas: mixing them with zod 3 code, or relying on zod 3 classes and types (`ZodEffects`, `ZodSchema` generics, `error.errors`, `errorMap`), needs the [zod 4 migration](https://zod.dev/v4/changelog). Calling `.safeParse()` on them directly now yields zod 4's default messages (`Invalid input: expected string, received undefined` instead of `Required`). SysMARA's own output does not change: `sysmara validate`/`build` diagnostics, `parseSpecFile`/`parseSpecDirectory` and `resolveConfig()`/`ConfigError` keep the exact previous messages and paths via the new exported `specErrorMap`, which consumers can pass as `schema.safeParse(value, { error: specErrorMap })` to get the same wording. Parsing behaviour is unchanged (unknown keys are still stripped; `HandlerContext.body` may still be omitted), except that zod 4 rejects `Infinity` for number fields (now reported as `Number must be finite`) and integers beyond `Number.MAX_SAFE_INTEGER` for `.int()` fields
 - **Internal: vitest 3 → 4** (dev only, no behaviour change): `vitest` and `@vitest/coverage-v8` are at 4.1, which drops `tinypool` and clears the critical/high dev advisories; vitest 5 is not used because it requires Node 22.12+ while the package and CI still support Node 20. `vite-node`, which vitest 4 no longer installs, is now an explicit devDependency (used by the locale-independent build test)
 - **New root exports**: `prismaAdapter`, `drizzleAdapter` and `typeormAdapter` (next to `sysmaraOrmAdapter`), the change-plan sub-schemas `capabilityChangeSchema`, `affectedItemSchema`, `changePlanSummarySchema` and `riskLevelSchema` (next to `changePlanSchema`), and the `ScaffoldOptions` type taken by `scaffoldSpecs()`
@@ -149,6 +163,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The CLI imports command modules on demand: `sysmara --version` / `--help` 64 → 24 ms
   - `analyzeImpact` dequeues its BFS with a cursor instead of `Array.shift()`; `generateChangePlan` indexes the graph once per plan instead of once per change: a 1000-change plan takes 40 ms instead of 643 ms at 1000 capabilities, and 52 ms instead of 4.6 s at 5000
 
+## Version history and git tags
+
+Since 2026-03-15 the release workflow runs `npm version patch` on every push to `main` and publishes the result, so a feature commit that set the version to `x.y.z` was published as the next patch. Several sections below are labelled with the version the feature commit carried, not the one that was tagged and published. The first git tag that contains each section's changes:
+
+| Section | Feature commit(s) | First tag |
+|---|---|---|
+| 0.3.0 (database adapter system) | `ad6b531`, `738a900`, `1302fd7` | v0.4.9 |
+| 0.4.0 | `7f70265` | v0.4.9 (the CI bumps 0.4.1–0.4.8 were publish-auth fixes and have no tags) |
+| 0.5.0 | `4e7c70b` | v0.4.10 |
+| 0.5.1 | `1db964a` | v0.5.2 |
+| 0.6.0 | `e724a00` | v0.6.1 |
+| 0.6.2 | `5935c64` | v0.6.2 |
+| 0.7.0 | `d712bb0` | v0.7.1 |
+| — (`sysmara start` fills defaults for required entity fields) | `8d77f82` | v0.7.2 |
+| 0.7.2 | `6758068` | v0.7.3 |
+| 0.8.1, 0.8.2, 0.8.3 | `b43d084`, `8aaba63`, `9b5e73f` + `d63ec34` | v0.8.1, v0.8.2, v0.8.3 |
+
+0.1.0 and 0.2.0 were never tagged; the first commit already carried 0.2.0.
+
 ## [0.8.3] — 2026-05-05
 
 ### Added
@@ -191,7 +224,7 @@ There is no 0.8.0 release tag: the changes previously listed under 0.8.0 shipped
 - **Association capability scaffolding**: operations like `tag_post`, `untag_post` now generate proper create/delete logic on the association entity instead of incorrect `findById` calls
 - **Expanded operation inference**: `inferOperation()` now recognizes 20+ verb prefixes for status transitions (`publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, etc.) and association operations (`tag_`, `untag_`, `link_`, `unlink_`, `invite_`, `kick_`)
 
-## [0.7.2] — 2026-03-21
+## [0.7.2] — 2026-03-30
 
 ### Added
 
@@ -307,6 +340,14 @@ There is no 0.8.0 release tag: the changes previously listed under 0.8.0 shipped
 - **Condition evaluator:** supports property access, comparison operators, logical AND/OR, null/boolean/string/number literals
 - **Comprehensive test suite:** 24 tests covering happy path, abort, skip, compensate, retry, conditions, context threading, validation, and log summarization
 
+## [0.3.0] — 2026-03-14
+
+### Added
+
+- **Database adapter system**: the `DatabaseAdapter` interface and adapter registry (`registerAdapter`, `getAdapter`, `listAdapters`), the `database` section of `sysmara.config.yaml`, and the `sysmara db generate | migrate | status` commands (`ad6b531`)
+- **Prisma, Drizzle and TypeORM adapters** generating schemas and repositories from entity specs (`738a900`)
+- **SysMARA ORM**: capability-scoped query builder, typed repositories, machine-readable operation log, schema generator and migration engine (`1302fd7`)
+
 ## [0.2.0] — 2026-03-14
 
 ### Added
@@ -332,7 +373,7 @@ There is no 0.8.0 release tag: the changes previously listed under 0.8.0 shipped
 - YAML parser now handles wrapped format (e.g., `entities:` wrapping an array)
 - CLI commands properly destructure `parseSpecDirectory` result
 
-## [0.1.0] — 2025-03-14
+## [0.1.0] — 2026-03-14
 
 ### Added
 
