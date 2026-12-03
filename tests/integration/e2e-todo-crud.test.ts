@@ -332,7 +332,8 @@ describe('E2E: TODO service from one prompt', () => {
     expect(todo.title).toBe('Buy groceries');
     expect(todo.description).toBe('Milk, eggs, bread');
     expect(todo.status).toBe('pending');
-    expect(todo.id).toMatch(/^mem_\d+_\d+$/);
+    // SysmaraRepository.create generates string ids itself (same on every provider)
+    expect(todo.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     createdId = todo.id as string;
   });
 

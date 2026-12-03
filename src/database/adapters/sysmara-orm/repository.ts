@@ -7,6 +7,7 @@
  * Operations are logged to the operation log for AI-readable audit trails.
  */
 
+import { randomUUID } from 'node:crypto';
 import type { CapabilitySpec, SystemSpecs, EntitySpec } from '../../../types/index.js';
 import { CapabilityQueryBuilder } from './query-builder.js';
 import type { OrderDirection } from './query-builder.js';
@@ -126,19 +127,24 @@ export class SysmaraRepository<T> {
   /**
    * Creates a new entity record.
    *
+   * When the entity's `id` is a `string`/`uuid` field and `data` has none,
+   * the id is generated here with `crypto.randomUUID()` instead of relying on
+   * the column default, so every provider returns the stored row with its id
+   * (MySQL has no `RETURNING` and reports `insertId: 0` for `UUID()` defaults).
+   *
    * @param data - The fields to set on the new record
    * @returns The created record
    */
   async create(data: Partial<T>): Promise<T> {
-    const query = this.queryBuilder.insert(
-      this.capability,
-      this.entityName,
-      data as Record<string, unknown>,
-    );
+    const row: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+    if ((row.id === undefined || row.id === null) && this.generatesId) {
+      row.id = randomUUID();
+    }
+    const query = this.queryBuilder.insert(this.capability, this.entityName, row);
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? data as T;
+    const result = (qr.rows[0] as T | undefined) ?? (row as T);
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
     return result;
@@ -187,6 +193,13 @@ export class SysmaraRepository<T> {
     if (qr.rowCount === 0) {
       throw new NotFoundError(`${this.entityName} "${id}" not found`);
     }
+  }
+
+  /** Whether {@link create} fills an absent `id` (string/uuid id fields only). */
+  private get generatesId(): boolean {
+    const idField = this.entity.fields.find((f) => f.name === 'id');
+    const type = idField?.type.toLowerCase();
+    return type === 'string' || type === 'uuid';
   }
 
   /**

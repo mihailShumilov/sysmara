@@ -14,6 +14,8 @@ import {
 } from '../../../../src/database/adapters/sysmara-orm/driver.js';
 import { generateSchema } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
 import { CapabilityQueryBuilder } from '../../../../src/database/adapters/sysmara-orm/query-builder.js';
+import { SysmaraRepository } from '../../../../src/database/adapters/sysmara-orm/repository.js';
+import { OperationLog } from '../../../../src/database/adapters/sysmara-orm/operation-log.js';
 import type { DatabaseProvider, SystemSpecs } from '../../../../src/types/index.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
@@ -666,6 +668,27 @@ describe('MysqlDriver RETURNING emulation (fake pool)', () => {
     expect(fake.calls[1]).toEqual({ sql: 'SELECT * FROM `user` WHERE `id` = ?', params: [42] });
   });
 
+  it('repository.create without an id generates one, so MySQL re-reads and returns the stored row', async () => {
+    const fake = makeSequencedPool([
+      [{ affectedRows: 1, insertId: 0 }, []],
+      // The SELECT answers with whatever id the INSERT carried, plus a DB-filled column.
+      [[{ id: 'from-db', email: 'a@b.c', created: 'now' }], []],
+    ]);
+    const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);
+    const specs = makeSpecs();
+    const cap = { name: 'create_user', description: 'x', module: 'm', entities: ['user'], input: [], output: [], policies: [], invariants: [] };
+    const repo = new SysmaraRepository<Record<string, unknown>>('user', cap, specs, new OperationLog(), driver);
+    const created = await repo.create({ email: 'a@b.c' });
+    const insert = fake.calls[0];
+    const select = fake.calls[1];
+    expect(insert?.sql).toBe('INSERT INTO `user` (`email`, `id`) VALUES (?, ?)');
+    const generatedId = insert?.params?.[1];
+    expect(generatedId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(select).toEqual({ sql: 'SELECT * FROM `user` WHERE `id` = ?', params: [generatedId] });
+    expect(created).toEqual({ id: 'from-db', email: 'a@b.c', created: 'now' });
+  });
+
+  // Driver-level fallback only: SysmaraRepository.create always sends an id for string/uuid ids.
   it('INSERT ... RETURNING * with neither id nor insertId returns no rows but reports affected rows', async () => {
     const fake = makeSequencedPool([[{ affectedRows: 1, insertId: 0 }, []]]);
     const driver = withPool(new MysqlDriver('mysql://x'), fake.pool);

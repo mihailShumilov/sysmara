@@ -90,6 +90,16 @@ describe.each(drivers)('SysmaraRepository on the %s driver', (_name, makeDriver)
     expect(created).toMatchObject({ id: 't1', title: 'Write tests', status: 'open' });
   });
 
+  it('create without an id generates a UUID and returns the stored row', async () => {
+    const created = await repo.create({ title: 'No id', status: 'open' });
+    expect(created.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(await repo.findById(created.id)).toMatchObject({ id: created.id, title: 'No id' });
+  });
+
+  it('create keeps a caller-supplied id', async () => {
+    expect((await repo.create({ id: 'mine', title: 'x', status: 'open' })).id).toBe('mine');
+  });
+
   it('findById returns the row or null', async () => {
     await seed();
     expect(await repo.findById('t2')).toMatchObject({ id: 't2', title: 'a' });
@@ -248,5 +258,49 @@ describe('operation-log invariants', () => {
       ['todo_title_not_empty'],
     ]);
     await orm.disconnect();
+  });
+});
+
+describe('SysmaraRepository.create id generation is consistent across providers', () => {
+  /** A driver that records the INSERT and answers RETURNING with nothing (worst case). */
+  function recordingDriver(provider: 'postgresql' | 'mysql' | 'sqlite'): DatabaseDriver & { inserts: unknown[][] } {
+    const inserts: unknown[][] = [];
+    return {
+      provider,
+      inserts,
+      connect: async () => {},
+      disconnect: async () => {},
+      exec: async () => {},
+      isConnected: () => true,
+      query: async (_sql: string, params?: unknown[]) => {
+        inserts.push(params ?? []);
+        return { rows: [], rowCount: 1 };
+      },
+    } as unknown as DatabaseDriver & { inserts: unknown[][] };
+  }
+
+  it.each(['postgresql', 'mysql', 'sqlite'] as const)('%s: an absent string id is generated client-side', async (provider) => {
+    const driver = recordingDriver(provider);
+    const repo = new SysmaraRepository<Todo>('todo', makeCapability(), makeSpecs(), new OperationLog(), driver);
+    const created = await repo.create({ title: 't', status: 'open' });
+    expect(typeof created.id).toBe('string');
+    expect(driver.inserts[0]).toContain(created.id);
+  });
+
+  it('uuid-typed ids are generated too; numeric ids are left to the database', async () => {
+    const withType = (type: string): SystemSpecs => makeSpecs({
+      entities: [{ name: 'todo', description: 'x', module: 'tasks', fields: [
+        { name: 'id', type, required: true },
+        { name: 'title', type: 'string', required: true },
+      ] }],
+    });
+    const uuidDriver = recordingDriver('postgresql');
+    const uuidRepo = new SysmaraRepository<Record<string, unknown>>('todo', makeCapability(), withType('uuid'), new OperationLog(), uuidDriver);
+    expect(typeof (await uuidRepo.create({ title: 't' })).id).toBe('string');
+
+    const intDriver = recordingDriver('postgresql');
+    const intRepo = new SysmaraRepository<Record<string, unknown>>('todo', makeCapability(), withType('integer'), new OperationLog(), intDriver);
+    expect((await intRepo.create({ title: 't' })).id).toBeUndefined();
+    expect(intDriver.inserts[0]).toEqual(['t']);
   });
 });
