@@ -472,3 +472,82 @@ describe('generated literals are escaped', () => {
     expect(src).not.toContain('repo.create(input as');
   });
 });
+
+describe('generateServiceImpl associate / dissociate at runtime', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'sysmara-'));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const field = (name: string): { name: string; type: string; required: boolean } => ({ name, type: 'string', required: true });
+  const specs = makeSpecs({
+    entities: [
+      { name: 'post', description: 'p', module: 'content', fields: [field('id'), field('title')] },
+      { name: 'tag', description: 't', module: 'content', fields: [field('id'), field('label')] },
+      { name: 'post_tag', description: 'j', module: 'content', fields: [field('id'), field('post_id'), field('tag_id'), { name: 'note', type: 'string', required: false }] },
+    ],
+    capabilities: [
+      {
+        name: 'tag_post', description: 'tag', module: 'content', entities: ['post', 'tag', 'post_tag'],
+        input: [{ name: 'tag_id', type: 'string', required: true }], output: [], policies: [], invariants: [],
+      },
+      {
+        name: 'untag_post', description: 'untag', module: 'content', entities: ['post', 'tag', 'post_tag'],
+        input: [{ name: 'id', type: 'string', required: true }], output: [], policies: [], invariants: [],
+      },
+    ],
+    modules: [{ name: 'content', description: 'c', entities: ['post', 'tag', 'post_tag'], capabilities: ['tag_post', 'untag_post'], allowedDependencies: [], forbiddenDependencies: [] }],
+  });
+
+  interface ContentService {
+    tagPost: (input: unknown) => Promise<unknown>;
+    untagPost: (input: unknown) => Promise<unknown>;
+  }
+
+  async function loadService(): Promise<{ service: ContentService; calls: unknown[][] }> {
+    const appDir = await writeGeneratedApp(dir, specs);
+    const mod = (await import(pathToFileURL(join(appDir, 'services', 'content.ts')).href)) as Record<string, unknown>;
+    const calls: unknown[][] = [];
+    const orm = {
+      repository: (entity: string, capability: string) => ({
+        create: async (data: Record<string, unknown>) => {
+          calls.push(['create', entity, capability, data]);
+          return { id: 'pt1', ...data };
+        },
+        delete: async (id: string) => {
+          calls.push(['delete', entity, capability, id]);
+        },
+      }),
+    };
+    const Service = mod['ContentService'] as new (orm: unknown) => ContentService;
+    return { service: new Service(orm), calls };
+  }
+
+  it('associate writes a link row: declared inputs only, owner key from input.<owner>_id', async () => {
+    const { service, calls } = await loadService();
+    await expect(service.tagPost({ post_id: 'p1', tag_id: 't1' })).resolves.toEqual({ id: 'pt1', post_id: 'p1', tag_id: 't1' });
+    expect(calls).toEqual([['create', 'post_tag', 'tag_post', { post_id: 'p1', tag_id: 't1' }]]);
+  }, 30_000);
+
+  it('associate drops undeclared link columns and rejects keys that are not columns', async () => {
+    const { service, calls } = await loadService();
+    await service.tagPost({ post_id: 'p1', tag_id: 't1', note: 'x' });
+    expect(calls).toEqual([['create', 'post_tag', 'tag_post', { post_id: 'p1', tag_id: 't1' }]]);
+    await expect(service.tagPost({ post_id: 'p1', tag_id: 't1', bogus: 1 })).rejects.toBeInstanceOf(ValidationError);
+    expect(calls).toHaveLength(1);
+  }, 30_000);
+
+  it('dissociate deletes the link row named by input.id, and requires it', async () => {
+    const { service, calls } = await loadService();
+    await expect(service.untagPost({ id: 'pt1' })).resolves.toBeUndefined();
+    expect(calls).toEqual([['delete', 'post_tag', 'untag_post', 'pt1']]);
+    await expect(service.untagPost({})).rejects.toThrow('Missing required field: id');
+    await expect(service.untagPost(null)).rejects.toBeInstanceOf(ValidationError);
+    expect(calls).toHaveLength(1);
+  }, 30_000);
+});

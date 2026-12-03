@@ -328,6 +328,53 @@ describe('parseSpecDirectory', () => {
     expect(specs?.entities).toHaveLength(1);
   });
 
+  it('accepts an array of items in one file of a spec directory', async () => {
+    const entitiesDir = join(tempDir, 'entities');
+    await mkdir(entitiesDir);
+    const item = (name: string): string => `- ${entityYaml(name).replace(/\n/g, '\n  ')}`;
+    await writeFile(join(entitiesDir, 'many.yaml'), `${item('Account')}\n${item('Invoice')}`);
+    await writeFile(join(entitiesDir, 'user.yml'), entityYaml('User'));
+
+    const { specs, diagnostics } = await parseSpecDirectory(tempDir);
+
+    expect(diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    // Files are read in name order; an array file contributes all its items
+    expect(specs?.entities.map((e) => e.name)).toEqual(['Account', 'Invoice', 'User']);
+  });
+
+  it('reports invalid items of an array file with the file and item index', async () => {
+    const entitiesDir = join(tempDir, 'entities');
+    await mkdir(entitiesDir);
+    await writeFile(join(entitiesDir, 'many.yaml'), `- ${entityYaml('Account').replace(/\n/g, '\n  ')}\n- name: 42\n`);
+
+    const { diagnostics } = await parseSpecDirectory(tempDir);
+
+    const errors = diagnostics.filter((d) => d.code === 'SPEC_VALIDATION_ERROR');
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.every((d) => d.source === join(entitiesDir, 'many.yaml'))).toBe(true);
+    expect(errors.some((d) => d.path?.startsWith('1'))).toBe(true);
+  });
+
+  it('reports invalid YAML and empty files in a spec directory, and nothing for the valid files', async () => {
+    const entitiesDir = join(tempDir, 'entities');
+    await mkdir(entitiesDir);
+    await writeFile(join(entitiesDir, 'broken.yaml'), 'name: [unclosed\n');
+    await writeFile(join(entitiesDir, 'empty.yaml'), '');
+    await writeFile(join(entitiesDir, 'user.yaml'), entityYaml('User'));
+
+    const { specs, diagnostics } = await parseSpecDirectory(tempDir);
+    const yamlError = diagnostics.find((d) => d.code === 'SPEC_YAML_PARSE_ERROR');
+    expect(yamlError?.severity).toBe('error');
+    expect(yamlError?.source).toBe(join(entitiesDir, 'broken.yaml'));
+    expect(yamlError?.message).toMatch(/^Invalid YAML: /);
+    const empty = diagnostics.find((d) => d.code === 'SPEC_EMPTY_FILE');
+    expect(empty?.severity).toBe('warning');
+    expect(empty?.message).toBe('File empty.yaml is empty');
+    expect(diagnostics.filter((d) => d.source === join(entitiesDir, 'user.yaml'))).toEqual([]);
+    // A YAML error is an error diagnostic, so no specs are returned
+    expect(specs).toBeNull();
+  });
+
   it('prefers single file over directory when both exist', async () => {
     // Create entities.yaml file
     await writeFile(join(tempDir, 'entities.yaml'), `- ${entityYaml('FromFile').replace(/\n/g, '\n  ')}`);

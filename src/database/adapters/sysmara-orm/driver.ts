@@ -849,7 +849,9 @@ export class InMemoryDriver implements DatabaseDriver {
 
     // Parse column names
     const colMatch = sql.match(/\(([^)]+)\)\s*VALUES/i);
-    if (colMatch?.[1] === undefined) return { rows: [], rowCount: 0 };
+    // Without a column list the values cannot be mapped to columns: refuse, like
+    // the other clauses this driver cannot interpret (it used to insert nothing).
+    if (colMatch?.[1] === undefined) throw new Error(`InMemoryDriver cannot interpret SQL: ${sql.trim()}`);
 
     const columns = colMatch[1].split(',').map(c => c.trim().replace(/["`]/g, ''));
     const row: Row = {};

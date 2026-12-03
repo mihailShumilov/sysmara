@@ -52,6 +52,7 @@ const DEFAULT_GENERATED_DIR = 'app/generated';
  * - **AX2xx** - Reference resolution ensuring all cross-references (e.g., capability to entity) resolve to defined items.
  * - **AX3xx** - Module boundary violations including circular dependencies, forbidden dependency usage, and cross-boundary entity access.
  * - **AX4xx** - Orphan detection for entities and capabilities not assigned to modules, and policies without valid capability targets.
+ *   (AX404 is not repeated for an invariant that already has AX205 for the same missing entity.)
  * - **AX5xx** - Safety checks validating consistency between safe-edit-zone declarations and the generated manifest.
  *   (AX505, outdated scaffolded editable files, needs file contents: see `checkScaffoldStamps`, run by `sysmara doctor`.)
  * - **AX6xx** - Consistency checks for self-referencing module dependency declarations (AX601 is retired; allowed/forbidden overlap is AX301).
@@ -93,15 +94,26 @@ export function runDiagnostics(
     ...checkRecordRouteParams(specs, resolved),
   ];
 
-  const totalErrors = diagnostics.filter((d) => d.severity === 'error').length;
-  const totalWarnings = diagnostics.filter((d) => d.severity === 'warning').length;
-  const totalInfo = diagnostics.filter((d) => d.severity === 'info').length;
+  const reported = withoutDuplicateInvariantEntityWarnings(diagnostics);
+  const totalErrors = reported.filter((d) => d.severity === 'error').length;
+  const totalWarnings = reported.filter((d) => d.severity === 'warning').length;
+  const totalInfo = reported.filter((d) => d.severity === 'info').length;
 
   return {
     timestamp: buildTimestamp(),
     totalErrors,
     totalWarnings,
     totalInfo,
-    diagnostics,
+    diagnostics: reported,
   };
+}
+
+/**
+ * Drops each AX404 warning (orphans: invariant on a non-existent entity) whose
+ * invariant already has an AX205 error (references: invariant on an undefined
+ * entity) — both describe the same missing entity, so it is reported once.
+ */
+function withoutDuplicateInvariantEntityWarnings(diagnostics: readonly Diagnostic[]): Diagnostic[] {
+  const unresolved = new Set(diagnostics.filter((d) => d.code === 'AX205').map((d) => d.path));
+  return diagnostics.filter((d) => d.code !== 'AX404' || !unresolved.has(d.path));
 }

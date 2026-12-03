@@ -117,6 +117,20 @@ describe('parsePaginationParam', () => {
   it.each(['abc', '-1', '1.5', '10abc', ' 5'])('rejects %j with a ValidationError', (raw) => {
     expect(() => parsePaginationParam(raw, 'limit', 50)).toThrow(ValidationError);
   });
+
+  it('rejects digit strings beyond the safe integer range (they would lose precision)', () => {
+    expect(parsePaginationParam(String(Number.MAX_SAFE_INTEGER), 'offset', 0)).toBe(Number.MAX_SAFE_INTEGER);
+    for (const raw of ['9007199254740992', '99999999999999999999', '1'.repeat(400)]) {
+      try {
+        parsePaginationParam(raw, 'offset', 0);
+        expect.unreachable(`${raw} was accepted`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(ValidationError);
+        expect((err as ValidationError).message).toBe('Invalid offset: must be a non-negative integer');
+        expect((err as ValidationError).details).toEqual({ field: 'offset' });
+      }
+    }
+  });
 });
 
 describe('createCapabilityHandler list operation', () => {

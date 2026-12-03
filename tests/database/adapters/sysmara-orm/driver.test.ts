@@ -198,6 +198,12 @@ describe('InMemoryDriver', () => {
     expect(rows.map((r) => r.id)).toEqual(['t3']);
   });
 
+  it('throws for an INSERT without a column list instead of inserting nothing', async () => {
+    await expect(driver.query('INSERT INTO "todo" VALUES ($1, $2)', ['t1', 'x']))
+      .rejects.toThrow('InMemoryDriver cannot interpret SQL: INSERT INTO "todo" VALUES ($1, $2)');
+    expect((await driver.query('SELECT * FROM "todo"')).rows).toEqual([]);
+  });
+
   it('throws for a WHERE condition it cannot interpret', async () => {
     await seed('a');
     await expect(driver.query('SELECT * FROM "todo" WHERE "rank" > $1', [0]))

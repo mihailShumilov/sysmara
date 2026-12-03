@@ -1,4 +1,5 @@
 import { runDiagnostics } from '../../src/diagnostics/engine.js';
+import { checkOrphans } from '../../src/diagnostics/rules/orphans.js';
 import {
   formatDiagnosticsTerminal,
   formatDiagnosticsJSON,
@@ -606,5 +607,126 @@ describe('runDiagnostics policy evaluability (AX702)', () => {
       ],
     });
     expect(found).toEqual([]);
+  });
+});
+
+describe('runDiagnostics reference, boundary and orphan codes', () => {
+  const mod = (name: string, over: Partial<SystemSpecs['modules'][number]> = {}): SystemSpecs['modules'][number] => ({
+    name,
+    description: name,
+    entities: [],
+    capabilities: [],
+    allowedDependencies: [],
+    forbiddenDependencies: [],
+    ...over,
+  });
+  const entity = (name: string, module: string): SystemSpecs['entities'][number] => ({
+    name,
+    description: name,
+    module,
+    fields: [{ name: 'id', type: 'string', required: true }],
+  });
+  const capability = (name: string, over: Partial<SystemSpecs['capabilities'][number]> = {}): SystemSpecs['capabilities'][number] => ({
+    name,
+    description: name,
+    module: 'core',
+    entities: [],
+    input: [],
+    output: [],
+    policies: [],
+    invariants: [],
+    ...over,
+  });
+  const codes = (specs: SystemSpecs, code: string): Diagnostic[] => runDiagnostics(specs).diagnostics.filter((d) => d.code === code);
+
+  it('AX202 reports a capability listing an undefined policy', () => {
+    const found = codes(
+      makeSpecs({ modules: [mod('core', { capabilities: ['get_x'] })], capabilities: [capability('get_x', { policies: ['ghost'] })] }),
+      'AX202',
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('error');
+    expect(found[0]?.message).toContain("'ghost'");
+    expect(found[0]?.path).toBe('capabilities.get_x.policies');
+  });
+
+  it('AX205 reports an invariant on an undefined entity, and AX404 is not repeated for it', () => {
+    const specs = makeSpecs({
+      invariants: [{ name: 'positive', description: 'p', entity: 'ghost', rule: 'x > 0', severity: 'error', enforcement: 'runtime' }],
+    });
+    const ax205 = codes(specs, 'AX205');
+    expect(ax205).toHaveLength(1);
+    expect(ax205[0]?.severity).toBe('error');
+    expect(ax205[0]?.message).toBe("Invariant 'positive' references undefined entity 'ghost'");
+    // AX404 (orphans) would describe the same missing entity: AX205 already does
+    expect(codes(specs, 'AX404')).toEqual([]);
+  });
+
+  it('AX404 is still reported by the orphan check on its own', () => {
+    const found = checkOrphans(
+      makeSpecs({
+        invariants: [{ name: 'positive', description: 'p', entity: 'ghost', rule: 'x > 0', severity: 'error', enforcement: 'runtime' }],
+      }),
+    ).filter((d) => d.code === 'AX404');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('warning');
+    expect(found[0]?.message).toBe("Invariant 'positive' references non-existent entity 'ghost'");
+  });
+
+  it('AX208 reports a module listing an undefined entity', () => {
+    const found = codes(makeSpecs({ modules: [mod('core', { entities: ['ghost'] })] }), 'AX208');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('error');
+    expect(found[0]?.message).toContain("'ghost'");
+    expect(found[0]?.path).toBe('modules.core.entities');
+  });
+
+  it('AX209 reports a module listing an undefined capability', () => {
+    const found = codes(makeSpecs({ modules: [mod('core', { capabilities: ['ghost_cap'] })] }), 'AX209');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('error');
+    expect(found[0]?.message).toContain("'ghost_cap'");
+    expect(found[0]?.path).toBe('modules.core.capabilities');
+  });
+
+  it('AX303 reports dependencies on undefined modules (allowed and forbidden lists)', () => {
+    const found = codes(
+      makeSpecs({ modules: [mod('core', { allowedDependencies: ['nowhere'], forbiddenDependencies: ['elsewhere'] })] }),
+      'AX303',
+    );
+    expect(found.map((d) => d.path)).toEqual(['modules.core.allowedDependencies', 'modules.core.forbiddenDependencies']);
+    expect(found.every((d) => d.severity === 'error')).toBe(true);
+    expect(found[0]?.message).toBe("Module 'core' depends on undefined module 'nowhere'");
+  });
+
+  it('AX304 reports a capability using an entity of a module it may not depend on', () => {
+    const specs = makeSpecs({
+      modules: [mod('core', { capabilities: ['get_invoice'] }), mod('billing', { entities: ['invoice'] })],
+      entities: [entity('invoice', 'billing')],
+      capabilities: [capability('get_invoice', { entities: ['invoice'] })],
+    });
+    const found = codes(specs, 'AX304');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('error');
+    expect(found[0]?.message).toBe(
+      "Capability 'get_invoice' in module 'core' uses entity 'invoice' which is outside its module boundary",
+    );
+  });
+
+  it('AX304 is not reported when the owning module is an allowed dependency', () => {
+    const specs = makeSpecs({
+      modules: [mod('core', { capabilities: ['get_invoice'], allowedDependencies: ['billing'] }), mod('billing', { entities: ['invoice'] })],
+      entities: [entity('invoice', 'billing')],
+      capabilities: [capability('get_invoice', { entities: ['invoice'] })],
+    });
+    expect(codes(specs, 'AX304')).toEqual([]);
+    expect(runDiagnostics(specs).totalErrors).toBe(0);
+  });
+
+  it('AX602 reports a module that forbids itself', () => {
+    const found = codes(makeSpecs({ modules: [mod('auth', { forbiddenDependencies: ['auth'] })] }), 'AX602');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('error');
+    expect(found[0]?.path).toBe('modules.auth.forbiddenDependencies');
   });
 });
