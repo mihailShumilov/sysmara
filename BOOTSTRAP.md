@@ -169,8 +169,9 @@ capabilities:
 - Every capability must reference at least one entity
 - Every capability must belong to exactly one module
 - `policies` and `invariants` arrays are required (use `[]` if none apply)
-- Input fields are what the caller provides. Creates and updates write **only** declared inputs that are entity columns: undeclared columns in the request body (e.g. an `author_id` read by an `is_owner` policy) are dropped, and keys unknown to both the entity and the inputs are a 400. Declare every field a client may set, including `id` on create if clients choose ids (otherwise one is generated)
-- Output fields are what the capability returns
+- Input fields are what the caller provides. Creates and updates write **only** declared inputs that are entity columns: undeclared columns in the request body (e.g. an `author_id` read by an `is_owner` policy) are dropped, and keys unknown to both the entity and the inputs are a 400. Declare every field a client may set, including `id` on create if clients choose ids (otherwise one is generated). Values are type-checked against the column (400 on a mismatch)
+- Associates (`tag_`, `link_`, `invite_`) follow the same rule on the **link** entity: declare the link fields a client may set (e.g. `tag_id`). The owner foreign key (`<owner>_id`, e.g. `post_id`) is always taken from the route `:id`, the record the policies were checked against; a body value for it is ignored, so do not declare it as an input
+- Output fields are what the capability returns: responses contain only declared outputs that are entity columns (an output naming no column, such as an entity-typed wrapper, returns the whole record). List capabilities accept filters only for declared inputs
 
 **Routes and operations (verb → route conventions):**
 
@@ -186,9 +187,9 @@ The capability name decides the operation and the HTTP route. `sysmara start`, t
 | `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, `unflag_`, `suspend_`, `activate_`, `close_`, `reopen_`, `cancel_`, `verify_`, `complete_`, `assign_`, `block_`, `unblock_`, `ban_`, `unban_`, `lock_`, `unlock_`, `pin_`, `unpin_`, `feature_`, `unfeature_`, `hide_`, `unhide_` | `transition`: sets `status` (`publish_` → `published`, `approve_` → `approved`, `submit_*_for_review` → `in_review`, …) | `PATCH /<plural>/:id/<verb>` |
 | `tag_`, `link_`, `invite_` | `associate`: creates a record in the **link** entity | `POST /<owner plural>/:id/<verb>` |
 | `untag_`, `unlink_`, `kick_` | `dissociate`: deletes the link record named by the body `id` | `POST /<owner plural>/:id/<verb>` |
-| anything else | `custom` | `POST /<name-with-dashes>` |
+| anything else | `custom`: **not served generically** (501 until you implement it) | `POST /<name-with-dashes>` |
 
-Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` returns `{ owner, link }`. A status transition sets only its field; other body fields are ignored.
+Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` (from `@sysmara/core/model`) returns `{ owner, link }`. A dissociate deletes the link row named by the body `id` only if its `<owner>_id` is the route `:id` (otherwise 404). A status transition sets only its field; other body fields are ignored.
 
 For each entity you typically need:
 ```
@@ -199,10 +200,13 @@ update_<entity>  — PUT /<plural>/:id
 delete_<entity>  — DELETE /<plural>/:id
 ```
 
-Plus domain-specific capabilities, e.g. `complete_task` (PATCH /tasks/:id/complete) or `process_payment` (custom, POST /process-payment).
+Plus domain-specific capabilities, e.g. `complete_task` (PATCH /tasks/:id/complete) or `process_payment` (custom, POST /process-payment, `operation: custom`).
 
 **When to declare `operation`, `route` or `transition`:** only when inference is wrong. Explicit fields always win over the name.
-- A capability whose name matches no verb is `custom` and is served as a read by id at `POST /<name-with-dashes>`. If it lists or nests under a resource, declare it: `operation: list` plus `route: { method: GET, path: /workspaces/:id/members }`
+- A capability whose name matches no verb is `custom`. Custom capabilities are **not served generically**: `sysmara start` answers 501 `NOT_IMPLEMENTED`, and the scaffold writes a stub that throws `NotImplementedError` for you to implement in Step 11. Warning **AX703** lists every custom capability that declares no `operation`. Resolve each one:
+  - if it is really a generic operation, declare it: `escalate_request` → `operation: transition` plus `transition: { field: status, to: escalated }`; a nested list → `operation: list` plus `route: { method: GET, path: /workspaces/:id/members }`;
+  - if it needs your own code (notifications, payments, uploads), declare `operation: custom` and implement its handler
+- An explicit route names its record parameter `:id` or `:<entity>_id` (a single parameter also works). **AX704** (warning) flags a record operation whose route has several parameters and none of these
 - A status change with a non-standard field or value: `transition: { field: tier, to: gold }`
 - Two capabilities that resolve to the same method and path are error **AX701**, and so is a capability on a built-in route (`GET /health`, `GET /_sysmara/routes`). Give one of them an explicit `route`. Path parameter names do not matter: `/posts/:id` and `/posts/:postId` collide
 - Cross-validation rejects a `transition.field` that is not a field of the primary entity, a `transition` on a non-transition `operation`, and `operation: transition` without a declared or inferable target
@@ -244,7 +248,7 @@ policies:
 **Condition fields:**
 - `actor.*` / `caller.*` / `user.*` — the actor: `id`, `role`/`roles` (the role list from `X-Actor-Roles`), anything else from `actor.attributes`
 - `input.*`, `params.*`, `query.*`, `request.method`, `request.path` — the request. `action` is the capability name
-- `resource.*` — the record the capability targets. For `read`, `update`, `delete`, `transition`, `associate`, `dissociate` and `custom` capabilities, the record of the **first** entity (for associations, the owning entity) whose id is the `:id` route parameter (or a body `id`, not for associations) is loaded **before** policies run
+- `resource.*` — the record the capability targets. For `read`, `update`, `delete`, `transition`, `associate` and `dissociate` capabilities, the record of the **first** entity (for associations, the owning entity) whose id is the `:id` route parameter (or a body `id`, not for associations) is loaded **before** policies run
 - String values starting with one of these prefixes are references, e.g. `value: actor.id`
 
 **Resource conditions — what to expect:**
@@ -252,7 +256,7 @@ policies:
 - `create` and `list` have no record: `resource.*` resolves to nothing there. An `allow` on `resource.*` never matches (nobody gets in through it) and a `deny` on `resource.*` never fires. For lists, require the owner filter instead: `query.author_id eq actor.id` only lets callers list with `?author_id=<their id>`, and list handlers filter by query parameters
 - `resource` is the primary entity's own row. Relation paths such as `resource.workspace.owner_id` are not loaded: they resolve to nothing, so an `allow` on them never matches and a `deny` on them never fires. Put the owner field on the entity itself or check it in the handler
 - **Absent values**: a condition whose field or referenced value resolves to nothing is false for every operator except `exists: false`, including `neq` and `not_in`. A deny never fires on data that was not loaded
-- A `custom` capability loads its record only when its route has `:id` (or its input has an `id` field). Give it an explicit route such as `POST /<plural>/:id/<action>`
+- A `custom` capability loads no record: its hand-written handler enforces `wiring.policies` itself (with `authorizeRecord` if it targets a record). If it is really a transition or another generic operation on a record, declare that `operation` instead
 - **AX702** (warning) flags every `resource.*` path that can never see data: on create/list capabilities, on routes without `:id` and without an `id` input, and relation paths
 
 ### Step 6: Write Invariant Specs
@@ -378,7 +382,7 @@ This runs the full pipeline:
 1. Parse + validate all specs
 2. Cross-validate references
 3. Build system graph (`system-graph.json`) and system map (`system-map.json`)
-4. Compile capabilities → generate route handlers, test scaffolds, metadata in `app/generated/`
+4. Compile capabilities → generate route types, test scaffolds, metadata and the **capability wiring** in `app/generated/` (rewritten on every build)
 5. Scaffold starter implementation files in `app/` (entities, capabilities, policies, invariants, services)
 6. Generate database schema in `app/database/` (if database is configured in `sysmara.config.yaml`)
 7. Run diagnostics
@@ -407,36 +411,71 @@ Diagnostics run by `sysmara build` and `sysmara doctor` (`--json` for machine-re
 | AX404 | warning | Invariant references a non-existent entity | Define the entity or fix the invariant's `entity` |
 | AX501 | warning | A `generated` safe-edit zone has no file in the generated manifest | Rebuild, or fix the zone `path` |
 | AX502 | warning | Safe-edit zone and generated manifest disagree on a file's zone | Align the zone declaration with the manifest |
+| AX505 | warning (`sysmara doctor` only) | An editable file was scaffolded for an older layout (no `Scaffolded-By` stamp, or one older than 0.9.0) | Move it aside, run `sysmara build`, port your edits (see `docs/upgrading.md`) |
 | AX602 | error | Module lists itself in `allowedDependencies` | Remove the self-reference |
 | AX701 | error | Two capabilities resolve to the same method and path, or one shadows `GET /health` / `GET /_sysmara/routes` | Give one an explicit `route` |
 | AX702 | warning | A policy condition reads `resource.*` where no record is loaded (create/list, no `:id`, relation path) | Use `input.*`/`query.*`/`actor.*`, add `:id` to the route, or store the value on the entity |
+| AX703 | warning | A capability matches no verb rule and declares no `operation`, so `sysmara start` answers 501 for it | Declare its `operation` (and `transition`/`route` if needed), or `operation: custom` and implement the handler |
+| AX704 | warning | A record operation's explicit route has several parameters and none names the record | Name it `:id` or `:<entity>_id` |
+
+`sysmara start` refuses to serve specs that have diagnostic errors.
 
 ### Step 11: Implement Capability Logic
 
-`sysmara build` scaffolds a working handler for every capability in `app/capabilities/<name>.ts`. Each exports `handle<PascalName>(ctx)` and `setOrm(orm)`, and does the CRUD, transition or association work its operation implies. These files are generated once and are yours to edit; later builds never overwrite them. `app/generated/` is overwritten on every build, so never edit it.
+`sysmara build` scaffolds a handler for every capability in `app/capabilities/<name>.ts`. Each exports `handle<PascalName>(ctx)` and `setOrm(orm)`. These files are generated once and are yours to edit; later builds never overwrite them. `app/generated/` is rewritten on every build, so never edit it.
 
-Keep the authorization calls at the top of each handler when you edit it:
+The layout after `sysmara build`:
+
+```
+app/
+├── capabilities/<name>.ts      editable: the handler; reads its spec data from the wiring
+├── policies/<name>.ts          editable: policySpec('<name>') + an enforce hook for your own code
+├── invariants/<name>.ts        editable: validate<Name>(record), the rule in code
+├── entities/<name>.ts          editable: entity type + validator
+├── services/<module>.ts        editable: module service (trusted programmatic path)
+├── server.ts                   editable: bootstrap only, calls registerCapabilities(server, orm)
+└── generated/                  rewritten by every build
+    ├── wiring/capabilities/<name>.ts   wiring: policies, plans, defaults, outputs, transition, invariants
+    ├── wiring/policies.ts, wiring/index.ts
+    ├── handlers-index.ts       capability → handler; registerCapabilities()
+    ├── invariants-index.ts     validators by name; checkInvariants()
+    └── routes/, metadata/, tests/
+```
+
+Handlers do the CRUD, transition or association work their operation implies and read everything else from `wiring`, so editing the YAML (policies, inputs, outputs, invariants, new capabilities) takes effect on the next `sysmara build` without touching these files. Keep the calls that use `wiring` when you edit a handler:
 
 ```typescript
 // app/capabilities/update_task.ts (scaffolded, then edited)
 import type { HandlerContext } from '@sysmara/core';
-import { SysmaraORM, authorizeRecord } from '@sysmara/core';
-import { taskOwnerPolicy } from '../policies/task_owner_policy.js';
-// ...
+import { SysmaraORM, authorizeRecord, pickWritableInput, projectOutput } from '@sysmara/core';
+import type { UpdateTaskOutput } from '../generated/routes/update_task.js';
+import { wiring } from '../generated/wiring/capabilities/update_task.js';
+import { checkInvariants } from '../generated/invariants-index.js';
+import type { Task } from '../entities/task.js';
+// ... (getOrm / setOrm as scaffolded)
 
 export async function handleUpdateTask(ctx: HandlerContext): Promise<UpdateTaskOutput> {
   const orm = getOrm(ctx);
-  const repo = orm.repository<Task>('task', 'update_task');
-  // Loads the task, enforces policies with it as `resource` (403), then 400/404
-  const { id, record } = await authorizeRecord([taskOwnerPolicy], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'Task' });
+  const repo = orm.repository<Task>(wiring.entity, wiring.capability);
+  // Loads the task, enforces wiring.policies with it as `resource` (403), then 400/404
+  const { id, record } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
+  // Only declared, type-checked inputs are written
+  const data = pickWritableInput(ctx.body, wiring.updatePlan);
   // Your business logic here
-  const result = await repo.update(id, { title: (ctx.body as { title: string }).title });
-  return result as unknown as UpdateTaskOutput;
+  // Invariants are checked on the row as it would be stored, before writing (422)
+  checkInvariants(wiring.invariants, { ...record, ...data });
+
+  const result = await repo.update(id, data as Partial<Task>);
+  return projectOutput(result, wiring.outputFields) as unknown as UpdateTaskOutput;
 }
 ```
 
-Create and list handlers have no target record and call `enforcePolicies([...], ctx.actor, policyContextFor(ctx))` instead.
+Create and list handlers have no target record and call `enforcePolicies(wiring.policies, ctx.actor, policyContextFor(ctx))` instead. Custom capabilities (`operation: custom`) get a stub that throws `NotImplementedError` (501): write their logic there, and call the same helpers.
+
+Implement each invariant's rule in `app/invariants/<name>.ts` (`validate<Name>(record)` returns `null` or a violation). Generated create, update, transition and associate handlers run the runtime invariants of the record before writing; an `error` violation is HTTP 422 `INVARIANT_VIOLATION` and nothing is stored. `sysmara start` does not run invariants.
+
+If a capability's `operation` changes, move its handler aside and rebuild: the operation is the one thing the scaffold fixes. `sysmara doctor` reports **AX505** for editable files scaffolded for an older layout (see `docs/upgrading.md`).
 
 ### Step 12: Write Tests
 
@@ -469,7 +508,7 @@ npx vitest run
 
 ### Step 13: Start the Server
 
-Either way, every capability is served at the route from the verb → route table in Step 4, and the same policies authorize the same requests.
+Either way, every capability is served at the route from the verb → route table in Step 4, and the same policies authorize the same requests. Custom capabilities answer 501 until their handler is implemented; only the generated app runs your handlers and invariants.
 
 **Option A — no code: `sysmara start`.** Parses the specs, connects to the configured database, applies the schema and auto-wires a generic handler for every capability:
 
@@ -477,7 +516,7 @@ Either way, every capability is served at the route from the verb → route tabl
 npx sysmara start            # --port <n>, --host <h>, --no-schema
 ```
 
-**Option B — the generated app: `app/server.ts`.** `sysmara build` writes `app/server.ts`. It registers your handlers from `app/capabilities/` at the same routes. The generated project compiles it with `tsc` and runs the output:
+**Option B — the generated app: `app/server.ts`.** `sysmara build` writes `app/server.ts`, a bootstrap that calls the generated `registerCapabilities(server, orm)`: it registers your handlers from `app/capabilities/` at the same routes, and picks up capabilities added later after `sysmara build`. The generated project compiles it with `tsc` and runs the output:
 
 ```bash
 npm run build    # sysmara build && tsc -p tsconfig.json → dist/app/server.js
@@ -542,6 +581,10 @@ Before reporting completion, verify:
 11. **Listing a policy only in the policy's `capabilities`** — enforcement follows each capability's own `policies` array.
 
 12. **Requiring a compensation on the failing step** — `onFailure: compensate` undoes the steps that already completed; give `compensation` to the steps whose effects must be undone.
+
+13. **Leaving AX703 unresolved** — a capability named outside the verb table (`process_payment`, `escalate_request`) answers 501. Declare its `operation` (`transition`, `custom`, …).
+
+14. **Declaring the owner foreign key on an associate** — `post_id` on `tag_post` comes from the route `:id`; a body value is ignored.
 
 ## Quick Reference: Field Types
 

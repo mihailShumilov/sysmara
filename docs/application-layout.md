@@ -15,8 +15,9 @@ This document defines the canonical directory structure for applications built w
   /routes                   Route definitions and middleware
   /services                 Shared application services
   /adapters                 External system adapters (DB, APIs, etc.)
-  /generated                Compiler-generated code (DO NOT EDIT)
-  server.ts                 Generated server entry: registers every handler at its resolved route
+  /generated                Compiler-generated code, rewritten by every build (DO NOT EDIT):
+                            wiring/, handlers-index.ts, invariants-index.ts, routes/, metadata/, tests/
+  server.ts                 Bootstrap (editable): calls the generated registerCapabilities()
   /protected                Infrastructure code (REQUIRES AUTHORIZATION)
   /tests                    Application tests
 

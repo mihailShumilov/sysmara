@@ -72,7 +72,7 @@ Every capability resolves to an **operation** (`create`, `read`, `list`, `update
 | `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `cancel_`, `complete_`, `assign_`, … (28 status verbs) | `transition` (sets `status`) | `PATCH /<plural>/:id/<verb>` |
 | `tag_`, `link_`, `invite_` | `associate` | `POST /<owner plural>/:id/<verb>` |
 | `untag_`, `unlink_`, `kick_` | `dissociate` | `POST /<owner plural>/:id/<verb>` |
-| anything else | `custom` | `POST /<name-with-dashes>` |
+| anything else | `custom`: not served generically (501 until its handler is implemented; AX703 until it declares `operation`) | `POST /<name-with-dashes>` |
 
 `<plural>` is the first entry of `entities` plus `s`. For associations it is the owning entity: `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`, and rows go to the link entity `post_tag` (see `resolveAssociation()`). The full list of status verbs and their target values is in [BOOTSTRAP.md](../BOOTSTRAP.md#step-4-write-capability-specs).
 
@@ -101,7 +101,7 @@ capabilities:
     transition: { field: tier, to: gold }   # implies operation: transition
 ```
 
-Run `sysmara explain capability <name>` to see the resolved operation and route, and whether they were inferred or declared. **AX701** (error) reports two capabilities with the same method and path (parameter names are ignored), or a capability that shadows `GET /health` or `GET /_sysmara/routes`. Fix it with an explicit `route`.
+Run `sysmara explain capability <name>` to see the resolved operation, route and transition, and for each whether it was inferred or declared. **AX703** (warning) lists custom capabilities without an `operation`; **AX704** (warning) flags a record operation whose explicit route has several parameters and none named `:id` or `:<entity>_id`. **AX701** (error) reports two capabilities with the same method and path (parameter names are ignored), or a capability that shadows `GET /health` or `GET /_sysmara/routes`. Fix it with an explicit `route`.
 
 ## Policy Enforcement
 
@@ -110,7 +110,7 @@ The same runtime (`enforcePolicies` / `authorizeRecord` in `@sysmara/core`) auth
 - **Deny wins**: a listed `deny` policy whose conditions all match forbids the request.
 - **Allows are OR-ed**: if a capability lists `allow` policies, at least one must match. With no policies the capability is open.
 - **Fail-closed**: undefined policy names and unknown operators never grant access. A violation is HTTP 403 `FORBIDDEN` (`Policy violation: <name>`).
-- **Resource conditions**: capabilities that target an existing record (`read`, `update`, `delete`, `transition`, `associate`, `dissociate`, `custom`) load the record of their first entity (for associations, the owning entity, e.g. `post` for `tag_post`) by `:id` (or a body `id`, not for associations, whose body `id` names the link row) **before** policies run, and expose it as `resource.*`. `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403) → missing id (400) → missing record (404), so unauthorized callers cannot probe which ids exist. `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are not loaded. In both cases `allow` conditions on them never match and `deny` conditions on them never fire: a condition on an absent value is false for every operator except `exists: false`, including `neq` and `not_in`. **AX702** (warning) reports such conditions, and also `resource.*` on routes without `:id` (and no `id` input).
+- **Resource conditions**: capabilities that target an existing record (`read`, `update`, `delete`, `transition`, `associate`, `dissociate`) load the record of their first entity (for associations, the owning entity, e.g. `post` for `tag_post`) by `:id` (or a body `id`, not for associations, whose body `id` names the link row) **before** policies run, and expose it as `resource.*`. `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403) → missing id (400) → missing record (404), so unauthorized callers cannot probe which ids exist. `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are not loaded. In both cases `allow` conditions on them never match and `deny` conditions on them never fire: a condition on an absent value is false for every operator except `exists: false`, including `neq` and `not_in`. **AX702** (warning) reports such conditions, and also `resource.*` on routes without `:id` (and no `id` input).
 - Enforcement follows each capability's own `policies` array.
 - A policy's `actor` field is a required, descriptive label; it is not evaluated. Put role and identity checks in `conditions`.
 - **The actor is client-supplied.** `sysmara start` and the generated server read it from the `X-Actor-Id` / `X-Actor-Roles` headers, which any client can set. Use `sysmara start` for development or trusted networks; in production put authentication in front, or pass your own `actorExtractor` to `SysmaraServer`.

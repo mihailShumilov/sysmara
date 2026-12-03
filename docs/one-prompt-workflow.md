@@ -124,8 +124,9 @@ Run `npx vitest run` and fix any failures.
 Prompt:
 
 ```
-Start the generated server: `npx tsx app/server.ts` (registers every handler
-from app/capabilities/ at its resolved route). For a no-code server, run
+Start the generated server: `npm run build && npm start` (app/server.ts calls
+registerCapabilities(), which registers every handler from app/capabilities/
+at its resolved route). For a no-code server, run
 `npx sysmara start` instead: it serves the same routes with the same policies.
 Routes follow BOOTSTRAP.md Step 4 (e.g. create_task → POST /tasks,
 complete_task → PATCH /tasks/:id/complete).
@@ -157,10 +158,10 @@ Do the following in order:
 3. Run `sysmara validate` — fix any errors
 4. Run `sysmara build` — verify success
 5. Implement capability handlers in app/capabilities/ (scaffolded by the build)
-6. Check routes with `sysmara explain capability <name>`; fix any AX701
+6. Check routes with `sysmara explain capability <name>`; fix any AX701, and declare an `operation` for every capability AX703 lists
 7. Write tests in app/tests/
 8. Run tests with `npx vitest run`
-9. Start the server (`npx tsx app/server.ts` or `npx sysmara start`) and verify /health responds
+9. Start the server (`npm run build && npm start`, or `npx sysmara start`) and verify /health responds
 
 Follow BOOTSTRAP.md exactly. Use snake_case everywhere. Entities singular,
 modules plural. Do not skip validation.
@@ -184,11 +185,11 @@ my-task-manager/
 │   ├── modules.yaml         # auth, workspaces, tasks
 │   └── flows.yaml           # task_lifecycle flow
 ├── app/
-│   ├── server.ts            # generated entry: every handler at its resolved route
+│   ├── server.ts            # bootstrap: registerCapabilities() serves every handler
 │   ├── capabilities/        # 13 capability handlers (scaffolded, then edited)
-│   ├── policies/            # policy specs, evaluated by the @sysmara/core runtime
+│   ├── policies/            # policySpec() hooks; the policies come from the YAML
 │   ├── tests/               # test files
-│   └── generated/           # compiler output (routes, tests, metadata)
+│   └── generated/           # rewritten by every build (wiring, routes, tests, metadata)
 └── .framework/
     ├── system-graph.json
     └── system-map.json
@@ -200,7 +201,7 @@ my-task-manager/
 sysmara validate    # 0 errors
 sysmara build       # Success
 npx vitest run      # All tests pass
-npx tsx app/server.ts   # Server running on :3000 (or: npx sysmara start)
+npm run build && npm start   # Server running on :3000 (or: npx sysmara start)
 curl localhost:3000/health  # {"status":"ok"}
 ```
 

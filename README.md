@@ -105,7 +105,11 @@ sysmara build           # Full build pipeline
 sysmara start           # Start the server with auto-wired routes
 ```
 
-That's it. `sysmara start` parses your YAML specs, connects to the database, creates tables, auto-wires every capability to an HTTP route, and starts the server. No manual route registration, no entry point boilerplate.
+That's it. `sysmara start` parses your YAML specs, runs the diagnostics, connects to the database, creates tables, auto-wires every capability to an HTTP route, and starts the server. No manual route registration, no entry point boilerplate.
+
+`sysmara start` **refuses to serve specs with diagnostic errors**: it prints them and exits 1 before touching the database (warnings such as AX703 are printed and do not block). It also prints a warning that it trusts the client-supplied `X-Actor-Id` / `X-Actor-Roles` headers (see [Policy enforcement](#policy-enforcement)). It does not run invariants, which are application code; generated apps do.
+
+> **Upgrading from 0.8?** Read [Upgrading from 0.8 to 0.9](docs/upgrading.md): routes, status codes, the generated app layout and some exports changed.
 
 ```
 SysMARA Server
@@ -124,7 +128,7 @@ SysMARA Server
 
 ### Alternative: Build generates a server entry point
 
-`sysmara build` also generates `app/server.ts` — a standalone entry point that imports all scaffolded capability handlers and registers them as routes. You can customize it. The generated project compiles it with TypeScript and runs the compiled output, so it works on every supported Node version (>= 20) without a TypeScript loader:
+`sysmara build` also generates `app/server.ts`, a standalone bootstrap (config, ORM, actor extractor, listen, shutdown) that calls `registerCapabilities(server, orm)` from the generated `app/generated/handlers-index.ts`. It lists no routes itself, so a capability added to the specs is served after the next `sysmara build`. You can customize it. The generated project compiles it with TypeScript and runs the compiled output, so it works on every supported Node version (>= 20.19) without a TypeScript loader:
 
 | Script | Runs |
 |---|---|
@@ -142,7 +146,7 @@ SysMARA Server
 sysmara doctor
 ```
 
-Runs the diagnostics engine (29 AX diagnostic codes, AX101–AX702) and outputs a detailed report of errors, warnings, and suggestions.
+Runs the diagnostics engine (32 AX diagnostic codes, AX101–AX704) and outputs a detailed report of errors, warnings, and suggestions. Its *Scaffold Stamps* section reports **AX505** (warning) for editable files scaffolded for an older layout: each scaffolded file carries a `// Scaffolded-By: @sysmara/core@<version>` line, and a file without one, or from before the 0.9.0 layout, should be re-scaffolded (see [the upgrade guide](docs/upgrading.md)). AX505 never makes doctor unhealthy.
 
 ### Generate the system graph
 
@@ -376,17 +380,13 @@ my-app/
     glossary.yaml
   app/                       # Application code
     entities/                # Entity type definitions
-    capabilities/            # Capability implementations
-    policies/                # Policy enforcement logic
-    invariants/              # Invariant check implementations
-    modules/                 # Module bootstrap and wiring
-    flows/                   # Flow orchestration
-    routes/                  # HTTP route definitions
-    services/                # Business logic services
-    adapters/                # External system adapters
-    generated/               # Framework-generated code (do not edit)
-    protected/               # Protected framework internals
-    tests/                   # Test files
+    capabilities/            # Capability handlers (thin; read generated/wiring)
+    policies/                # Policy hooks (the policy itself comes from the specs)
+    invariants/              # Invariant validators
+    services/                # Module services
+    server.ts                # Bootstrap only; calls registerCapabilities()
+    modules/ flows/ routes/ adapters/ protected/ tests/   # optional, yours
+    generated/               # Framework-generated code, rewritten by every build
   .framework/                # Generated framework artifacts
     system-graph.json
     system-map.json
@@ -397,17 +397,31 @@ my-app/
 | Directory | Purpose |
 |-----------|---------|
 | `entities/` | TypeScript type definitions for domain entities |
-| `capabilities/` | Implementation files for each capability |
-| `policies/` | Policy enforcement functions |
-| `invariants/` | Invariant check implementations |
-| `modules/` | Module initialization and dependency wiring |
-| `flows/` | Multi-step flow orchestration logic |
-| `routes/` | HTTP route handler definitions |
-| `services/` | Shared business logic services |
-| `adapters/` | Adapters for databases, APIs, and external systems |
-| `generated/` | Auto-generated code from the capability compiler |
-| `protected/` | Framework-managed files with protected regions |
-| `tests/` | Test files for capabilities, policies, and invariants |
+| `capabilities/` | One handler per capability. Scaffolded once, then yours; spec data comes from the generated wiring |
+| `policies/` | `<camel>Policy = policySpec('<name>')` plus an editable `enforce<Name>()` hook for application code |
+| `invariants/` | `validate<Name>(record)` per invariant; registered by name in `generated/invariants-index.ts` |
+| `services/` | Module service classes (trusted programmatic paths) |
+| `server.ts` | Bootstrap only: config, ORM, actor extractor, `registerCapabilities(server, orm)` |
+| `modules/`, `flows/`, `routes/`, `adapters/`, `protected/`, `tests/` | Optional directories for your own code |
+| `generated/` | Rewritten by every `sysmara build`; never edit (see below) |
+
+Spec data lives only in the generated zone, so editing the YAML changes a generated app on the next `sysmara build` without touching editable files:
+
+```
+app/generated/
+  wiring/capabilities/<name>.ts   wiring: CapabilityWiring (operation, route, idParam, entity, linkEntity,
+                                  policies, requiredInputs, createDefaults, plans, outputFields,
+                                  transition, invariants)
+  wiring/policies.ts              every declared policy + policySpec(name) (deny-all once removed)
+  wiring/index.ts                 capabilities by name + the route table
+  handlers-index.ts               capability → handler module; registerCapabilities(server, orm)
+  invariants-index.ts             invariant validators by name; checkInvariants(names, record)
+  routes/<name>.ts                Input/Output types
+  metadata/<name>.json            capability metadata
+  tests/<name>.test.ts            test scaffolds
+```
+
+Scaffolded editable files carry a `// Scaffolded-By: @sysmara/core@<version>` stamp; `sysmara doctor` flags files from an older layout (AX505). The only thing a handler takes from its scaffold is the shape its **operation** implies, so changing a capability's operation means re-scaffolding its handler.
 
 ### System Specs (`system/`)
 
@@ -520,15 +534,19 @@ By default they are inferred from the capability name. Prefixes are matched with
 | `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, `unflag_`, `suspend_`, `activate_`, `close_`, `reopen_`, `cancel_`, `verify_`, `complete_`, `assign_`, `block_`, `unblock_`, `ban_`, `unban_`, `lock_`, `unlock_`, `pin_`, `unpin_`, `feature_`, `unfeature_`, `hide_`, `unhide_` | `transition` (sets `status`, e.g. `publish_` → `published`, `submit_*_for_review` → `in_review`) | `PATCH /<plural>/:id/<verb>` |
 | `tag_`, `link_`, `invite_` | `associate` (creates a record in the link entity) | `POST /<owner plural>/:id/<verb>` |
 | `untag_`, `unlink_`, `kick_` | `dissociate` (deletes the link record named by the body `id`) | `POST /<owner plural>/:id/<verb>` |
-| anything else | `custom` | `POST /<name-with-dashes>` |
+| anything else | `custom` (not served generically: 501 until implemented) | `POST /<name-with-dashes>` |
 
-Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` returns `{ owner, link }`.
+**Custom capabilities.** A capability that matches no verb rule is `custom`. `sysmara start` answers it with `501 NOT_IMPLEMENTED`, and the scaffold writes a handler stub that throws `NotImplementedError` for you to implement. Warning **AX703** lists custom capabilities that declare no `operation`: declare the operation if it is one of the generic ones (`operation: transition` plus `transition: { field: status, to: escalated }`, say) so it is served generically, or `operation: custom` once you implement it by hand.
+
+Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` (from `@sysmara/core/model`) returns `{ owner, link }`.
 
 A status transition sets only its field (`status` by default). Other body fields are ignored; use an update capability to edit them.
 
-**Creates and updates write only declared inputs.** A create or update writes only the body fields that are declared in the capability's `input` list **and** are columns of the entity (an update never writes `id`). Entity columns the capability does not declare are silently dropped, so a client cannot set, say, the `author_id` an `is_owner` policy reads by adding it to an update body. Body keys that are neither entity columns nor declared inputs are rejected with 400 `VALIDATION_ERROR` (`details: { entity, fields }`), and an update with nothing writable is a 400. Declare every field a client may set as an input, including a client-chosen `id` on create (otherwise one is generated). `sysmara start` and generated handlers share this through `capabilityWritePlan()` / `pickWritableInput()` from `@sysmara/core`. Unknown query filters and `order_by` columns on list routes are a 400 as well.
+**Creates and updates write only declared inputs.** A create or update writes only the body fields that are declared in the capability's `input` list **and** are columns of the entity (an update never writes `id`). Entity columns the capability does not declare are silently dropped, so a client cannot set, say, the `author_id` an `is_owner` policy reads by adding it to an update body. Body keys that are neither entity columns nor declared inputs are rejected with 400 `VALIDATION_ERROR` (`details: { entity, fields }`), and an update with nothing writable is a 400. Declare every field a client may set as an input, including a client-chosen `id` on create (otherwise one is generated). Values are type-checked against the column before writing (strings, UUIDs, integers, numbers, booleans including `1`/`0`, dates, json); a mismatch is a 400 with `details.field`. `sysmara start` and generated handlers share this through `pickWritableInput()` from `@sysmara/core` (the plan comes from `capabilityWritePlan()` in `@sysmara/core/runtime`).
 
-**Associates follow the same rule on the link entity.** An associate (`tag_post` → a `post_tag` row) writes only declared inputs that are columns of the link entity; other link columns are dropped and keys that are neither are a 400 (`details: { entity, fields }`). The owner foreign key (`<owner>_id`, e.g. `post_id`) is always set from the route `:id`, the record the policies were checked against, and never from the body, so a client cannot attach a row to a record it was not authorized for. Shared through `associationWritePlan()` / `pickAssociationInput()`.
+**Responses and lists follow the declared fields.** A response contains only the capability's declared `output` fields that are entity columns (an output that names no column, such as an entity-typed or list wrapper output, returns whole records). List routes accept `?<input>=value` filters only for declared inputs, `order_by` only for exposed fields, `order_dir` `asc`/`desc`, and `limit` up to 1000 (default 50); anything else is a 400. Booleans round-trip as `true`/`false` on every database.
+
+**Associates follow the same rule on the link entity.** An associate (`tag_post` → a `post_tag` row) writes only declared inputs that are columns of the link entity; other link columns are dropped and keys that are neither are a 400 (`details: { entity, fields }`). The owner foreign key (`<owner>_id`, e.g. `post_id`) is always set from the route `:id`, the record the policies were checked against, and never from the body, so a client cannot attach a row to a record it was not authorized for. Shared through `pickAssociationInput()` (the plan comes from `associationWritePlan()` in `@sysmara/core/runtime`). A dissociate removes only a link row whose `<owner>_id` is the route `:id`; another owner's row is a 404.
 
 `SysmaraORM.capability()` and the generated `services/<module>.ts` classes are **trusted programmatic paths**: they enforce no policies and write the input they are given as-is. Call them from your own code with data you have already validated, never with a raw request body.
 
@@ -564,7 +582,9 @@ capabilities:
       to: gold
 ```
 
-`sysmara explain capability <name>` shows the resolved operation and route, and whether they were inferred or declared. Diagnostic **AX701** (error) reports two capabilities that resolve to the same method and path (path parameter names are ignored), or a capability that shadows a built-in route (`GET /health`, `GET /_sysmara/routes`). Fix it by declaring a `route`. Cross-validation also reports a `transition.field` that is not a field of the primary entity, a `transition` on a non-`transition` operation, and `operation: transition` with no target that can be determined.
+An explicit route names its record parameter `:id`, `:<entity>_id`, or uses a single parameter; **AX704** (warning) flags a record operation whose route has several parameters and none of these.
+
+`sysmara explain capability <name>` shows the resolved operation, route and transition, and for each whether it was inferred or declared (`--json`: `semanticsOrigin: { operation, route, transition }`, each `'spec'` or `'inferred'`). The same resolved semantics are on each capability node of `.framework/system-graph.json`. Diagnostic **AX701** (error) reports two capabilities that resolve to the same method and path (path parameter names are ignored), or a capability that shadows a built-in route (`GET /health`, `GET /_sysmara/routes`). Fix it by declaring a `route`. Cross-validation also reports a `transition.field` that is not a field of the primary entity, a `transition` on a non-`transition` operation, and `operation: transition` with no target that can be determined.
 
 ### Policy
 
@@ -589,7 +609,7 @@ policies:
 - A `deny` policy whose conditions all match forbids the request.
 - If the capability lists `allow` policies, at least one of them must match.
 - A capability without policies is open.
-- An undefined policy or an unknown operator fails closed.
+- An undefined policy fails closed (deny-all). A condition with an unknown operator is not evaluable: it never makes an `allow` policy match, and a `deny` policy fires unless another of its conditions is definitely false.
 
 A violation returns HTTP 403 with code `FORBIDDEN` and the message `Policy violation: <policy>`.
 
@@ -605,7 +625,7 @@ Condition fields resolve as follows:
 
 String values with one of those prefixes are references, for example `value: actor.id`. `has_role` matches any of the listed roles, and `exists` with `"false"` requires the field to be absent.
 
-`resource.*` resolves against the record the capability targets. `read`, `update`, `delete`, `transition`, `associate`, `dissociate` and `custom` capabilities load that record **before** policies run: the row of the first entity (for associations, the owning entity) whose id is the `:id` route parameter, or a body `id` (not for associations). `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403), then missing id (400), then missing record (404), so callers without permission cannot probe which ids exist. Only that row is loaded: `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are never loaded.
+`resource.*` resolves against the record the capability targets. `read`, `update`, `delete`, `transition`, `associate` and `dissociate` capabilities load that record **before** policies run (custom capabilities load nothing: their hand-written handler decides): the row of the first entity (for associations, the owning entity) whose id is the `:id` route parameter, or a body `id` (not for associations). `is_owner` compares `actor.id` with `value: resource.<owner_field>` (a bare `<owner_field>` means the same). The order is policies (403), then missing id (400), then missing record (404), so callers without permission cannot probe which ids exist. Only that row is loaded: `create` and `list` have no record, and relation paths such as `resource.workspace.owner_id` are never loaded.
 
 **Absent values.** When a condition's field, or a reference in its value, resolves to nothing (`undefined` or `null`), the condition is **false for every operator except `exists: false`**. This includes `neq` and `not_in`. So an `allow` condition on absent data never grants access, and a `deny` condition on absent data never fires. A deny cannot lock everyone out, `super_admin` included, just because the data it inspects was not loaded. An empty string or an empty role list is present, not absent.
 
@@ -628,6 +648,8 @@ invariants:
     enforcement: runtime     # runtime | compile | both
 ```
 
+Generated apps check `runtime` and `both` invariants of the record a capability writes **before** the write: create, update, transition and associate handlers call `checkInvariants(wiring.invariants, candidate)` on the row as it would be stored. An `error` violation is `422 INVARIANT_VIOLATION` (`details.invariant`) and nothing is written; `warning` violations are returned and do not block. Validators live in `app/invariants/<name>.ts` and are registered by name in `app/generated/invariants-index.ts`, so an invariant added to a capability in the YAML is enforced after the next `sysmara build`. `sysmara start` does not run invariants.
+
 ## v0.9.0 Status
 
 ### Production-Ready
@@ -636,7 +658,7 @@ invariants:
 - Cross-reference validation engine
 - System graph generation (nodes + typed edges)
 - System map generation (AI-facing module index)
-- Diagnostics engine with 29 AX codes (AX101–AX702)
+- Diagnostics engine with 32 AX codes (AX101–AX704)
 - Capability compiler with route handler and test scaffold generation
 - **Scaffold generator** — starter entity/capability/policy/invariant/service files from specs (with proper status-transition and association logic)
 - Module boundary enforcement
@@ -647,11 +669,13 @@ invariants:
 - CLI commands: init, add, validate, build, graph, compile, scaffold, start, doctor, explain, impact, plan, check boundaries, db, flow
 - **`sysmara start`** — auto-wires all capabilities to HTTP routes, connects to DB, applies schema, starts server, and **enforces capability policies** (403 on violation), with the same semantics as generated handlers
 - **Mass-assignment guard** — creates and updates write only the capability's declared inputs; unknown body keys, query filters and `order_by` columns are a 400
-- **Single source of capability semantics** — `resolveCapability()` drives the routes and operations of `sysmara start`, the generated server, the scaffolding and the ORM. Optional explicit `operation`, `route` and `transition` spec fields override name inference, AX701 catches route collisions, and AX702 catches policy conditions that can never be evaluated
+- **Single source of capability semantics** — `resolveCapability()` drives the routes and operations of `sysmara start`, the generated server, the scaffolding and the ORM. Optional explicit `operation`, `route` and `transition` spec fields override name inference, AX701 catches route collisions, AX702 catches policy conditions that can never be evaluated, AX703 lists custom capabilities without an `operation`, and AX704 flags routes that do not name their record
+- **Generated wiring** — implement-mode apps read every spec-derived value from `app/generated/wiring/`, rewritten by each `sysmara build`, so YAML edits (policies, inputs, outputs, new capabilities, invariants) take effect without touching editable files; AX505 flags editable files from an older layout
+- **Invariants before writes** — generated handlers check runtime invariants on the candidate row before writing (422 `INVARIANT_VIOLATION`)
 - **Real database drivers** — PostgreSQL (`pg`), MySQL (`mysql2`), SQLite (`better-sqlite3`), in-memory fallback
-- **Server entry point generation** — `sysmara build` generates `app/server.ts` with all routes wired (including status-transition and association routes)
+- **Server entry point generation** — `sysmara build` generates a bootstrap-only `app/server.ts` that registers every capability through the generated `registerCapabilities()`
 - **Proper error mapping** — policy violations return 403, not found returns 404 (including scaffolded read and status-transition handlers), validation returns 400, oversized request bodies return 413 (in both `sysmara start` and generated handlers)
-- **Pagination** — list handlers support `?limit=N&offset=N&order_by=field&order_dir=asc|desc` (default limit 50); `order_dir` is case-insensitive, and an invalid direction or a non-integer/negative `limit`/`offset` returns 400
+- **Pagination** — list handlers support `?limit=N&offset=N&order_by=field&order_dir=asc|desc` (default limit 50, at most 1000); `order_dir` is case-insensitive, and an invalid direction, a non-integer/negative `limit`/`offset` or a `limit` above 1000 returns 400
 - **Request limits** — request bodies are capped at 1 MiB by default (`maxBodySize` server option)
 - **Validated configuration** — `sysmara.config.yaml`, including the `database` section, is checked against a schema
 - **tsconfig.json generation** — `sysmara init` generates a TypeScript config out of the box
@@ -681,9 +705,9 @@ invariants:
 npm install @sysmara/core
 ```
 
-Requires Node.js 20 or later.
+Requires Node.js 20.19 or later.
 
-The runtime dependencies are `yaml` and [zod](https://zod.dev) 4. The spec, config and change-plan schemas exported from `@sysmara/core` and `@sysmara/core/spec` (`entitySpecSchema`, `sysmaraConfigSchema`, `changePlanSchema`, ...) are zod 4 schemas, so compose them with zod 4 rather than zod 3. Their default error messages are zod 4's; pass the exported `specErrorMap` (`schema.safeParse(value, { error: specErrorMap })`) to get the same wording `sysmara validate` prints (`Required`, `Expected string, received number`, ...).
+The runtime dependencies are `yaml` and [zod](https://zod.dev) 4. The spec, config and change-plan schemas exported from `@sysmara/core` (`entitySpecSchema`, `changePlanSchema`, ...) and `@sysmara/core/spec` (also `sysmaraConfigSchema`) are zod 4 schemas, so compose them with zod 4 rather than zod 3. Their default error messages are zod 4's; pass the exported `specErrorMap` (`schema.safeParse(value, { error: specErrorMap })`) to get the same wording `sysmara validate` prints (`Required`, `Expected string, received number`, ...).
 
 ## CLI
 
@@ -851,9 +875,27 @@ server.get('/users/:id', 'get_user', async (ctx) => {
 await server.start();
 ```
 
-Throw `NotFoundError` (404), `ValidationError` / `BadRequestError` (400), `ForbiddenError` (403) or `PayloadTooLargeError` (413) from handlers; any other `SysmaraError` uses its own status code, and unknown errors become 500.
+Throw `NotFoundError` (404), `ValidationError` / `BadRequestError` (400), `ForbiddenError` (403), `ConflictError` (409), `PayloadTooLargeError` (413), `InvariantViolationError` (422) or `NotImplementedError` (501) from handlers; any other `SysmaraError` uses its own status code, and unknown errors become 500. Every `SysmaraError` accepts `{ cause }`; the server logs the stack and cause of unexpected errors and sends the client only `INTERNAL_ERROR`.
 
 `start()` installs SIGINT/SIGTERM handlers for graceful shutdown; `stop()` removes them, so servers can be started and stopped repeatedly (e.g. in tests) without leaking process listeners.
+
+### Stable API and subpaths
+
+The package root, `@sysmara/core`, is the stable API: everything generated code imports, plus the functions documented above. `tests/integration/public-api.test.ts` pins the exact list. It covers:
+
+- **Specs and pipeline**: `parseSpecDirectory`, `crossValidate`, the zod schemas and `specErrorMap`, `buildSystemGraph`, `buildSystemMap`, `compileCapabilities`, `compileWiring`, `scaffoldSpecs`, `runDiagnostics` and its formatters, `analyzeImpact`, the change-plan functions, `resolveConfig` / `loadConfig`, the safety, invariant and boundary validators.
+- **Capability semantics**: `resolveCapability`, `CAPABILITY_OPERATIONS`.
+- **Runtime**: `SysmaraServer`, `Router`, `Logger`, the error classes, `headerActorExtractor`, the policy runtime (`enforcePolicies`, `policyPermits`, `policyContextFor`, `authorizeRecord`, `authorizeOptionalRecord`, `undeclaredPolicy`), the wiring (`buildWiring`, `capabilityWiring`, `createWiredHandler`, `registerWiredHandlers`, `transitionUpdate`), and the request helpers handlers call (`pickWritableInput`, `pickAssociationInput`, `resolveDissociationId`, `validateRequiredInputs`, `parseListQuery`, `projectOutput`, `checkInvariants`).
+- **Database and flows**: `SysmaraORM`, `SysmaraRepository`, `MigrationEngine`, the adapters and adapter registry, `createDriver`, `FlowExecutor`, `FlowExecutionLog`.
+
+Lower-level building blocks are exported from subpaths only:
+
+| Subpath | Contents |
+|---|---|
+| `@sysmara/core/runtime` | The whole runtime, including the planners and request helpers behind the root API (`capabilityWritePlan`, `associationWritePlan`, `policyConditionsMatch`, `targetRecordId`, `registerCapabilityRoutes`, `createCapabilityHandler`, `DEFAULT_MAX_LIMIT`, …) |
+| `@sysmara/core/model` | Capability semantics and planners: `VERB_RULES`, `matchVerbRule`, `pluralizeResource`, `resourceBasePath`, `routeKey`, `resolveAssociation`, `resolveIdParam`, `sqlOperationOf`, … |
+| `@sysmara/core/spec` | Parsers, cross-validation and every schema (`sysmaraConfigSchema`, `databaseConfigSchema`, …) |
+| `@sysmara/core/graph`, `/compiler`, `/diagnostics` | The graph builders, the compilers (`WIRING_DIR`, `HANDLERS_INDEX_PATH`, `INVARIANTS_INDEX_PATH`, …) and the diagnostic checks (`checkScaffoldStamps`, …) |
 
 ## License
 
