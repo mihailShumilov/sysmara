@@ -234,7 +234,27 @@ describe('SysmaraServer request handling', () => {
     const res = await fetch(`${base}/boom`);
     expect(res.status).toBe(500);
     expect(await json(res)).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error', capability: 'boom_cap' } });
-    expect(String(consoleError.mock.calls[0]?.[0])).toContain('Unhandled error {"error":"db password is hunter2","method":"GET","path":"/boom","capability":"boom_cap"}');
+    const logged = String(consoleError.mock.calls[0]?.[0]);
+    expect(logged).toContain('Unhandled error {"error":"db password is hunter2","method":"GET","path":"/boom","capability":"boom_cap","stack":"Error: db password is hunter2');
+    expect(logged).toContain('server.test.ts');
+  });
+
+  it('logs the cause of an unexpected error', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await start((s) => s.get('/boom', 'boom_cap', async () => {
+      throw new Error('query failed', { cause: new Error('connection reset') });
+    }));
+    expect((await fetch(`${base}/boom`)).status).toBe(500);
+    expect(String(consoleError.mock.calls[0]?.[0])).toContain('"cause":"connection reset"');
+  });
+
+  it('logs a non-Error throw without stack', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await start((s) => s.get('/boom', 'boom_cap', async () => { throw 'plain string'; }));
+    expect((await fetch(`${base}/boom`)).status).toBe(500);
+    const logged = String(consoleError.mock.calls[0]?.[0]);
+    expect(logged).toContain('{"error":"plain string","method":"GET"');
+    expect(logged).not.toContain('"stack"');
   });
 
   it.each([

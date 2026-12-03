@@ -12,6 +12,25 @@ import { header, success, error, warning, section } from '../format.js';
 import { parseSpecsOrExitListingDiagnostics, printJson } from '../shared.js';
 
 /**
+ * Prints a titled section of boundary diagnostics (nothing when empty): each
+ * message coloured by severity, with its suggestion on the next line.
+ *
+ * @param title - The section title.
+ * @param diagnostics - The diagnostics to list.
+ */
+function printDiagnosticSection(title: string, diagnostics: readonly Diagnostic[]): void {
+  if (diagnostics.length === 0) return;
+  console.log(section(title));
+  for (const d of diagnostics) {
+    const formatter = d.severity === 'error' ? error : warning;
+    console.log(`    ${formatter(d.message)}`);
+    if (d.suggestion) {
+      console.log(`      Suggestion: ${d.suggestion}`);
+    }
+  }
+}
+
+/**
  * Validates module boundary constraints for the project.
  * Checks module dependency rules, capability boundary violations, and
  * circular dependency cycles. Reports results to stdout in text or JSON format.
@@ -49,27 +68,8 @@ export async function commandCheckBoundaries(
   } else {
     console.log(header('Boundary Check'));
 
-    if (moduleDiags.length > 0) {
-      console.log(section('Module Boundaries'));
-      for (const d of moduleDiags) {
-        const formatter = d.severity === 'error' ? error : warning;
-        console.log(`    ${formatter(d.message)}`);
-        if (d.suggestion) {
-          console.log(`      Suggestion: ${d.suggestion}`);
-        }
-      }
-    }
-
-    if (capDiags.length > 0) {
-      console.log(section('Capability Boundaries'));
-      for (const d of capDiags) {
-        const formatter = d.severity === 'error' ? error : warning;
-        console.log(`    ${formatter(d.message)}`);
-        if (d.suggestion) {
-          console.log(`      Suggestion: ${d.suggestion}`);
-        }
-      }
-    }
+    printDiagnosticSection('Module Boundaries', moduleDiags);
+    printDiagnosticSection('Capability Boundaries', capDiags);
 
     if (cycles.length > 0) {
       console.log(section('Module Cycles'));

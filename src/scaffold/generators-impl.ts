@@ -13,8 +13,8 @@ import type {
   ModuleSpec,
   SystemSpecs,
 } from '../types/index.js';
-import { mapFieldType } from './type-utils.js';
-import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../shared/naming.js';
+import { mapFieldType, renderFieldLines } from './type-utils.js';
+import { toPascalCase, toCamelCase, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../shared/naming.js';
 import { indexEntities, resolveCapability } from '../model/capability-semantics.js';
 import type { EntityIndex } from '../model/capability-semantics.js';
 import { OPERATION_EMITTERS } from './capability-operations.js';
@@ -26,14 +26,7 @@ import { tsLineCommentText } from '../shared/ts-literal.js';
 export function generateEntityImpl(entity: EntitySpec): string {
   const pascal = toPascalCase(entity.name);
 
-  const fieldLines = entity.fields
-    .map((f) => {
-      const optional = f.required ? '' : '?';
-      const tsType = mapFieldType(f.type);
-      const desc = f.description ? `  /** ${tsCommentText(f.description)} */\n` : '';
-      return `${desc}  ${tsPropertyKey(f.name)}${optional}: ${tsType};`;
-    })
-    .join('\n');
+  const fieldLines = renderFieldLines(entity.fields);
 
   // Generate detailed validation with type checks
   const validationLines = entity.fields

@@ -5,7 +5,7 @@
  */
 
 import type { SystemSpecs, Diagnostic, ModuleSpec } from '../../types/index.js';
-import { findCycles } from '../../shared/cycles.js';
+import { findModuleCycles } from '../../shared/cycles.js';
 import { diag, nameSet } from './helpers.js';
 
 /**
@@ -95,7 +95,7 @@ export function checkBoundaries(specs: SystemSpecs): Diagnostic[] {
   }
 
   // AX302: Module has circular dependency (DFS-based cycle detection)
-  const cycles = detectCycles(specs.modules);
+  const cycles = findModuleCycles(specs.modules);
   for (const cycle of cycles) {
     results.push(
       diag(
@@ -147,22 +147,4 @@ export function checkBoundaries(specs: SystemSpecs): Diagnostic[] {
   }
 
   return results;
-}
-
-/**
- * Detects circular dependencies in the module dependency graph using
- * iterative depth-first search with an explicit recursion stack.
- *
- * Builds a directed graph from each module's `allowedDependencies` and
- * traverses it, recording any back-edges that form cycles.
- *
- * @param modules - The list of module specifications whose dependency
- *   graphs should be checked.
- * @returns An array of cycles, where each cycle is represented as an
- *   ordered array of module names ending with a repetition of the first
- *   name (e.g., `['A', 'B', 'A']`).
- */
-function detectCycles(modules: ModuleSpec[]): string[][] {
-  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies]));
-  return findCycles(modules.map((m) => m.name), edges);
 }

@@ -58,6 +58,7 @@ import type {
 } from '../types/index.js';
 import { ForbiddenError, NotFoundError, ValidationError } from './errors.js';
 import { ACTOR_ROOTS, CONTEXT_ROOTS, isPolicyReference } from '../model/policy-paths.js';
+import { isRecord } from '../shared/is-record.js';
 
 /** Request-scoped data that policy conditions may reference. */
 export interface PolicyEvaluationContext {
@@ -73,10 +74,6 @@ export interface PolicyEvaluationContext {
   request?: { method: string; path: string };
   /** The target record, when the caller has loaded it (`resource.*`). */
   resource?: Record<string, unknown>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Walks a dotted path through nested records. */

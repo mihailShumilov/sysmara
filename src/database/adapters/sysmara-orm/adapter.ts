@@ -11,7 +11,7 @@ import type { SystemSpecs, CapabilitySpec } from '../../../types/index.js';
 import { generateSchema } from './schema-generator.js';
 import { MigrationEngine } from './migration-engine.js';
 import { toPascalCase, toCamelCase } from '../../../shared/naming.js';
-import { buildTimestamp } from '../../../shared/build-time.js';
+import { buildTimestamp, migrationTimestamp } from '../../../shared/build-time.js';
 
 /**
  * Maps a SysMARA field type to a TypeScript type string.
@@ -159,7 +159,7 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
     const plan = engine.diff(prev, next);
     const sql = engine.generateSQL(plan);
     const impact = engine.analyzeImpact(plan, next);
-    const timestamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const timestamp = migrationTimestamp();
 
     return [
       {

@@ -173,3 +173,13 @@ describe('invalid values reported by the database are 400 VALIDATION_ERROR', () 
     ).toEqual({ constraint: 'invalid_value', field: 'views' });
   });
 });
+
+describe('constraintViolationError cause', () => {
+  it.each(['SQLITE_CONSTRAINT_NOTNULL', 'SQLITE_CONSTRAINT_CHECK', '22001', 'SQLITE_CONSTRAINT_UNIQUE', 'SQLITE_CONSTRAINT_FOREIGNKEY'])(
+    'keeps the driver error %s as cause',
+    (code) => {
+      const driverError = dbError(code, 'constraint failed');
+      expect(constraintViolationError(driverError)?.cause).toBe(driverError);
+    },
+  );
+});

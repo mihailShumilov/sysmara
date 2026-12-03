@@ -56,3 +56,23 @@ export function findCycles(
   }
   return cycles;
 }
+
+/**
+ * Finds cycles in the module dependency graph (`allowedDependencies`), with
+ * {@link findCycles}: modules in declaration order, dependencies in listed order.
+ *
+ * @param modules - The modules to check.
+ * @param options - `selfDependencies: false` ignores a module listing itself
+ *   (default `true`: that is reported as the cycle `['a', 'a']`).
+ * @returns The cycles found, each ending with its first module again.
+ */
+export function findModuleCycles(
+  modules: ReadonlyArray<{ name: string; allowedDependencies: readonly string[] }>,
+  options: { selfDependencies?: boolean } = {},
+): string[][] {
+  const keepSelf = options.selfDependencies ?? true;
+  const edges = new Map(
+    modules.map((m) => [m.name, keepSelf ? m.allowedDependencies : m.allowedDependencies.filter((d) => d !== m.name)]),
+  );
+  return findCycles(modules.map((m) => m.name), edges);
+}

@@ -16,7 +16,7 @@ import type {
   Diagnostic,
 } from '../types/index.js';
 import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
-import { findCycles } from '../shared/cycles.js';
+import { findModuleCycles } from '../shared/cycles.js';
 
 /**
  * Represents a single edit zone violation found during validation.
@@ -244,7 +244,7 @@ export function checkBoundaryViolations(
   }
 
   // Detect circular module dependencies
-  const cycles = detectCycles(modules);
+  const cycles = findModuleCycles(modules);
   for (const cycle of cycles) {
     diagnostics.push({
       code: 'BOUNDARY_CIRCULAR_DEP',
@@ -257,22 +257,4 @@ export function checkBoundaryViolations(
   }
 
   return diagnostics;
-}
-
-/**
- * Detects circular dependencies in the module dependency graph using
- * depth-first search with an explicit recursion stack.
- *
- * Builds a directed adjacency list from each module's `allowedDependencies`
- * (filtering to only defined module names) and walks the graph, recording
- * any back-edges that indicate cycles.
- *
- * @param modules - The list of module specifications to analyze.
- * @returns An array of cycles, where each cycle is an ordered array of
- *   module names ending with a repetition of the cycle's starting node
- *   (e.g., `['A', 'B', 'C', 'A']`).
- */
-function detectCycles(modules: ModuleSpec[]): string[][] {
-  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies]));
-  return findCycles(modules.map((m) => m.name), edges);
 }

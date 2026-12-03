@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { findCycles } from '../../src/shared/cycles.js';
+import { findCycles, findModuleCycles } from '../../src/shared/cycles.js';
 
 const graph = (o: Record<string, string[]>) => new Map(Object.entries(o));
 
@@ -32,5 +32,19 @@ describe('shared/findCycles', () => {
     const cycles = findCycles(g.keys(), g);
     expect(cycles).toHaveLength(1);
     expect(cycles[0]).toHaveLength(n + 1);
+  });
+});
+
+describe('shared/findModuleCycles', () => {
+  const mod = (name: string, allowedDependencies: string[]) => ({ name, allowedDependencies });
+
+  it('finds cycles over allowedDependencies in declaration order', () => {
+    expect(findModuleCycles([mod('a', ['b']), mod('b', ['a']), mod('c', [])])).toEqual([['a', 'b', 'a']]);
+  });
+
+  it('reports a self-dependency unless selfDependencies is false', () => {
+    const modules = [mod('a', ['a'])];
+    expect(findModuleCycles(modules)).toEqual([['a', 'a']]);
+    expect(findModuleCycles(modules, { selfDependencies: false })).toEqual([]);
   });
 });

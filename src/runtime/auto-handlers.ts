@@ -27,6 +27,7 @@ import type { InvariantRegistry } from './invariants.js';
 import type { SysmaraServer } from './server.js';
 import { requiredInputNames } from '../model/capability-plans.js';
 import type { AssociationWritePlan, CapabilityInputs, ListQueryPlan, WritePlan } from '../model/capability-plans.js';
+import { isRecord } from '../shared/is-record.js';
 
 /** First value of a request header (repeated headers arrive as arrays). */
 function headerValue(req: IncomingMessage, name: string): string | undefined {
@@ -547,10 +548,6 @@ export function createCapabilityHandler(
   specs: SystemSpecs,
 ): (ctx: HandlerContext) => Promise<unknown> {
   return createWiredHandler(capabilityWiring(cap, specs), orm);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A capability route registered by {@link registerCapabilityRoutes} or {@link registerWiredHandlers}. */

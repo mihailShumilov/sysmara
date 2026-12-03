@@ -795,3 +795,24 @@ describe('resolveSqliteConnection', () => {
     expect(resolveSqliteConnection(input, '/proj')).toBe(input);
   });
 });
+
+describe('driver connect errors keep their cause', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'sysmara-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('SqliteDriver wraps an open failure with the original error as cause', async () => {
+    // The parent "directory" is a regular file, so creating the database fails
+    const file = join(dir, 'not-a-dir');
+    await writeFile(file, '');
+    const driver = new SqliteDriver(join(file, 'app.db'));
+    const failure = await driver.connect().then(() => null, (err: unknown) => err);
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/^Failed to open SQLite database: /);
+    expect((failure as Error).cause).toBeInstanceOf(Error);
+  });
+});

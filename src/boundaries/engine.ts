@@ -13,7 +13,7 @@ import type {
   EntitySpec,
   Diagnostic,
 } from '../types/index.js';
-import { findCycles } from '../shared/cycles.js';
+import { findModuleCycles } from '../shared/cycles.js';
 
 /**
  * Validates module-level boundary rules and returns diagnostics for any violations.
@@ -204,6 +204,5 @@ export function validateCapabilityBoundaries(
  */
 export function detectModuleCycles(modules: ModuleSpec[]): string[][] {
   // Unlike the validators, a module listing itself is not reported as a cycle here.
-  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies.filter((d) => d !== m.name)]));
-  return findCycles(modules.map((m) => m.name), edges);
+  return findModuleCycles(modules, { selfDependencies: false });
 }

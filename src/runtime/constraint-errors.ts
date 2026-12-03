@@ -99,30 +99,36 @@ export function constraintViolationError(err: unknown): SysmaraError | null {
   if (kind === null || !hasStringCode(err)) return null;
   const field = kind === 'check' || kind === 'foreign_key' ? undefined : violatedField(err);
   const details: Record<string, unknown> = { constraint: kind, ...(field !== undefined ? { field } : {}) };
+  // The driver error stays reachable for logs; clients only see message and details.
+  const cause: ErrorOptions = { cause: err };
   switch (kind) {
     case 'not_null':
       return new ValidationError(
         field !== undefined ? `Missing value for required field: ${field}` : 'Missing value for a required field',
         details,
+        cause,
       );
     case 'check':
-      return new ValidationError('A field value violates a constraint', details);
+      return new ValidationError('A field value violates a constraint', details, cause);
     case 'invalid_value':
       return new ValidationError(
         field !== undefined
           ? `Invalid value for field: ${field} (wrong type, too long or out of range)`
           : 'A field value has the wrong type, is too long or is out of range',
         details,
+        cause,
       );
     case 'unique':
       return new ConflictError(
         field !== undefined ? `A record with this ${field} already exists` : 'A record with the same unique value already exists',
         details,
+        cause,
       );
     case 'foreign_key':
       return new ConflictError(
         'The operation violates a reference between records (the referenced record does not exist, or the record is still referenced)',
         details,
+        cause,
       );
   }
 }

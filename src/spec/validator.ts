@@ -8,7 +8,7 @@
 
 import type { Diagnostic, SystemSpecs } from '../types/index.js';
 import { hasTransitionTarget } from '../model/capability-semantics.js';
-import { findCycles } from '../shared/cycles.js';
+import { findModuleCycles } from '../shared/cycles.js';
 
 /**
  * Cross-validates a fully parsed {@link SystemSpecs} object, checking for:
@@ -408,8 +408,7 @@ function checkUniqueness(
 function detectModuleCycles(
   modules: SystemSpecs['modules'],
 ): Diagnostic[] {
-  const edges = new Map(modules.map((m) => [m.name, m.allowedDependencies]));
-  return findCycles(modules.map((m) => m.name), edges).map((cycle) => ({
+  return findModuleCycles(modules).map((cycle) => ({
     code: 'MODULE_DEPENDENCY_CYCLE',
     severity: 'error',
     message: `Module dependency cycle detected: ${cycle.join(' -> ')}`,

@@ -47,6 +47,24 @@ async function writeGeneratedFile(rootDir: string, relPath: string, content: str
 }
 
 /**
+ * Writes the files an adapter generated under `outputDir` (created only when
+ * there is something to write).
+ *
+ * @param outputDir - Absolute directory the adapter's relative paths resolve against
+ * @param files - The adapter output
+ * @returns The absolute paths written, in order
+ */
+async function writeAdapterFiles(outputDir: string, files: ReadonlyArray<{ path: string; content: string }>): Promise<string[]> {
+  if (files.length === 0) return [];
+  await fs.mkdir(outputDir, { recursive: true });
+  const written: string[] = [];
+  for (const file of files) {
+    written.push(await writeGeneratedFile(outputDir, file.path, file.content));
+  }
+  return written;
+}
+
+/**
  * Handles `sysmara db generate` — generates database schema files
  * using the configured adapter.
  *
@@ -86,14 +104,7 @@ export async function commandDbGenerate(
   // command named `db generate` — JSON-mode previously returned the content
   // but no files were ever written.
   const outputDir = resolveDbOutputDir(cwd, config);
-  const writtenPaths: string[] = [];
-  if (files.length > 0) {
-    await fs.mkdir(outputDir, { recursive: true });
-    for (const file of files) {
-      const written = await writeGeneratedFile(outputDir, file.path, file.content);
-      writtenPaths.push(written);
-    }
-  }
+  const writtenPaths = await writeAdapterFiles(outputDir, files);
 
   if (jsonMode) {
     printJson({
@@ -162,14 +173,7 @@ export async function commandDbMigrate(
   const files = adapter.generateMigration(emptySpecs, specs, dbConfig.provider);
 
   const outputDir = resolveDbOutputDir(cwd, config);
-  const writtenPaths: string[] = [];
-  if (files.length > 0) {
-    await fs.mkdir(outputDir, { recursive: true });
-    for (const file of files) {
-      const written = await writeGeneratedFile(outputDir, file.path, file.content);
-      writtenPaths.push(written);
-    }
-  }
+  const writtenPaths = await writeAdapterFiles(outputDir, files);
 
   if (jsonMode) {
     printJson({

@@ -208,10 +208,11 @@ export class PostgresDriver implements DatabaseDriver {
         throw new Error(
           'PostgreSQL driver requires the "pg" package. Install it:\n' +
           '  npm install pg\n' +
-          '  npm install -D @types/pg'
+          '  npm install -D @types/pg',
+          { cause: err },
         );
       }
-      throw new Error(`Failed to connect to PostgreSQL: ${message}`);
+      throw new Error(`Failed to connect to PostgreSQL: ${message}`, { cause: err });
     }
   }
 
@@ -271,10 +272,11 @@ export class MysqlDriver implements DatabaseDriver {
       if (message.includes('Cannot find module') || message.includes('MODULE_NOT_FOUND') || message.includes('ERR_MODULE_NOT_FOUND')) {
         throw new Error(
           'MySQL driver requires the "mysql2" package. Install it:\n' +
-          '  npm install mysql2'
+          '  npm install mysql2',
+          { cause: err },
         );
       }
-      throw new Error(`Failed to connect to MySQL: ${message}`);
+      throw new Error(`Failed to connect to MySQL: ${message}`, { cause: err });
     }
   }
 
@@ -452,10 +454,11 @@ export class SqliteDriver implements DatabaseDriver {
         throw new Error(
           'SQLite driver requires the "better-sqlite3" package. Install it:\n' +
           '  npm install better-sqlite3\n' +
-          '  npm install -D @types/better-sqlite3'
+          '  npm install -D @types/better-sqlite3',
+          { cause: err },
         );
       }
-      throw new Error(`Failed to open SQLite database: ${message}`);
+      throw new Error(`Failed to open SQLite database: ${message}`, { cause: err });
     }
   }
 

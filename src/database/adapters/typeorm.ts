@@ -9,6 +9,7 @@ import type { DatabaseAdapter } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 import { toPascalCase, toCamelCase } from '../../shared/naming.js';
+import { migrationTimestamp } from '../../shared/build-time.js';
 import { isUnique, referencedEntity } from '../field-helpers.js';
 
 /**
@@ -218,7 +219,7 @@ ${specs.entities.map((e) => `export { ${toPascalCase(e.name)} } from './${e.name
   },
 
   generateMigration(_prev: SystemSpecs, next: SystemSpecs): GeneratedFile[] {
-    const timestamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const timestamp = migrationTimestamp();
     const className = `SysmaraMigration${timestamp}`;
     const entityNames = next.entities.map((e) => toPascalCase(e.name));
 

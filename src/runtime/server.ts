@@ -292,7 +292,7 @@ export class SysmaraServer {
         // handleRequest answers every error itself; this is the last line of defence
         // so a bug in it can never become an unhandled rejection that kills the process.
         this.handleRequest(req, res).catch((err: unknown) => {
-          this.logger.error('Request pipeline failure', { error: err instanceof Error ? err.message : String(err) });
+          this.logger.error('Request pipeline failure', errorLogFields(err));
           if (!res.headersSent) {
             sendJson(res, 500, { error: { code: 'INTERNAL_ERROR', message: 'Internal server error', capability: null } });
           } else {
@@ -530,8 +530,7 @@ export class SysmaraServer {
       });
       return;
     }
-    const message = err instanceof Error ? err.message : String(err);
-    this.logger.error('Unhandled error', { error: message, ...request });
+    this.logger.error('Unhandled error', errorLogFields(err, request));
     sendJson(res, 500, {
       error: {
         code: 'INTERNAL_ERROR',
@@ -540,4 +539,20 @@ export class SysmaraServer {
       },
     });
   }
+}
+
+/**
+ * Log fields for an unexpected error: its message plus, for `Error`s, the
+ * stack and the message of its `cause`, so a 500 can be traced from the log.
+ *
+ * @param err - The thrown value.
+ * @param context - Request fields logged between the message and the stack.
+ * @returns `{ error, ...context, stack?, cause? }`.
+ */
+function errorLogFields(err: unknown, context: Record<string, unknown> = {}): Record<string, unknown> {
+  if (!(err instanceof Error)) return { error: String(err), ...context };
+  const fields: Record<string, unknown> = { error: err.message, ...context };
+  if (err.stack !== undefined) fields.stack = err.stack;
+  if (err.cause !== undefined) fields.cause = err.cause instanceof Error ? err.cause.message : String(err.cause);
+  return fields;
 }

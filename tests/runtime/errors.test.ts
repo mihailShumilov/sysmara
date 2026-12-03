@@ -74,3 +74,19 @@ describe('NotImplementedError', () => {
     expect(err.details).toEqual({ capability: 'reset_password' });
   });
 });
+
+describe('error causes', () => {
+  it('SysmaraError keeps the standard cause without exposing it in details', () => {
+    const root = new Error('socket closed');
+    const err = new SysmaraError('UPSTREAM', 'upstream failed', 502, { service: 'billing' }, { cause: root });
+    expect(err.cause).toBe(root);
+    expect(err.details).toEqual({ service: 'billing' });
+    expect(new SysmaraError('X', 'no cause').cause).toBeUndefined();
+  });
+
+  it('ValidationError and ConflictError pass a cause through', () => {
+    const root = new Error('driver');
+    expect(new ValidationError('bad', undefined, { cause: root }).cause).toBe(root);
+    expect(new ConflictError('taken', { field: 'email' }, { cause: root }).cause).toBe(root);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTimestamp } from '../../src/shared/build-time.js';
+import { buildTimestamp, migrationTimestamp } from '../../src/shared/build-time.js';
 
 describe('shared/build-time buildTimestamp', () => {
   it('derives the timestamp from SOURCE_DATE_EPOCH (seconds since the epoch)', () => {
@@ -30,5 +30,17 @@ describe('shared/build-time buildTimestamp', () => {
       if (saved === undefined) delete process.env.SOURCE_DATE_EPOCH;
       else process.env.SOURCE_DATE_EPOCH = saved;
     }
+  });
+});
+
+describe('shared/build-time migrationTimestamp', () => {
+  it('formats an instant as 14 UTC digits', () => {
+    expect(migrationTimestamp(new Date('2023-11-14T22:13:20.123Z'))).toBe('20231114221320');
+  });
+
+  it('uses the wall clock, not SOURCE_DATE_EPOCH', () => {
+    const before = migrationTimestamp(new Date());
+    expect(migrationTimestamp()).toMatch(/^\d{14}$/);
+    expect(migrationTimestamp() >= before).toBe(true);
   });
 });

@@ -9,6 +9,7 @@ import type { DatabaseAdapter, DatabaseProvider } from '../adapter.js';
 import type { GeneratedFile } from '../../compiler/capability-compiler.js';
 import type { SystemSpecs, EntitySpec, EntityField, CapabilitySpec } from '../../types/index.js';
 import { toPascalCase, toCamelCase } from '../../shared/naming.js';
+import { migrationTimestamp } from '../../shared/build-time.js';
 import { isUnique, enumValues, referencedEntity } from '../field-helpers.js';
 
 /**
@@ -321,7 +322,7 @@ export const drizzleAdapter: DatabaseAdapter = {
   },
 
   generateMigration(_prev: SystemSpecs, next: SystemSpecs): GeneratedFile[] {
-    const timestamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const timestamp = migrationTimestamp();
     const entityNames = next.entities.map((e) => toPascalCase(e.name));
 
     const content = `-- ============================================================

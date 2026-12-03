@@ -12,8 +12,8 @@ import type {
   ModuleSpec,
   SystemSpecs,
 } from '../types/index.js';
-import { mapFieldType } from './type-utils.js';
-import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../shared/naming.js';
+import { renderFieldLines } from './type-utils.js';
+import { toPascalCase, toCamelCase, tsPropertyAccess } from '../shared/naming.js';
 
 /**
  * Generates a starter TypeScript entity file with an interface, type alias,
@@ -22,14 +22,7 @@ import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../s
 export function generateEntityStub(entity: EntitySpec): string {
   const pascal = toPascalCase(entity.name);
 
-  const fieldLines = entity.fields
-    .map((f) => {
-      const optional = f.required ? '' : '?';
-      const tsType = mapFieldType(f.type);
-      const desc = f.description ? `  /** ${f.description} */\n` : '';
-      return `${desc}  ${tsPropertyKey(f.name)}${optional}: ${tsType};`;
-    })
-    .join('\n');
+  const fieldLines = renderFieldLines(entity.fields);
 
   return `// ============================================================
 // SCAFFOLD: entity:${entity.name}

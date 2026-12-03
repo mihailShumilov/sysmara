@@ -27,14 +27,17 @@ export class SysmaraError extends Error {
    * @param message - Human-readable error description.
    * @param statusCode - HTTP status code to return in API responses. Defaults to `500`.
    * @param details - Optional additional context about the error (e.g. field-level validation failures).
+   * @param options - Standard error options; `cause` keeps the underlying error
+   *   (it is logged, never sent to clients).
    */
   constructor(
     code: string,
     message: string,
     statusCode: number = 500,
     details?: Record<string, unknown>,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'SysmaraError';
     this.code = code;
     this.statusCode = statusCode;
@@ -63,9 +66,10 @@ export class ValidationError extends SysmaraError {
   /**
    * @param message - Description of the validation failure.
    * @param details - Optional field-level or rule-level validation details.
+   * @param options - Standard error options (`cause`).
    */
-  constructor(message: string, details?: Record<string, unknown>) {
-    super('VALIDATION_ERROR', message, 400, details);
+  constructor(message: string, details?: Record<string, unknown>, options?: ErrorOptions) {
+    super('VALIDATION_ERROR', message, 400, details, options);
   }
 }
 
@@ -91,9 +95,10 @@ export class ConflictError extends SysmaraError {
   /**
    * @param message - Description of the conflict. Defaults to `'Conflict'`.
    * @param details - Optional context (e.g. the violated constraint).
+   * @param options - Standard error options (`cause`).
    */
-  constructor(message = 'Conflict', details?: Record<string, unknown>) {
-    super('CONFLICT', message, 409, details);
+  constructor(message = 'Conflict', details?: Record<string, unknown>, options?: ErrorOptions) {
+    super('CONFLICT', message, 409, details, options);
   }
 }
 
