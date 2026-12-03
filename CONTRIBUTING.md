@@ -9,7 +9,7 @@ Thank you for your interest in contributing to SysMARA. This document outlines t
 3. Install dependencies: `npm install`
 4. Create a feature branch: `git checkout -b my-feature`
 5. Make your changes
-6. Run checks: `npm run typecheck && npm run lint && npm test`
+6. Run checks: `npm run typecheck && npm run typecheck:tests && npm run lint && npm test && npm run quality`
 7. Commit and push your branch
 8. Open a pull request
 
@@ -30,6 +30,8 @@ npm run test
 | `npm run test:watch` | Run tests in watch mode |
 | `npm run lint` | Run ESLint |
 | `npm run typecheck` | Type-check without emitting |
+| `npm run typecheck:tests` | Type-check `src/` and `tests/` (`tsconfig.test.json`) |
+| `npm run quality` | Dead code (knip), import cycles (madge) and duplication (jscpd, max 1.5%) |
 | `npm run clean` | Remove the `dist/` directory |
 
 ## Code Standards
@@ -83,7 +85,7 @@ src/
 - Keep PRs focused on a single concern
 - Include tests for new functionality
 - Update specs and types if adding new concepts
-- Ensure `npm run typecheck`, `npm run lint`, and `npm test` all pass
+- Ensure `npm run typecheck`, `npm run typecheck:tests`, `npm run lint`, `npm test` and `npm run quality` all pass
 - Write a clear description of what changed and why
 
 ## Reporting Issues

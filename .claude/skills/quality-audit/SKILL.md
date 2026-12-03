@@ -10,12 +10,17 @@ description: Full code-quality pass over SysMARA core — automated scan (typech
 bash .claude/skills/quality-audit/quality-scan.sh            # from the core repo root
 bash .claude/skills/quality-audit/quality-scan.sh core/src/flow   # scope to a directory
 ```
-Optional deeper tools, run ad hoc without installing (ask before adding them as dependencies):
+Gated tools (devDependencies; CI fails on any finding):
 ```bash
-npx knip                                   # unused files, exports, dependencies
-npx jscpd src --min-lines 8 --reporters console   # copy-paste blocks
-npx madge --circular --extensions ts src   # import cycles
-npx vitest run --coverage                  # coverage per file
+npm run quality:deadcode   # knip: unused files, exports, dependencies (config: knip.json)
+npm run quality:cycles     # madge --circular --extensions ts src
+npm run quality:dupes      # jscpd src --threshold 1.5
+npm run typecheck:tests    # tsc -p tsconfig.test.json (tests are type-checked too)
+```
+Ad hoc:
+```bash
+npx jscpd src --min-lines 8 --reporters console   # list individual copy-paste blocks
+npx vitest run --coverage                          # coverage per file
 ```
 
 ## 2. Review (judgement)
@@ -44,6 +49,6 @@ Make one backlog item per commit (`refactor: …`, `perf: …`, `chore(lint): �
 - **Long functions**: `crossValidate` (about 300 lines), `commandInit` (about 290), `buildSystemGraph` (about 230), `main` in `cli/index.ts` (about 210), `generateChangePlan` (about 200).
 - **God files**: `diagnostics/engine.ts` (780 lines) and `sysmara-orm/driver.ts` (621 lines, four driver classes).
 - **Type escapes**: 14 `as unknown as` in `src/`. ESLint is at 0 errors (Wave F, from 213) and gated in CI, so no `!` remain.
-- **Tooling scan (Wave F, via `npx`, not installed)**: madge found no circular imports in `src/`; jscpd found 20 clones, 225 duplicated lines (1.13%); knip reported 1 unused file (`src/shared/index.ts`), 16 unused exports and 19 unused exported types in internal barrels.
+- **Tooling scan (Wave F, via `npx`, before the gates; resolved in Wave F2, now enforced in CI)**: madge found no circular imports in `src/`; jscpd found 20 clones, 225 duplicated lines (1.13%); knip reported 1 unused file (`src/shared/index.ts`), 16 unused exports and 19 unused exported types in internal barrels.
 - **Slow dequeue**: `queue.shift()` in the `impact/analyzer.ts` BFS.
 - **Unfinished migrations**: TypeORM migration up/down are still TODO (`database/adapters/typeorm.ts:273,277`).

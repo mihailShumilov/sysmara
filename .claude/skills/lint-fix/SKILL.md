@@ -34,7 +34,11 @@ Test helpers live in `tests/helpers/assert.ts`: `must(x, what?)` returns `x` or 
 ## Gate it (once it's at zero; config changes go in their own commit)
 - Done: `core/.github/workflows/ci.yml` runs `npm run lint` after typecheck and `npm run build` after tests; `release.yml` runs lint before test/build/publish.
 - Done: `tsconfig.json` has `noImplicitOverride`, `noImplicitReturns` and `noFallthroughCasesInSwitch`.
-- Pending user approval (new devDependencies): `knip`, `madge`, `jscpd` as `quality:deadcode`, `quality:cycles` and `quality:dupes` scripts and a CI `quality` job. knip entry points: `src/index.ts`, the subpath barrels (`src/{runtime,spec,graph,compiler,diagnostics}/index.ts`), `src/cli/index.ts` and `tests/**/*.test.ts`; ignore `examples/**` and `benchmarks/**`. jscpd threshold: 1.5 (measured 1.13%).
+- Done: `knip`, `madge` and `jscpd` are devDependencies with `quality:deadcode`, `quality:cycles` and `quality:dupes` scripts (`npm run quality` runs all three). CI has a `quality` job and `release.yml` runs the same steps before publish.
+  - `knip.json`: entries are the subpath barrels (`src/{runtime,spec,graph,compiler,diagnostics}/index.ts`) and `tests/**/*.test.ts`; knip adds `src/index.ts` and `src/cli/index.ts` itself from `main`/`bin`. `project` is `src/**` and `tests/**`, so `examples/` and `benchmarks/` are out of scope. `ignoreDependencies: [pg, mysql2]` (optional peers loaded by dynamic import). `ignoreExportsUsedInFile: true`.
+  - New knip findings: never delete documented API to silence them. Export intended API from `src/index.ts`, drop internal-barrel re-exports nobody consumes, or delete code that is unreachable from every package export.
+  - jscpd threshold 1.5% (measured 0.95% after Wave F2). madge must report no cycles.
+- Done: `tsconfig.test.json` (extends `tsconfig.json`, includes `src` and `tests`, vitest globals types, `noEmit`) and the `typecheck:tests` script run in CI and release. Fix test type errors with correct fixtures, not casts.
 - Rules to consider next, one at a time, each going to zero before it's enforced:
   - `@typescript-eslint/switch-exhaustiveness-check` and `no-floating-promises` (these need `parserOptions: { projectService: true }`)
   - `consistent-type-imports`
