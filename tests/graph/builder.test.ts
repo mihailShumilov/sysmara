@@ -393,3 +393,62 @@ describe('buildSystemGraph', () => {
     });
   });
 });
+
+describe('capability node semantics', () => {
+  const cap = (name: string, over: Partial<SystemSpecs['capabilities'][number]> = {}): SystemSpecs['capabilities'][number] => ({
+    name, description: name, module: 'content', entities: ['post'], input: [], output: [], policies: [], invariants: [], ...over,
+  });
+  const specs = makeSpecs({
+    entities: [
+      { name: 'post', description: 'p', module: 'content', fields: [{ name: 'id', type: 'string', required: true }] },
+      { name: 'tag', description: 't', module: 'content', fields: [{ name: 'id', type: 'string', required: true }] },
+      { name: 'post_tag', description: 'j', module: 'content', fields: [{ name: 'post_id', type: 'string', required: true }, { name: 'tag_id', type: 'string', required: true }] },
+    ],
+    capabilities: [
+      cap('create_post'),
+      cap('show_post', { operation: 'read', route: { method: 'GET', path: '/p/:slug' } }),
+      cap('publish_post'),
+      cap('tag_post', { entities: ['tag', 'post_tag', 'post'] }),
+    ],
+  });
+  const metadataOf = (name: string): Record<string, unknown> | undefined =>
+    buildSystemGraph(specs).nodes.find((n) => n.id === `capability:${name}`)?.metadata;
+
+  it('records the resolved operation, route and origin of an inferred capability', () => {
+    expect(metadataOf('create_post')).toEqual({
+      module: 'content',
+      operation: 'create',
+      method: 'POST',
+      path: '/posts',
+      idParam: null,
+      transition: null,
+      association: null,
+      origin: { operation: 'inferred', route: 'inferred', transition: 'inferred' },
+    });
+  });
+
+  it('records explicit routes with their id parameter and per-field origin', () => {
+    expect(metadataOf('show_post')).toMatchObject({
+      operation: 'read', method: 'GET', path: '/p/:slug', idParam: 'slug',
+      origin: { operation: 'spec', route: 'spec', transition: 'inferred' },
+    });
+  });
+
+  it('records transitions and associations', () => {
+    expect(metadataOf('publish_post')).toMatchObject({
+      operation: 'transition', method: 'PATCH', path: '/posts/:id/publish', idParam: 'id', transition: { field: 'status', to: 'published' },
+    });
+    expect(metadataOf('tag_post')).toMatchObject({
+      operation: 'associate', path: '/posts/:id/tag', association: { owner: 'post', link: 'post_tag' },
+    });
+  });
+
+  it('keeps node ids and edges unchanged and is deterministic', () => {
+    const first = buildSystemGraph(specs);
+    const second = buildSystemGraph(specs);
+    expect(JSON.stringify({ ...first, generatedAt: '' })).toBe(JSON.stringify({ ...second, generatedAt: '' }));
+    expect(first.nodes.filter((n) => n.type === 'capability').map((n) => n.id)).toEqual([
+      'capability:create_post', 'capability:publish_post', 'capability:show_post', 'capability:tag_post',
+    ]);
+  });
+});

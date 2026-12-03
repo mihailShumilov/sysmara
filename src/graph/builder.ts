@@ -7,6 +7,7 @@
 
 import { compareCodePoints } from '../shared/code-point-order.js';
 import { buildTimestamp } from '../shared/build-time.js';
+import { indexEntities, resolveCapability } from '../model/capability-semantics.js';
 import type {
   SystemSpecs,
   RouteSpec,
@@ -30,6 +31,12 @@ import type {
  * - `exposes`: route -> capability
  * - `step_of`: capability -> flow
  * - `owns`: module -> file
+ *
+ * Capability node metadata holds the module and the resolved semantics
+ * (`resolveCapability`): `operation`, `method`, `path`, `idParam`,
+ * `transition` (`{ field, to }`), `association` (`{ owner, link }`) — `null`
+ * when absent — and `origin` (`{ operation, route, transition }`, each
+ * `'spec'` or `'inferred'`).
  *
  * Nodes and edges are sorted deterministically by ID for stable output.
  *
@@ -58,12 +65,25 @@ export function buildSystemGraph(specs: SystemSpecs, routes?: RouteSpec[]): Syst
     });
   }
 
+  // Capability nodes carry how the capability is served (resolveCapability), so
+  // agents reading the graph see routes and operations without re-deriving them.
+  const entityIndex = indexEntities(specs);
   for (const capability of specs.capabilities) {
+    const resolved = resolveCapability(capability, specs, entityIndex);
     nodes.push({
       id: `capability:${capability.name}`,
       type: 'capability',
       name: capability.name,
-      metadata: { module: capability.module },
+      metadata: {
+        module: capability.module,
+        operation: resolved.operation,
+        method: resolved.route.method,
+        path: resolved.route.path,
+        idParam: resolved.idParam ?? null,
+        transition: resolved.transition ? { field: resolved.transition.field, to: resolved.transition.to } : null,
+        association: resolved.association ? { owner: resolved.association.owner, link: resolved.association.link } : null,
+        origin: { ...resolved.origin },
+      },
     });
   }
 
