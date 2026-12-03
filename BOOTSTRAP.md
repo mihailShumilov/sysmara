@@ -253,7 +253,7 @@ flows:
       - name: <step_name>
         action: <capability_name>
         onFailure: <abort|skip|retry|compensate>
-        compensation: <capability_name>  # required if onFailure is compensate
+        compensation: <capability_name>  # optional: undoes THIS step if a LATER step fails with onFailure: compensate
         condition: '<expression>'  # optional, e.g. 'context.input.role === "admin"'
 ```
 
@@ -265,7 +265,8 @@ flows:
   - `abort` — stop the flow immediately
   - `skip` — continue to the next step
   - `retry` — retry with exponential backoff (up to 3 times)
-  - `compensate` — run compensation for this and all previous steps in reverse
+  - `compensate` — undo the steps that already completed: run their `compensation` capabilities in reverse order. The failing step itself did not complete, so its own `compensation` is not run
+- `compensation` is the undo action for its own step and is used only when a later step fails with `onFailure: compensate` — whatever that step's own `onFailure` is. It is never required: give one to every step whose effect must be rolled back (e.g. `create_workspace` → `delete_workspace`); a final step that only sends a notification needs none
 - Conditions use the expression format: `context.input.<field>`, `context.stepOutputs.<step>.<field>`
 
 ### Step 9: Validate

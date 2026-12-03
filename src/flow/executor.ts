@@ -406,11 +406,10 @@ export class FlowExecutor {
         }
       }
 
-      if (step.onFailure === 'compensate' && !step.compensation) {
-        warnings.push(
-          `Step "${step.name}" has onFailure:"compensate" but no compensation capability defined`,
-        );
-      }
+      // No compensation is required on a step with onFailure "compensate":
+      // that strategy undoes the steps that completed *before* the failing
+      // one, and the failing step's own compensation never runs (it did not
+      // complete). A step's compensation is only used when a later step fails.
     }
 
     // Check trigger capability exists
@@ -450,7 +449,9 @@ export class FlowExecutor {
   /**
    * Runs saga compensation for all previously completed steps in reverse order.
    * For each completed step that has a compensation capability, invokes the
-   * compensation handler.
+   * compensation handler. The failing step is not in `completedSteps`, so its
+   * own compensation is never run; completed steps are compensated regardless
+   * of their own `onFailure` strategy.
    */
   private async runCompensation(
     flow: FlowSpec,

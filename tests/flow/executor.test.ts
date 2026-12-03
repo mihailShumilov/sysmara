@@ -236,6 +236,46 @@ describe('FlowExecutor', () => {
 
       expect(result.status).toBe('failed');
     });
+
+    it("never runs the failing step's own compensation (it did not complete)", async () => {
+      const specs = makeTestSpecs();
+      const callOrder: string[] = [];
+      const handler: CapabilityHandler = async (cap) => {
+        callOrder.push(cap);
+        if (cap === 'create_profile') throw new Error('Profile failed');
+        return { ok: true };
+      };
+
+      const result = await new FlowExecutor(specs, { capabilityHandler: handler }).execute('compensating_flow', {});
+
+      expect(result.status).toBe('compensated');
+      expect(callOrder).toEqual(['create_user', 'create_profile', 'delete_user']);
+    });
+
+    it('undoes completed steps regardless of their own onFailure strategy', async () => {
+      const specs = makeTestSpecs();
+      specs.flows = [{
+        name: 'mixed_flow',
+        description: 'x',
+        trigger: 'create_user',
+        module: 'auth',
+        steps: [
+          { name: 'step1', action: 'create_user', onFailure: 'abort', compensation: 'delete_user' },
+          { name: 'step2', action: 'create_profile', onFailure: 'compensate' },
+        ],
+      }];
+      const callOrder: string[] = [];
+      const handler: CapabilityHandler = async (cap) => {
+        callOrder.push(cap);
+        if (cap === 'create_profile') throw new Error('Profile failed');
+        return { ok: true };
+      };
+
+      const result = await new FlowExecutor(specs, { capabilityHandler: handler }).execute('mixed_flow', {});
+
+      expect(result.status).toBe('compensated');
+      expect(callOrder).toEqual(['create_user', 'create_profile', 'delete_user']);
+    });
   });
 
   describe('onFailure: retry', () => {
@@ -418,6 +458,16 @@ describe('FlowExecutor', () => {
         'Step "step1" compensation references unknown capability "missing_undo"',
       ]);
       expect(result.capabilitiesRequired).toEqual(['create_user', 'missing_undo', 'create_profile', 'delete_profile']);
+    });
+
+    it('does not require a compensation on a step whose onFailure is compensate', () => {
+      // step3 (onFailure: compensate, no compensation): if it fails it did not complete, so there
+      // is nothing of its own to undo; steps 1-2 are compensated through their own compensations.
+      const result = new FlowExecutor(makeTestSpecs()).validate('compensating_flow');
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+      expect(result.warnings).toEqual([]);
     });
 
     it('accepts a known compensation on a non-compensating step and lists it as required', () => {
