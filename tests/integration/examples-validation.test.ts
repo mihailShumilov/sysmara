@@ -9,6 +9,7 @@ import { ForbiddenError } from '../../src/runtime/errors.js';
 import type { ActorContext, SystemSpecs } from '../../src/types/index.js';
 import * as path from 'node:path';
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { must } from '../helpers/assert.js';
 
 const EXAMPLES_DIR = path.resolve(import.meta.dirname, '../../examples');
 
@@ -108,7 +109,7 @@ describe('SaaS Billing example', () => {
   it('has expected entities', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();
-    const entityNames = specs!.entities.map((e) => e.name);
+    const entityNames = must(specs).entities.map((e) => e.name);
     expect(entityNames).toContain('user');
     expect(entityNames).toContain('workspace');
     expect(entityNames).toContain('subscription');
@@ -118,7 +119,7 @@ describe('SaaS Billing example', () => {
   it('has expected modules', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();
-    const moduleNames = specs!.modules.map((m) => m.name);
+    const moduleNames = must(specs).modules.map((m) => m.name);
     expect(moduleNames).toContain('users');
     expect(moduleNames).toContain('billing');
   });
@@ -133,7 +134,7 @@ describe('SaaS Billing example', () => {
   it('builds system graph', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();
-    const graph = buildSystemGraph(specs!);
+    const graph = buildSystemGraph(must(specs));
     expect(graph.nodes.length).toBeGreaterThan(0);
     expect(graph.edges.length).toBeGreaterThan(0);
   });
@@ -141,7 +142,7 @@ describe('SaaS Billing example', () => {
   it('builds system map', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();
-    const map = buildSystemMap(specs!);
+    const map = buildSystemMap(must(specs));
     expect(map.modules.length).toBeGreaterThan(0);
     expect(map.capabilities.length).toBeGreaterThan(0);
   });
@@ -149,7 +150,7 @@ describe('SaaS Billing example', () => {
   it('compiles capabilities', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();
-    const output = compileCapabilities(specs!);
+    const output = compileCapabilities(must(specs));
     expect(output.files.length).toBeGreaterThan(0);
     expect(output.manifest.files.length).toBeGreaterThan(0);
   });
@@ -157,7 +158,7 @@ describe('SaaS Billing example', () => {
   it('runs diagnostics', async () => {
     const { specs } = await loadExampleSpecs('saas-billing');
     expect(specs).not.toBeNull();
-    const report = runDiagnostics(specs!);
+    const report = runDiagnostics(must(specs));
     // May have warnings, but should be usable
     expect(report.totalErrors).toBeDefined();
   });
@@ -174,7 +175,7 @@ describe('Admin Approvals example', () => {
   it('has expected entities', async () => {
     const { specs } = await loadExampleSpecs('admin-approvals');
     expect(specs).not.toBeNull();
-    const entityNames = specs!.entities.map((e) => e.name);
+    const entityNames = must(specs).entities.map((e) => e.name);
     expect(entityNames).toContain('user');
     expect(entityNames).toContain('approval_request');
     expect(entityNames).toContain('audit_log');
@@ -183,7 +184,7 @@ describe('Admin Approvals example', () => {
   it('has expected modules', async () => {
     const { specs } = await loadExampleSpecs('admin-approvals');
     expect(specs).not.toBeNull();
-    const moduleNames = specs!.modules.map((m) => m.name);
+    const moduleNames = must(specs).modules.map((m) => m.name);
     expect(moduleNames).toContain('identity');
     expect(moduleNames).toContain('approvals');
   });
@@ -191,7 +192,7 @@ describe('Admin Approvals example', () => {
   it('builds system graph', async () => {
     const { specs } = await loadExampleSpecs('admin-approvals');
     expect(specs).not.toBeNull();
-    const graph = buildSystemGraph(specs!);
+    const graph = buildSystemGraph(must(specs));
     expect(graph.nodes.length).toBeGreaterThan(0);
     expect(graph.edges.length).toBeGreaterThan(0);
   });
@@ -199,7 +200,7 @@ describe('Admin Approvals example', () => {
   it('compiles capabilities', async () => {
     const { specs } = await loadExampleSpecs('admin-approvals');
     expect(specs).not.toBeNull();
-    const output = compileCapabilities(specs!);
+    const output = compileCapabilities(must(specs));
     expect(output.files.length).toBeGreaterThan(0);
   });
 });
@@ -215,7 +216,7 @@ describe('Content Publishing example', () => {
   it('has expected entities', async () => {
     const { specs } = await loadExampleSpecs('content-publishing');
     expect(specs).not.toBeNull();
-    const entityNames = specs!.entities.map((e) => e.name);
+    const entityNames = must(specs).entities.map((e) => e.name);
     expect(entityNames).toContain('article');
     expect(entityNames).toContain('author');
     expect(entityNames).toContain('category');
@@ -224,14 +225,14 @@ describe('Content Publishing example', () => {
   it('has expected modules', async () => {
     const { specs } = await loadExampleSpecs('content-publishing');
     expect(specs).not.toBeNull();
-    const moduleNames = specs!.modules.map((m) => m.name);
+    const moduleNames = must(specs).modules.map((m) => m.name);
     expect(moduleNames).toContain('content');
   });
 
   it('builds system graph', async () => {
     const { specs } = await loadExampleSpecs('content-publishing');
     expect(specs).not.toBeNull();
-    const graph = buildSystemGraph(specs!);
+    const graph = buildSystemGraph(must(specs));
     expect(graph.nodes.length).toBeGreaterThan(0);
     expect(graph.edges.length).toBeGreaterThan(0);
   });
@@ -239,7 +240,7 @@ describe('Content Publishing example', () => {
   it('compiles capabilities', async () => {
     const { specs } = await loadExampleSpecs('content-publishing');
     expect(specs).not.toBeNull();
-    const output = compileCapabilities(specs!);
+    const output = compileCapabilities(must(specs));
     expect(output.files.length).toBeGreaterThan(0);
   });
 });

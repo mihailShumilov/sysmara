@@ -1,6 +1,7 @@
 import { analyzeImpact } from '../../src/impact/analyzer.js';
 import { buildSystemGraph } from '../../src/graph/builder.js';
 import type { SystemSpecs, RouteSpec, SystemGraph, GraphNode, GraphEdge } from '../../src/types/index.js';
+import { must } from '../helpers/assert.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -106,12 +107,12 @@ describe('analyzeImpact', () => {
     const result = analyzeImpact(graph, 'entity:User');
 
     expect(result).not.toBeNull();
-    expect(result!.target).toBe('entity:User');
-    expect(result!.targetType).toBe('entity');
-    expect(result!.affectedCapabilities).toContain('create-user');
-    expect(result!.affectedCapabilities).toContain('create-order');
-    expect(result!.affectedModules).toContain('auth');
-    expect(result!.affectedInvariants).toContain('email-unique');
+    expect(result?.target).toBe('entity:User');
+    expect(result?.targetType).toBe('entity');
+    expect(result?.affectedCapabilities).toContain('create-user');
+    expect(result?.affectedCapabilities).toContain('create-order');
+    expect(result?.affectedModules).toContain('auth');
+    expect(result?.affectedInvariants).toContain('email-unique');
   });
 
   it('should include connected entities and policies for capability impact', () => {
@@ -120,9 +121,9 @@ describe('analyzeImpact', () => {
     const result = analyzeImpact(graph, 'capability:create-user');
 
     expect(result).not.toBeNull();
-    expect(result!.target).toBe('capability:create-user');
-    expect(result!.targetType).toBe('capability');
-    expect(result!.affectedPolicies).toContain('admin-only');
+    expect(result?.target).toBe('capability:create-user');
+    expect(result?.targetType).toBe('capability');
+    expect(result?.affectedPolicies).toContain('admin-only');
   });
 
   it('should have deterministic ordering in impact surface', () => {
@@ -134,14 +135,14 @@ describe('analyzeImpact', () => {
 
     expect(result1).not.toBeNull();
     expect(result2).not.toBeNull();
-    expect(result1!.affectedCapabilities).toEqual(result2!.affectedCapabilities);
-    expect(result1!.affectedModules).toEqual(result2!.affectedModules);
-    expect(result1!.generatedArtifacts).toEqual(result2!.generatedArtifacts);
+    expect(must(result1).affectedCapabilities).toEqual(must(result2).affectedCapabilities);
+    expect(must(result1).affectedModules).toEqual(must(result2).affectedModules);
+    expect(must(result1).generatedArtifacts).toEqual(must(result2).generatedArtifacts);
 
     // Verify sorted
-    const caps = result1!.affectedCapabilities;
+    const caps = must(result1).affectedCapabilities;
     for (let i = 1; i < caps.length; i++) {
-      expect(caps[i]! >= caps[i - 1]!).toBe(true);
+      expect(must(caps[i]) >= must(caps[i - 1])).toBe(true);
     }
   });
 
@@ -152,10 +153,10 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // The target itself plus affected nodes generate artifacts
-    expect(result!.generatedArtifacts).toContain('generated/entity/User.ts');
+    expect(result?.generatedArtifacts).toContain('generated/entity/User.ts');
 
     // All artifacts follow the pattern generated/<type>/<name>.ts
-    for (const artifact of result!.generatedArtifacts) {
+    for (const artifact of must(result).generatedArtifacts) {
       expect(artifact).toMatch(/^generated\/\w+\/.+\.ts$/);
     }
   });
@@ -167,10 +168,10 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // User entity is used by create-user and create-order
-    expect(result!.affectedTests).toContain('tests/capabilities/create-user.test.ts');
-    expect(result!.affectedTests).toContain('tests/capabilities/create-order.test.ts');
+    expect(result?.affectedTests).toContain('tests/capabilities/create-user.test.ts');
+    expect(result?.affectedTests).toContain('tests/capabilities/create-order.test.ts');
 
-    for (const test of result!.affectedTests) {
+    for (const test of must(result).affectedTests) {
       expect(test).toMatch(/^tests\/capabilities\/.+\.test\.ts$/);
     }
   });
@@ -181,7 +182,7 @@ describe('analyzeImpact', () => {
     const result = analyzeImpact(graph, 'capability:create-user');
 
     expect(result).not.toBeNull();
-    expect(result!.affectedTests).toContain('tests/capabilities/create-user.test.ts');
+    expect(result?.affectedTests).toContain('tests/capabilities/create-user.test.ts');
   });
 
   it('should include affected files reachable via module owns edges', () => {
@@ -191,8 +192,8 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // User entity belongs_to auth module, which owns file nodes for create-user
-    expect(result!.affectedFiles.length).toBeGreaterThan(0);
-    expect(result!.affectedFiles).toContain('app/generated/routes/create-user.ts');
+    expect(result?.affectedFiles.length).toBeGreaterThan(0);
+    expect(result?.affectedFiles).toContain('app/generated/routes/create-user.ts');
   });
 
   it('should not include file nodes in generatedArtifacts', () => {
@@ -202,7 +203,7 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // generatedArtifacts should only contain non-file node paths
-    for (const artifact of result!.generatedArtifacts) {
+    for (const artifact of must(result).generatedArtifacts) {
       expect(artifact).toMatch(/^generated\/\w+\/.+\.ts$/);
       expect(artifact).not.toContain('file');
     }

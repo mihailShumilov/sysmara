@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { commandDbGenerate, commandDbMigrate } from '../../src/cli/commands/db.js';
 import type { SysmaraConfig } from '../../src/types/index.js';
+import { must } from '../helpers/assert.js';
 
 /**
  * Regression coverage for `sysmara db generate` / `db migrate` actually
@@ -125,7 +126,7 @@ describe('sysmara db generate — file write', () => {
 
   it('falls back to generatedDir when database.outputDir is not set', async () => {
     const config = makeConfig();
-    delete config.database!.outputDir;
+    delete must(config.database).outputDir;
     await commandDbGenerate(cwd, config, false);
 
     const schemaPath = join(cwd, 'app', 'generated', 'sysmara-orm', 'schema.sql');
