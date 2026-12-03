@@ -7,10 +7,11 @@
  */
 
 import type { IncomingMessage } from 'node:http';
-import type { HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorContext } from '../types/index.js';
+import type { HandlerContext, CapabilitySpec, SystemSpecs, ActorContext } from '../types/index.js';
 import type { SysmaraORM } from '../database/adapters/sysmara-orm/orm.js';
-import { resolveCapability } from '../model/capability-semantics.js';
-import type { CapabilityRoute } from '../types/index.js';
+import { DEFAULT_TRANSITION_FIELD } from '../model/capability-semantics.js';
+import { buildWiring, capabilityWiring } from '../model/wiring.js';
+import type { CapabilityWiring, WiredRoute } from '../model/wiring.js';
 import { NotFoundError, NotImplementedError, ValidationError } from './errors.js';
 import { normalizeOrderDirection } from '../database/adapters/sysmara-orm/query-builder.js';
 import type { OrderDirection } from '../database/adapters/sysmara-orm/query-builder.js';
@@ -21,16 +22,8 @@ import {
   enforcePolicies,
   policyContextFor,
 } from './policy-enforcement.js';
-import { policiesForCapability } from '../model/policy-paths.js';
 import type { SysmaraServer } from './server.js';
-import {
-  associationWritePlan,
-  capabilityWritePlan,
-  createDefaults,
-  listQueryPlan,
-  outputProjection,
-  requiredInputNames,
-} from '../model/capability-plans.js';
+import { requiredInputNames } from '../model/capability-plans.js';
 import type { AssociationWritePlan, CapabilityInputs, ListQueryPlan, WritePlan } from '../model/capability-plans.js';
 
 /** First value of a request header (repeated headers arrive as arrays). */
@@ -407,19 +400,110 @@ export function parseListQuery(query: Record<string, string>, plan: ListQueryPla
 }
 
 /**
- * Creates a generic handler for a capability that routes through the ORM.
+ * The update a transition capability applies: `{ <field>: <to> }` from its
+ * wiring (`status: 'updated'` when no transition was resolved). Shared by the
+ * auto-wired handler of `sysmara start` and the scaffolded transition handler.
+ *
+ * @param wiring - The capability wiring (only `transition` is read).
+ * @returns The single-field update.
+ */
+export function transitionUpdate(wiring: Pick<CapabilityWiring, 'transition'>): Record<string, unknown> {
+  const transition = wiring.transition ?? { field: DEFAULT_TRANSITION_FIELD, to: 'updated' };
+  // fromEntries defines an own property whatever the field is called
+  return Object.fromEntries([[transition.field, transition.to]]);
+}
+
+/**
+ * Creates the generic handler of a capability from its wiring (see
+ * `buildWiring` in model/wiring) — the handler `sysmara start` serves.
  *
  * Capabilities that target an existing record (read/update/delete/transition,
  * and associate/dissociate when the route has `:id`) load that record first
  * and enforce the capability's policies with it as `resource` via
  * {@link authorizeRecord}; create/list enforce policies with
  * {@link enforcePolicies} directly. Either way a violation is a
- * ForbiddenError (HTTP 403), raised before any 400/404 about the target. The
- * operation itself is the one resolved by `resolveCapability`; responses carry
- * only the declared output fields ({@link outputProjection}), and list filters
- * are limited to declared inputs ({@link parseListQuery}). Custom capabilities
- * (no verb rule, no declared operation) have no generic behaviour: their
- * handler always throws NotImplementedError (HTTP 501).
+ * ForbiddenError (HTTP 403), raised before any 400/404 about the target.
+ * Responses carry only the declared output fields (`wiring.outputFields`),
+ * and list filters are limited to declared inputs ({@link parseListQuery}).
+ * Custom capabilities (no verb rule, no declared operation) have no generic
+ * behaviour: their handler always throws NotImplementedError (HTTP 501).
+ *
+ * @param wiring - The capability wiring.
+ * @param orm - The ORM used for persistence.
+ * @returns A route handler for SysmaraServer.
+ */
+export function createWiredHandler(
+  wiring: CapabilityWiring,
+  orm: SysmaraORM,
+): (ctx: HandlerContext) => Promise<unknown> {
+  const { capability, operation: op, entity, linkEntity, policies, outputFields } = wiring;
+  // Custom capabilities have no generic behaviour: never guess one (501 until implemented).
+  if (op === 'custom') {
+    return () => Promise.reject(new NotImplementedError(capability));
+  }
+
+  return async (ctx: HandlerContext): Promise<unknown> => {
+    const repo = orm.repository<Record<string, unknown>>(entity, capability);
+    const find = (id: string): Promise<Record<string, unknown> | null> => repo.findById(id);
+
+    switch (op) {
+      case 'create': {
+        enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
+        validateRequiredInputs(wiring.requiredInputs, ctx.body);
+        // Only declared inputs are written; required entity fields the request omits get their defaults
+        const input = pickWritableInput(ctx.body, wiring.createPlan);
+        const result = await repo.create({ ...wiring.createDefaults, ...input });
+        return projectOutput(result, outputFields);
+      }
+      case 'read': {
+        const { record } = await authorizeRecord(policies, ctx, find, wiring);
+        return projectOutput(record, outputFields);
+      }
+      case 'list': {
+        enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
+        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, wiring.listPlan);
+        const results = await repo.findMany(filters, { limit, offset, orderBy, orderDir });
+        return { items: projectOutput(results, outputFields), count: results.length, limit, offset };
+      }
+      case 'update': {
+        const { id } = await authorizeRecord(policies, ctx, find, wiring);
+        // Only declared inputs (never id) are written: undeclared columns such as owner fields are dropped
+        const result = await repo.update(id, pickWritableInput(ctx.body, wiring.updatePlan));
+        return projectOutput(result, outputFields);
+      }
+      case 'delete': {
+        const { id } = await authorizeRecord(policies, ctx, find, wiring);
+        await repo.delete(id);
+        return { success: true, deleted: id };
+      }
+      case 'transition': {
+        const { id } = await authorizeRecord(policies, ctx, find, wiring);
+        // A transition sets only its field; other body fields are ignored (use an update capability for edits).
+        const result = await repo.update(id, transitionUpdate(wiring));
+        return projectOutput(result, outputFields);
+      }
+      case 'associate': {
+        await authorizeOptionalRecord(policies, ctx, find, wiring);
+        const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, capability);
+        // Same write rule as create, on the link entity; the owner FK comes from :id, not the body
+        const result = await assocRepo.create(pickAssociationInput(ctx, wiring.associationPlan));
+        return projectOutput(result, outputFields);
+      }
+      case 'dissociate': {
+        await authorizeOptionalRecord(policies, ctx, find, wiring);
+        const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, capability);
+        // The body id names the association row; it must belong to the :id owner (else 404).
+        const id = await resolveDissociationId(ctx, wiring.associationPlan, (rowId) => assocRepo.findById(rowId));
+        await assocRepo.delete(id);
+        return { success: true, deleted: id };
+      }
+    }
+  };
+}
+
+/**
+ * Creates the generic handler of a capability straight from the specs
+ * (`createWiredHandler(capabilityWiring(cap, specs), orm)`).
  *
  * @param cap - The capability to handle.
  * @param orm - The ORM used for persistence.
@@ -431,100 +515,19 @@ export function createCapabilityHandler(
   orm: SysmaraORM,
   specs: SystemSpecs,
 ): (ctx: HandlerContext) => Promise<unknown> {
-  const resolved = resolveCapability(cap, specs);
-  // Custom capabilities have no generic behaviour: never guess one (501 until implemented).
-  if (resolved.operation === 'custom') {
-    return () => Promise.reject(new NotImplementedError(cap.name));
-  }
-  const op = resolved.operation;
-  // Associations target their owning entity (`:id`) and write rows of their link entity.
-  const primaryEntity = resolved.association?.owner ?? cap.entities[0] ?? 'unknown';
-  const linkEntity = resolved.association?.link ?? primaryEntity;
-  const entity = specs.entities.find((e: EntitySpec) => e.name === primaryEntity);
-  const policies = policiesForCapability(cap, specs);
-  // The route parameter naming the target record (`:id` unless an explicit route names it otherwise)
-  const idParam = resolved.idParam ?? 'id';
-  const target = { operation: op, entity: primaryEntity, idParam };
-  const createPlan = capabilityWritePlan(entity, cap, 'create');
-  const updatePlan = capabilityWritePlan(entity, cap, 'update');
-  const linkSpec = specs.entities.find((e: EntitySpec) => e.name === linkEntity);
-  const associationPlan = associationWritePlan(linkSpec, primaryEntity, cap, idParam);
-  const listPlan = listQueryPlan(entity, cap);
-  // Responses carry only the declared output fields (of the link entity for associate)
-  const projection = outputProjection(op === 'associate' ? linkSpec : entity, cap);
-
-  return async (ctx: HandlerContext): Promise<unknown> => {
-    const repo = orm.repository<Record<string, unknown>>(primaryEntity, cap.name);
-    const find = (id: string): Promise<Record<string, unknown> | null> => repo.findById(id);
-
-    switch (op) {
-      case 'create': {
-        enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
-        validateRequiredInputs(cap, ctx.body);
-        // Only declared inputs are written; required entity fields the request omits get their defaults
-        const input = pickWritableInput(ctx.body, createPlan);
-        const result = await repo.create({ ...createDefaults(entity, cap), ...input });
-        return projectOutput(result, projection);
-      }
-      case 'read': {
-        const { record } = await authorizeRecord(policies, ctx, find, target);
-        return projectOutput(record, projection);
-      }
-      case 'list': {
-        enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
-        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, listPlan);
-        const results = await repo.findMany(filters, { limit, offset, orderBy, orderDir });
-        return { items: projectOutput(results, projection), count: results.length, limit, offset };
-      }
-      case 'update': {
-        const { id } = await authorizeRecord(policies, ctx, find, target);
-        // Only declared inputs (never id) are written: undeclared columns such as owner fields are dropped
-        const result = await repo.update(id, pickWritableInput(ctx.body, updatePlan));
-        return projectOutput(result, projection);
-      }
-      case 'delete': {
-        const { id } = await authorizeRecord(policies, ctx, find, target);
-        await repo.delete(id);
-        return { success: true, deleted: id };
-      }
-      case 'transition': {
-        const { id } = await authorizeRecord(policies, ctx, find, target);
-        // A transition sets only its field; other body fields are ignored (use an update capability for edits).
-        const transition = resolved.transition ?? { field: 'status', to: 'updated' };
-        const result = await repo.update(id, { [transition.field]: transition.to });
-        return projectOutput(result, projection);
-      }
-      case 'associate': {
-        await authorizeOptionalRecord(policies, ctx, find, target);
-        const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
-        // Same write rule as create, on the link entity; the owner FK comes from :id, not the body
-        const result = await assocRepo.create(pickAssociationInput(ctx, associationPlan));
-        return projectOutput(result, projection);
-      }
-      case 'dissociate': {
-        await authorizeOptionalRecord(policies, ctx, find, target);
-        const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
-        // The body id names the association row; it must belong to the :id owner (else 404).
-        const id = await resolveDissociationId(ctx, associationPlan, (rowId) => assocRepo.findById(rowId));
-        await assocRepo.delete(id);
-        return { success: true, deleted: id };
-      }
-    }
-  };
+  return createWiredHandler(capabilityWiring(cap, specs), orm);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A capability route registered by {@link registerCapabilityRoutes}. */
-export interface RegisteredCapabilityRoute extends CapabilityRoute {
-  capability: string;
-}
+/** A capability route registered by {@link registerCapabilityRoutes} or {@link registerWiredHandlers}. */
+export type RegisteredCapabilityRoute = WiredRoute;
 
 /**
  * Registers an auto-wired handler for every capability on the server, at the
- * route resolved by `resolveCapability`.
+ * route in its wiring ({@link buildWiring}) — what `sysmara start` serves.
  *
  * @param server - The server to register routes on.
  * @param specs - The full system specs.
@@ -536,11 +539,53 @@ export function registerCapabilityRoutes(
   specs: SystemSpecs,
   orm: SysmaraORM,
 ): RegisteredCapabilityRoute[] {
+  const wiring = buildWiring(specs);
+  for (const capability of wiring.capabilities) {
+    server.route(capability.route.method, capability.route.path, capability.capability, createWiredHandler(capability, orm));
+  }
+  return wiring.routes;
+}
+
+/**
+ * A scaffolded capability handler module, as listed by the generated
+ * `app/generated/handlers-index.ts`.
+ *
+ * @property handle - The request handler (`handle<Capability>` of `app/capabilities/<name>.ts`).
+ * @property setOrm - Injects the shared ORM instance, called once at registration.
+ */
+export interface CapabilityHandlerModule {
+  handle(ctx: HandlerContext): Promise<unknown>;
+  setOrm?(orm: SysmaraORM): void;
+}
+
+/**
+ * Registers the scaffolded handler modules of a generated app on the server,
+ * one per entry of the generated route table — so a capability added to the
+ * specs is served after the next `sysmara build` without editing `app/server.ts`.
+ *
+ * @param server - The server to register routes on.
+ * @param routes - The generated route table (`routes` of `app/generated/wiring/index.ts`).
+ * @param handlers - Handler modules by capability name (`handlers` of `app/generated/handlers-index.ts`).
+ * @param orm - The ORM injected into every handler module.
+ * @returns The registered routes, in route-table order.
+ * @throws Error naming the capability when the route table lists one without a handler module
+ *   (the generated files are out of date: run `sysmara build`).
+ */
+export function registerWiredHandlers(
+  server: SysmaraServer,
+  routes: readonly WiredRoute[],
+  handlers: Readonly<Record<string, CapabilityHandlerModule>>,
+  orm: SysmaraORM,
+): RegisteredCapabilityRoute[] {
   const registered: RegisteredCapabilityRoute[] = [];
-  for (const cap of specs.capabilities) {
-    const { method, path } = resolveCapability(cap, specs).route;
-    server.route(method, path, cap.name, createCapabilityHandler(cap, orm, specs));
-    registered.push({ method, path, capability: cap.name });
+  for (const route of routes) {
+    const handlerModule = Object.hasOwn(handlers, route.capability) ? handlers[route.capability] : undefined;
+    if (handlerModule === undefined) {
+      throw new Error(`No handler module for capability "${route.capability}". Run "sysmara build" to regenerate app/generated/.`);
+    }
+    handlerModule.setOrm?.(orm);
+    server.route(route.method, route.path, route.capability, (ctx) => handlerModule.handle(ctx));
+    registered.push({ method: route.method, path: route.path, capability: route.capability });
   }
   return registered;
 }

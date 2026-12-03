@@ -89,6 +89,13 @@ export {
   targetsExistingRecord,
   conditionResourcePaths,
   createCapabilityHandler,
+  createWiredHandler,
+  registerCapabilityRoutes,
+  registerWiredHandlers,
+  transitionUpdate,
+  undeclaredPolicy,
+  buildWiring,
+  capabilityWiring,
   createDefaults,
   defaultForField,
   validateRequiredInputs,
@@ -109,7 +116,21 @@ export {
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_LIMIT,
 } from './runtime/index.js';
-export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan, ListQuery } from './runtime/index.js';
+export type {
+  PolicyEvaluationContext,
+  AuthorizeRecordOptions,
+  CapabilityInputs,
+  CapabilityOutputs,
+  WritePlan,
+  AssociationWritePlan,
+  ListQueryPlan,
+  ListQuery,
+  CapabilityWiring,
+  SystemWiring,
+  WiredRoute,
+  CapabilityHandlerModule,
+  RegisteredCapabilityRoute,
+} from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

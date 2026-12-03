@@ -42,6 +42,10 @@ export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './policy-e
 
 export {
   createCapabilityHandler,
+  createWiredHandler,
+  registerCapabilityRoutes,
+  registerWiredHandlers,
+  transitionUpdate,
   validateRequiredInputs,
   parsePaginationParam,
   headerActorExtractor,
@@ -55,7 +59,7 @@ export {
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_LIMIT,
 } from './auto-handlers.js';
-export type { ListQuery } from './auto-handlers.js';
+export type { ListQuery, CapabilityHandlerModule, RegisteredCapabilityRoute } from './auto-handlers.js';
 
 // Spec-derived planners live in model/ (pure, no request handling); they are
 // re-exported here so their public names stay importable from the runtime.
@@ -70,8 +74,20 @@ export {
   policiesForCapability,
   targetsExistingRecord,
   conditionResourcePaths,
+  undeclaredPolicy,
+  buildWiring,
+  capabilityWiring,
 } from '../model/index.js';
-export type { CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan } from '../model/index.js';
+export type {
+  CapabilityInputs,
+  CapabilityOutputs,
+  WritePlan,
+  AssociationWritePlan,
+  ListQueryPlan,
+  CapabilityWiring,
+  SystemWiring,
+  WiredRoute,
+} from '../model/index.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';

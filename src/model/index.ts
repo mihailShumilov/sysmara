@@ -46,6 +46,9 @@ export type {
   ListQueryPlan,
 } from './capability-plans.js';
 
+export { buildWiring, capabilityWiring } from './wiring.js';
+export type { CapabilityWiring, SystemWiring, WiredRoute } from './wiring.js';
+
 export {
   ACTOR_ROOTS,
   CONTEXT_ROOTS,
