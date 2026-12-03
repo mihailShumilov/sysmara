@@ -1,6 +1,46 @@
 policies:
   - name: writer_create_own
-    description: Writers can create and update their own articles, comments, and media uploads
+    description: >
+      Writers can create articles and comments in their own name. There is no
+      record yet on create, so ownership is checked against the submitted
+      author_id.
+    actor: writer
+    effect: allow
+    conditions:
+      - field: caller.role
+        operator: in
+        value:
+          - writer
+          - editor
+          - chief_editor
+          - admin
+      - field: caller.id
+        operator: eq
+        value: input.author_id
+    capabilities:
+      - create_article
+      - create_comment
+
+  - name: writer_upload_own_media
+    description: Writers can upload media in their own name (checked against the submitted uploaded_by)
+    actor: writer
+    effect: allow
+    conditions:
+      - field: caller.role
+        operator: in
+        value:
+          - writer
+          - editor
+          - chief_editor
+          - admin
+      - field: caller.id
+        operator: eq
+        value: input.uploaded_by
+    capabilities:
+      - upload_media
+
+  - name: writer_manage_own
+    description: Writers can read, update and submit their own articles (checked against the loaded article's author_id)
     actor: writer
     effect: allow
     conditions:
@@ -15,13 +55,27 @@ policies:
         operator: eq
         value: resource.author_id
     capabilities:
-      - create_article
+      - get_article
       - update_article
       - submit_for_review
-      - get_article
+
+  - name: writer_list_own
+    description: Writers can list their own articles by filtering on their author_id (GET /articles?author_id=<own id>)
+    actor: writer
+    effect: allow
+    conditions:
+      - field: caller.role
+        operator: in
+        value:
+          - writer
+          - editor
+          - chief_editor
+          - admin
+      - field: caller.id
+        operator: eq
+        value: query.author_id
+    capabilities:
       - list_articles
-      - create_comment
-      - upload_media
 
   - name: editor_review
     description: Editors can review, approve, and reject articles and manage categories
@@ -118,20 +172,25 @@ policies:
       - detect_comment_spam
 
   - name: public_read_published
-    description: Anyone can read articles that have been published
+    description: Anyone can read an article that has been published (checked against the loaded article's status)
     actor: public
     effect: allow
     conditions:
       - field: resource.status
         operator: eq
         value: published
-      - field: action
-        operator: in
-        value:
-          - get_article
-          - list_articles
     capabilities:
       - get_article
+
+  - name: public_list_published
+    description: Anyone can list published articles (GET /articles?status=published); the filter restricts the result set
+    actor: public
+    effect: allow
+    conditions:
+      - field: query.status
+        operator: eq
+        value: published
+    capabilities:
       - list_articles
 
   - name: writer_cannot_publish_own

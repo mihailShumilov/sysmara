@@ -91,18 +91,18 @@ Routes are what `sysmara start` and the generated `app/server.ts` serve, resolve
 | Capability | Module | Route | Description | Key Policies |
 |---|---|---|---|---|
 | `create_article` | content | `POST /articles` | Create a new draft article | writer_create_own |
-| `get_article` | content | `GET /articles/:id` | Retrieve article by ID | public_read_published |
+| `get_article` | content | `GET /articles/:id` | Retrieve article by ID | public_read_published, writer_manage_own |
 | `update_article` | content | `PUT /articles/:id` | Modify article content | author_manage_own_drafts |
 | `delete_article` | content | `DELETE /articles/:id` | Permanently delete article | admin_full_access |
-| `list_articles` | content | `GET /articles` | List with filters and pagination | editor_review |
-| `submit_for_review` | content | `PATCH /articles/:id/submit` | Transition draft to in_review | writer_create_own |
+| `list_articles` | content | `GET /articles` | List with filters and pagination | public_list_published, writer_list_own, editor_review |
+| `submit_for_review` | content | `PATCH /articles/:id/submit` | Transition draft to in_review | writer_manage_own |
 | `assign_reviewer` | content | `PATCH /articles/:id/assign` | Assign an editor to review a submitted article | editor_review |
 | `approve_article` | content | `PATCH /articles/:id/approve` | Transition in_review to approved | editor_review |
 | `reject_article` | content | `PATCH /articles/:id/reject` | Return in_review to draft | editor_review |
 | `publish_article` | content | `PATCH /articles/:id/publish` | Transition approved to published | chief_editor_publish, writer_cannot_publish_own |
 | `archive_article` | content | `PATCH /articles/:id/archive` | Transition published to archived | chief_editor_publish |
 | `notify_author` | content | `POST /notify-author` | Notify the author about a lifecycle change | chief_editor_publish |
-| `upload_media` | content | `POST /upload-media` | Upload a media file (max 50MB) | writer_create_own |
+| `upload_media` | content | `POST /upload-media` | Upload a media file (max 50MB) | writer_upload_own_media |
 | `create_category` | categories | `POST /categorys` | Create a content category | editor_review |
 | `update_category` | categories | `PUT /categorys/:id` | Modify category metadata | editor_review |
 | `create_comment` | engagement | `POST /comments` | Submit a comment on a published article | writer_create_own |
@@ -172,9 +172,10 @@ Conditions on `resource.*` are evaluated against the article a capability target
 
 Notable policy interactions:
 - `writer_cannot_publish_own` (deny) blocks a writer from publishing an article whose `author_id` is their own id, even when `chief_editor_publish` or `admin_full_access` would allow it. Deny always wins.
-- `public_read_published` (allow) lets anyone read an article whose loaded `status` is `published` through `get_article`. A list has no single record, so this policy never matches for `list_articles`; listing requires another listed policy (`writer_create_own`, `editor_review`, `admin_full_access`).
+- `public_read_published` (allow) lets anyone read an article whose loaded `status` is `published` through `get_article`. A list has no single record, so `public_list_published` checks the filter instead: anyone may call `GET /articles?status=published`, and the filter restricts the result set.
 - `author_manage_own_drafts` (allow) lets an author update their own article while its loaded `status` is `draft`.
-- `writer_create_own` combines a role check with `caller.id eq resource.author_id`. On create capabilities there is no record yet, so this policy cannot match there: writers create articles, comments and media only if they also hold a role that another listed policy allows (e.g. `editor`). To let writers create, add an allow policy such as `caller.role in [writer]`, or compare against `input.author_id`.
+- On create capabilities there is no record yet, so `writer_create_own` compares `caller.id` with the submitted `input.author_id` (and `writer_upload_own_media` with `input.uploaded_by`): writers create only in their own name. `writer_manage_own` compares `caller.id` with the loaded article's `author_id` for `get_article`, `update_article` and `submit_for_review`. `writer_list_own` lets writers list with `?author_id=<their id>`.
+- A condition whose value is absent (for example `resource.*` on a create capability) is false for every operator except `exists: false`. Diagnostic AX702 warns about such conditions; this example has none.
 
 ## How to Run
 

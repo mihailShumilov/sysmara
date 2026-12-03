@@ -520,6 +520,12 @@ capabilities:
   - name: send_cancellation_notification
     description: Email the customer that their order was cancelled and any payment refunded
     module: orders
+    # :id is the cancelled order; it is loaded before policies run, so
+    # order_owner_policy can compare the actor with its customer_id.
+    operation: custom
+    route:
+      method: POST
+      path: /orders/:id/cancellation-notification
     entities:
       - order
       - customer

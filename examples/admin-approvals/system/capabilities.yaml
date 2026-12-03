@@ -382,11 +382,14 @@ capabilities:
   - name: export_protected_data
     module: resources
     description: Export data from a protected resource — requires prior approval for confidential/restricted
+    # :id is the protected resource; it is loaded before policies run, so
+    # restricted_data_requires_approval sees its sensitivity.
+    operation: custom
+    route:
+      method: POST
+      path: /protected_resources/:id/export
     entities: [protected_resource, approval_request]
     input:
-      - name: resource_id
-        type: uuid
-        required: true
       - name: format
         type: enum
         required: false
@@ -439,7 +442,13 @@ capabilities:
   - name: trigger_deployment
     module: resources
     description: Trigger a deployment — requires two reviewer approvals plus admin final sign-off
-    entities: [protected_resource, approval_request]
+    # :id is the approved deployment request; it is loaded before policies run,
+    # so deployment_requires_two_approvals sees its approved_step_count.
+    operation: custom
+    route:
+      method: POST
+      path: /approval_requests/:id/deploy
+    entities: [approval_request, protected_resource]
     input:
       - name: resource_id
         type: uuid
@@ -449,9 +458,6 @@ capabilities:
         required: true
       - name: version
         type: string
-        required: true
-      - name: approval_request_id
-        type: uuid
         required: true
     output:
       - name: deployment_id

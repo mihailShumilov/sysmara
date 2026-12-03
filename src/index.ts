@@ -74,6 +74,7 @@ export {
   authorizeOptionalRecord,
   targetRecordId,
   targetsExistingRecord,
+  conditionResourcePaths,
   createCapabilityHandler,
   defaultForField,
   parsePaginationParam,

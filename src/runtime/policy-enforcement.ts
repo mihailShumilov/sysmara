@@ -33,7 +33,8 @@
  * existence is reported: an actor who is not permitted gets 403 whether or not
  * the record exists (a missing record has no fields, so `resource.*` allow
  * conditions cannot match), and only permitted actors learn about a missing
- * record (404). For create/list/custom capabilities there is no record and
+ * record (404). Custom capabilities are served as reads by id, so they load
+ * their record too. For create/list capabilities there is no record and
  * `resource.*` resolves to nothing. Only the primary entity's own row is
  * loaded: relation paths such as `resource.workspace.owner_id` resolve to
  * nothing as well. Diagnostic AX702 flags both cases.
@@ -117,6 +118,28 @@ function resolveField(path: string, actor: ActorContext, context: PolicyEvaluati
 function isReference(value: string): boolean {
   const root = value.split('.')[0] ?? '';
   return value.includes('.') && (ACTOR_ROOTS.has(root) || CONTEXT_ROOTS.has(root));
+}
+
+/**
+ * The `resource.*` paths a condition reads: its field, any reference values,
+ * and the owner field of `is_owner` (a bare value `author_id` means
+ * `resource.author_id`). Used by diagnostic AX702 to spot conditions that can
+ * never see data.
+ *
+ * @param condition - The policy condition.
+ * @returns The `resource.*` paths, in field-then-value order, without duplicates.
+ */
+export function conditionResourcePaths(condition: PolicyCondition): string[] {
+  const paths: string[] = [];
+  const add = (path: string): void => {
+    if ((path === 'resource' || path.startsWith('resource.')) && !paths.includes(path)) paths.push(path);
+  };
+  add(condition.field);
+  for (const value of asList(condition.value)) {
+    if (isReference(value)) add(value);
+    else if (condition.operator === 'is_owner' && value !== '') add(`resource.${value}`);
+  }
+  return paths;
 }
 
 function resolveValue(value: string, actor: ActorContext, context: PolicyEvaluationContext): unknown {

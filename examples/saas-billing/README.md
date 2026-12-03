@@ -39,8 +39,8 @@ Routes are what `sysmara start` and the generated `app/server.ts` serve. They ar
 | `create_workspace` | workspaces | `POST /workspaces` | Create a new workspace | `workspace_must_have_owner`, `workspace_name_not_empty` |
 | `get_workspace` | workspaces | `GET /workspaces/:id` | Retrieve a workspace by ID | -- |
 | `delete_workspace` | workspaces | `DELETE /workspaces/:id` | Delete a workspace (compensation for a failed onboarding) | -- |
-| `transfer_workspace_owner` | workspaces | `POST /transfer-workspace-owner` | Transfer workspace ownership | `workspace_must_have_owner` |
-| `validate_new_owner` | workspaces | `POST /validate-new-owner` | Check the proposed owner exists and is a member | `workspace_must_have_owner` |
+| `transfer_workspace_owner` | workspaces | `POST /workspaces/:id/transfer-owner` | Transfer workspace ownership | `workspace_must_have_owner` |
+| `validate_new_owner` | workspaces | `POST /workspaces/:id/validate-new-owner` | Check the proposed owner exists and is a member | `workspace_must_have_owner` |
 | `list_workspace_members` | workspaces | `GET /workspaces/:id/members` | List workspace members | -- |
 | `add_workspace_member` | workspaces | `POST /workspaces/:id/members` | Add a user to a workspace | `workspace_must_have_owner` |
 | `notify_workspace_welcome` | workspaces | `POST /notify-workspace-welcome` | Welcome notification for a new workspace | -- |
@@ -81,13 +81,13 @@ Routes are what `sysmara start` and the generated `app/server.ts` serve. They ar
 |---|---|---|
 | `admin_full_access` | allow | Actors with the `admin` role can invoke every capability |
 | `billing_admin_manage_subscriptions` | allow | Billing admins manage subscriptions and invoices globally |
-| `owner_can_transfer_workspace` | allow | Only the workspace owner can transfer ownership (`is_owner` on `resource.workspace.owner_id`) |
-| `workspace_owner_manage` | allow | Owners manage their own workspace and its billing (`is_owner` on `resource.workspace.owner_id`) |
+| `owner_can_transfer_workspace` | allow | Only the workspace owner can transfer ownership (`is_owner` on `resource.owner_id`) |
+| `workspace_owner_manage` | allow | Owners manage their own workspace's members and ownership (`is_owner` on `resource.owner_id`) |
 | `member_read_only` | allow | Members and billing admins can read users, workspaces, invoices and member lists |
 
 There are no priorities. `sysmara start` and generated handlers enforce policies with the same runtime: a matching `deny` policy forbids the request, otherwise at least one of the capability's `allow` policies must match. A capability without policies is open, and undefined policies or unknown operators fail closed. An `admin` therefore reaches every capability through `admin_full_access`, and a `member` reaches only the read capabilities through `member_read_only`.
 
-**Note on the ownership policies:** `resource.*` conditions are evaluated against the record a capability targets, and that record is loaded before policies run. It is the row of the capability's **first** entity, identified by `:id`. The generic runtime does not load related records, so `resource.workspace.owner_id` resolves to nothing and the two ownership policies never match under `sysmara start` or the scaffolded handlers. Only admins (and billing admins, where listed) get through. To make ownership checks work, compare the target's own owner field: for example `value: resource.owner_id` on capabilities whose first entity is `workspace`. Otherwise load the workspace in the handler and call `enforcePolicies` with it as `resource`.
+**Note on the ownership policies:** `resource.*` conditions are evaluated against the record a capability targets, and that record is loaded before policies run. It is the row of the capability's **first** entity, identified by `:id`, so every workspace capability that checks ownership has a `/workspaces/:id/...` route and compares `caller.id` with the workspace's own `owner_id`. Related records are not loaded, so a path such as `resource.workspace.owner_id` would always be absent (diagnostic AX702 warns about it). That is why owners get no billing access through `workspace_owner_manage`: subscriptions and invoices do not carry the owner's id. Billing is managed by `admin` and `billing_admin`. To give owners billing access, store the owner's id on those entities, or load the workspace in the handler and call `enforcePolicies` with it as `resource`.
 
 ## Flows
 

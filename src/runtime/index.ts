@@ -33,6 +33,7 @@ export {
   authorizeOptionalRecord,
   targetRecordId,
   targetsExistingRecord,
+  conditionResourcePaths,
 } from './policy-enforcement.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './policy-enforcement.js';
 

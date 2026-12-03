@@ -95,6 +95,12 @@ capabilities:
   - name: transfer_workspace_owner
     description: Transfer ownership of a workspace to another user
     module: workspaces
+    # The :id route parameter identifies the workspace, which is loaded before
+    # policies run so the ownership policies can compare caller.id with its owner_id.
+    operation: custom
+    route:
+      method: POST
+      path: /workspaces/:id/transfer-owner
     entities:
       - workspace
       - user
@@ -206,7 +212,6 @@ capabilities:
         description: The created subscription entity
     policies:
       - admin_full_access
-      - workspace_owner_manage
       - billing_admin_manage_subscriptions
     invariants:
       - subscription_must_have_workspace
@@ -229,7 +234,6 @@ capabilities:
         description: The cancelled subscription entity
     policies:
       - admin_full_access
-      - workspace_owner_manage
       - billing_admin_manage_subscriptions
     invariants:
       - subscription_must_have_workspace
@@ -256,7 +260,6 @@ capabilities:
         description: The upgraded subscription entity
     policies:
       - admin_full_access
-      - workspace_owner_manage
       - billing_admin_manage_subscriptions
     invariants:
       - subscription_must_have_workspace
@@ -285,7 +288,6 @@ capabilities:
         description: The downgraded subscription entity
     policies:
       - admin_full_access
-      - workspace_owner_manage
       - billing_admin_manage_subscriptions
     invariants:
       - subscription_must_have_workspace
@@ -353,7 +355,6 @@ capabilities:
     policies:
       - admin_full_access
       - billing_admin_manage_subscriptions
-      - workspace_owner_manage
       - member_read_only
     invariants: []
 
@@ -379,6 +380,12 @@ capabilities:
   - name: validate_new_owner
     description: Verify that the proposed new owner exists and is a member of the workspace
     module: workspaces
+    # The :id route parameter identifies the workspace, which is loaded before
+    # policies run so the ownership policies can compare caller.id with its owner_id.
+    operation: custom
+    route:
+      method: POST
+      path: /workspaces/:id/validate-new-owner
     entities:
       - workspace
       - user

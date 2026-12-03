@@ -19,6 +19,7 @@ import type {
 } from '../types/index.js';
 import { isGlob, joinNormalized, matchesGlob, normalizePath } from '../shared/path-glob.js';
 import { resolveCapability, routeKey } from '../model/capability-semantics.js';
+import { conditionResourcePaths, targetsExistingRecord } from '../runtime/policy-enforcement.js';
 
 /**
  * Options for {@link runDiagnostics}.
@@ -828,6 +829,77 @@ function checkRoutes(specs: SystemSpecs): Diagnostic[] {
   return results;
 }
 
+/**
+ * Checks policy conditions that can never be evaluated at runtime (AX702).
+ *
+ * Only the target record of the capability's primary entity is loaded as
+ * `resource`, and only for operations that act on an existing record
+ * (read/update/delete/transition/associate/dissociate, and custom capabilities,
+ * which are served as reads by id). A `resource.*` path is therefore always
+ * absent when:
+ * - the capability is a create or list operation (no record is loaded),
+ * - the route has no `:id` parameter and the input has no `id` field (no
+ *   target id, so nothing is loaded), or
+ * - the path is a relation path — more than one segment after `resource.`
+ *   (e.g. `resource.workspace.owner_id`), since related rows are not loaded.
+ *
+ * Absent values make conditions false (except `exists: false`), so such an
+ * allow policy never grants access and such a deny policy never fires.
+ * Each (policy, capability, path) is reported once, in capability order.
+ *
+ * @param specs - The system specifications to validate.
+ * @returns Warning diagnostics, one per unevaluable path per capability.
+ */
+function checkPolicyEvaluability(specs: SystemSpecs): Diagnostic[] {
+  const results: Diagnostic[] = [];
+  const policies = new Map(specs.policies.map((p) => [p.name, p]));
+
+  for (const cap of specs.capabilities) {
+    const resolved = resolveCapability(cap, specs);
+    // Both handler kinds serve custom capabilities as reads by id (see runtime/auto-handlers.ts).
+    const operation = resolved.operation === 'custom' ? 'read' : resolved.operation;
+    const loadsRecord = targetsExistingRecord(operation);
+    // The target id is the `:id` route parameter, else a body `id` (not for associate/dissociate).
+    const hasIdSource =
+      ID_ROUTE_PARAM.test(resolved.route.path) ||
+      (operation !== 'associate' && operation !== 'dissociate' && cap.input.some((f) => f.name === 'id'));
+    const entity = cap.entities[0] ?? 'the target entity';
+
+    for (const policyName of cap.policies) {
+      const policy = policies.get(policyName);
+      if (policy === undefined) continue;
+      const seen = new Set<string>();
+      for (const condition of policy.conditions) {
+        for (const path of conditionResourcePaths(condition)) {
+          if (seen.has(path)) continue;
+          const subject = `Policy '${policy.name}' reads '${path}' on capability '${cap.name}'`;
+          let message: string;
+          let suggestion: string;
+          if (!loadsRecord) {
+            message = `${subject}, but '${cap.name}' is a ${operation} operation that loads no record, so it is always absent`;
+            suggestion = `Use 'input.*', 'params.*', 'query.*' or 'actor.*' instead, or remove '${policy.name}' from '${cap.name}'. An allow condition on an absent value never matches; a deny condition never fires`;
+          } else if (!hasIdSource) {
+            message = `${subject}, but its route ${resolved.route.method} ${resolved.route.path} has no ':id' parameter${operation === 'associate' || operation === 'dissociate' ? '' : " and its input has no 'id' field"}, so no ${entity} is loaded and it is always absent`;
+            suggestion = `Declare a route with ':id' identifying the ${entity} (e.g. '/${entity}s/:id/...'), or check the value in the handler`;
+          } else if (path.split('.').length > 2) {
+            message = `${subject}, but it is a relation path — only the ${entity} row itself is loaded, so it is always absent`;
+            suggestion = `Store the value on '${entity}' itself and reference 'resource.<field>', or enforce the check in the handler`;
+          } else {
+            continue;
+          }
+          seen.add(path);
+          results.push(diag('AX702', 'warning', message, `policy:${policy.name}`, `capabilities.${cap.name}.policies`, suggestion));
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+/** Matches an `:id` path segment. */
+const ID_ROUTE_PARAM = /(?:^|\/):id(?:\/|$)/;
+
 // ── Main Engine ─────────────────────────────────────────────────────
 
 /**
@@ -841,7 +913,8 @@ function checkRoutes(specs: SystemSpecs): Diagnostic[] {
  * - **AX4xx** - Orphan detection for entities and capabilities not assigned to modules, and policies without valid capability targets.
  * - **AX5xx** - Safety checks validating consistency between safe-edit-zone declarations and the generated manifest.
  * - **AX6xx** - Consistency checks for conflicting or self-referencing module dependency declarations.
- * - **AX7xx** - Route checks: capabilities resolving to the same HTTP method and path.
+ * - **AX7xx** - Route checks: capabilities resolving to the same HTTP method and path (AX701);
+ *   policy conditions on `resource.*` paths that are never loaded (AX702).
  *
  * @param specs - The full system specification to validate.
  * @param manifest - An optional generated manifest used for safety checks (AX5xx). If omitted, safety checks are skipped.
@@ -869,6 +942,7 @@ export function runDiagnostics(
     ...checkSafety(specs, manifest, options.generatedDir ?? DEFAULT_GENERATED_DIR),
     ...checkConsistency(specs),
     ...checkRoutes(specs),
+    ...checkPolicyEvaluability(specs),
   ];
 
   const totalErrors = diagnostics.filter((d) => d.severity === 'error').length;

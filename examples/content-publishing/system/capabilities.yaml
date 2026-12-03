@@ -53,7 +53,7 @@ capabilities:
         description: The retrieved article entity
     policies:
       - public_read_published
-      - writer_create_own
+      - writer_manage_own
       - editor_review
       - admin_full_access
     invariants: []
@@ -90,7 +90,7 @@ capabilities:
         required: true
         description: The updated article entity
     policies:
-      - writer_create_own
+      - writer_manage_own
       - author_manage_own_drafts
       - admin_full_access
     invariants:
@@ -154,8 +154,8 @@ capabilities:
         required: true
         description: Total count of matching articles
     policies:
-      - public_read_published
-      - writer_create_own
+      - public_list_published
+      - writer_list_own
       - editor_review
       - admin_full_access
     invariants: []
@@ -176,7 +176,7 @@ capabilities:
         required: true
         description: The article with status changed to in_review
     policies:
-      - writer_create_own
+      - writer_manage_own
       - admin_full_access
     invariants:
       - article_state_transitions_only_forward
@@ -516,7 +516,7 @@ capabilities:
         required: true
         description: The created media asset with storage URL
     policies:
-      - writer_create_own
+      - writer_upload_own_media
       - admin_full_access
     invariants:
       - media_size_limit

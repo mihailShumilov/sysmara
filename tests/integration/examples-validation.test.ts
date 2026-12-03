@@ -3,6 +3,9 @@ import { parseSpecDirectory, crossValidate } from '../../src/spec/index.js';
 import { buildSystemGraph, buildSystemMap } from '../../src/graph/index.js';
 import { runDiagnostics } from '../../src/diagnostics/index.js';
 import { compileCapabilities } from '../../src/compiler/index.js';
+import { enforcePolicies, policiesForCapability } from '../../src/runtime/policy-enforcement.js';
+import { ForbiddenError } from '../../src/runtime/errors.js';
+import type { ActorContext, SystemSpecs } from '../../src/types/index.js';
 import * as path from 'node:path';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 
@@ -65,6 +68,15 @@ describe('all example projects', () => {
         .map((d) => `${d.code}: ${d.message}`);
       expect(diagErrors).toEqual([]);
       expect(report.totalErrors).toBe(0);
+    });
+
+    it('has no policy conditions that can never be evaluated (AX702)', async () => {
+      const { specs } = await loadExampleSpecs(name);
+      if (!specs) throw new Error(`no specs parsed for ${name}`);
+      const unevaluable = runDiagnostics(specs)
+        .diagnostics.filter((d) => d.code === 'AX702')
+        .map((d) => d.message);
+      expect(unevaluable).toEqual([]);
     });
 
     it('builds a graph and compiles capabilities', async () => {
@@ -228,5 +240,52 @@ describe('Content Publishing example', () => {
     expect(specs).not.toBeNull();
     const output = compileCapabilities(specs!);
     expect(output.files.length).toBeGreaterThan(0);
+  });
+});
+
+describe('example policies evaluate as intended', () => {
+  async function specsOf(name: string): Promise<SystemSpecs> {
+    const { specs } = await loadExampleSpecs(name);
+    if (!specs) throw new Error(`no specs parsed for ${name}`);
+    return specs;
+  }
+
+  function enforce(specs: SystemSpecs, capName: string, actor: ActorContext, context: Parameters<typeof enforcePolicies>[2]): void {
+    const cap = specs.capabilities.find((c) => c.name === capName);
+    if (!cap) throw new Error(`unknown capability ${capName}`);
+    enforcePolicies(policiesForCapability(cap, specs), actor, { action: capName, ...context });
+  }
+
+  const superAdmin: ActorContext = { id: 'sa', roles: ['super_admin'], attributes: {} };
+
+  it('admin-approvals: super_admin deploys a request with two approvals, not one with fewer', async () => {
+    const specs = await specsOf('admin-approvals');
+    expect(() => enforce(specs, 'trigger_deployment', superAdmin, { resource: { id: 'r1', approved_step_count: 2 } })).not.toThrow();
+    expect(() => enforce(specs, 'trigger_deployment', superAdmin, { resource: { id: 'r1', approved_step_count: 1 } })).toThrow(ForbiddenError);
+  });
+
+  it('admin-approvals: a reviewer cannot approve a step of their own request', async () => {
+    const specs = await specsOf('admin-approvals');
+    const reviewer: ActorContext = { id: 'u1', roles: ['reviewer'], attributes: {} };
+    expect(() => enforce(specs, 'approve_step', reviewer, { resource: { id: 's1', requester_id: 'u2' } })).not.toThrow();
+    expect(() => enforce(specs, 'approve_step', reviewer, { resource: { id: 's1', requester_id: 'u1' } })).toThrow(ForbiddenError);
+  });
+
+  it('saas-billing: a workspace owner manages members of their own workspace only', async () => {
+    const specs = await specsOf('saas-billing');
+    const owner: ActorContext = { id: 'u1', roles: ['workspace_owner'], attributes: {} };
+    expect(() => enforce(specs, 'add_workspace_member', owner, { resource: { id: 'w1', owner_id: 'u1' } })).not.toThrow();
+    expect(() => enforce(specs, 'add_workspace_member', owner, { resource: { id: 'w1', owner_id: 'u2' } })).toThrow(ForbiddenError);
+    expect(() => enforce(specs, 'transfer_workspace_owner', owner, { resource: { id: 'w1', owner_id: 'u1' } })).not.toThrow();
+  });
+
+  it('content-publishing: writers create in their own name and the public lists only published articles', async () => {
+    const specs = await specsOf('content-publishing');
+    const writer: ActorContext = { id: 'u1', roles: ['writer'], attributes: {} };
+    const anon: ActorContext = { id: '', roles: [], attributes: {} };
+    expect(() => enforce(specs, 'create_article', writer, { input: { author_id: 'u1' } })).not.toThrow();
+    expect(() => enforce(specs, 'create_article', writer, { input: { author_id: 'u2' } })).toThrow(ForbiddenError);
+    expect(() => enforce(specs, 'list_articles', anon, { query: { status: 'published' } })).not.toThrow();
+    expect(() => enforce(specs, 'list_articles', anon, { query: {} })).toThrow(ForbiddenError);
   });
 });

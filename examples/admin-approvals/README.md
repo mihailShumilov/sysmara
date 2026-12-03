@@ -60,9 +60,9 @@ Routes are what `sysmara start` and the generated `app/server.ts` serve, resolve
 | `record_audit_entry`       | audit       | `POST /record-audit-entry`              | Append an immutable audit entry                          |
 | `get_audit_log`            | audit       | `GET /audit_logs/:id`                   | Retrieve a single audit entry                            |
 | `list_audit_logs`          | audit       | `GET /audit_logs`                       | Search and filter audit entries                          |
-| `export_protected_data`    | resources   | `POST /export-protected-data`           | Export data from a protected resource                    |
+| `export_protected_data`    | resources   | `POST /protected_resources/:id/export`  | Export data from a protected resource                    |
 | `modify_system_config`     | resources   | `PUT /protected_resources/:id`          | Change a system configuration (requires approval)        |
-| `trigger_deployment`       | resources   | `POST /trigger-deployment`              | Trigger a deployment (requires 2 reviewers + admin)      |
+| `trigger_deployment`       | resources   | `POST /approval_requests/:id/deploy`    | Trigger a deployment (requires 2 reviewers + admin)      |
 | `notify_export_ready`      | resources   | `POST /notify-export-ready`             | Send the requester the link to a finished export         |
 
 ## Flows
@@ -116,18 +116,20 @@ ALLOW  admin_manage_users                 actor.role eq admin
 ALLOW  reviewer_approve_requests          actor.role in [reviewer, admin]
 ALLOW  member_request_only                actor.role eq member
 ALLOW  audit_log_read_admin_only          actor.role in [admin, super_admin]
-DENY   self_service_blocked               resource.approval_request.requester_id eq actor.id
+DENY   self_service_blocked               resource.requester_id eq actor.id
 DENY   restricted_data_requires_approval  resource.sensitivity in [confidential, restricted] AND input.approval_request_id absent
-DENY   deployment_requires_two_approvals  resource.approval_request.approved_step_count neq 2
+DENY   deployment_requires_two_approvals  resource.approved_step_count in [0, 1]
 ```
 
 A member calling `approve_step` gets 403 because none of the capability's allow policies (`super_admin_full_access`, `reviewer_approve_requests`) matches a member.
 
-`resource.*` conditions are evaluated against the record a capability targets: the row of its **first** entity, loaded by `:id` before policies run. Custom capabilities such as `export_protected_data` and `trigger_deployment` are served as reads by id, so their `protected_resource` is loaded the same way. Related records are not loaded, which has consequences for this example under `sysmara start` and the scaffolded handlers:
+`resource.*` conditions are evaluated against the record a capability targets: the row of its **first** entity, loaded by `:id` before policies run. Related records are not loaded, and a path that resolves to nothing makes a condition false (only `exists: false` holds), so every `resource.*` condition here reads a field of the target row itself:
 
-- `restricted_data_requires_approval` works as written. `sensitivity` is a field of `protected_resource`.
-- `self_service_blocked` never fires, because `resource.approval_request.requester_id` is a relation path that resolves to nothing. Self-approval is still blocked by the `requester_cannot_approve_own_request` invariant. To enforce it as a policy as well, load the request in the handler and call `enforcePolicies` with `{ resource: { approval_request: request } }`.
-- `deployment_requires_two_approvals` always fires, because `neq` against a missing value is true. Deployments are therefore denied until the handler supplies the approval request as above. That is fail-safe, but it also blocks `super_admin`.
+- `restricted_data_requires_approval`: `export_protected_data` (`POST /protected_resources/:id/export`) and `modify_system_config` load the `protected_resource`, so its `sensitivity` is checked.
+- `self_service_blocked`: `approve_step` and `reject_step` load the `approval_step`. The step carries `requester_id`, copied from its approval request when the step is created, so a reviewer cannot decide a step of their own request.
+- `deployment_requires_two_approvals`: `trigger_deployment` (`POST /approval_requests/:id/deploy`) loads the deployment request, whose `approved_step_count` is maintained by `approve_step`. Requests with fewer than two approved steps are denied for everyone, `super_admin` included; with two or more, `super_admin_full_access` lets the deployment through.
+
+Diagnostic AX702 warns about `resource.*` conditions that could never see data (relation paths, create/list capabilities, or routes without `:id`); this example has none.
 
 ## Human-Review-Only Zones
 

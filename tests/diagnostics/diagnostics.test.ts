@@ -3,7 +3,7 @@ import {
   formatDiagnosticsTerminal,
   formatDiagnosticsJSON,
 } from '../../src/diagnostics/formatter.js';
-import type { SystemSpecs } from '../../src/types/index.js';
+import type { Diagnostic, SystemSpecs } from '../../src/types/index.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -395,5 +395,135 @@ describe('runDiagnostics route checks (AX7xx)', () => {
   it('does not report AX701 for the same path with different methods', () => {
     const report = runDiagnostics(makeSpecs({ capabilities: [cap('get_post'), cap('update_post'), cap('delete_post')] }));
     expect(report.diagnostics.map((d) => d.code)).not.toContain('AX701');
+  });
+});
+
+describe('runDiagnostics policy evaluability (AX702)', () => {
+  type Cap = SystemSpecs['capabilities'][number];
+  type Policy = SystemSpecs['policies'][number];
+  type Condition = Policy['conditions'][number];
+
+  function cap(name: string, policies: string[], extra: Partial<Cap> = {}): Cap {
+    return {
+      name,
+      description: name,
+      module: 'content',
+      entities: ['post'],
+      input: [],
+      output: [],
+      policies,
+      invariants: [],
+      ...extra,
+    };
+  }
+
+  function policy(name: string, conditions: Condition[], effect: Policy['effect'] = 'allow'): Policy {
+    return { name, description: name, actor: 'any', capabilities: [], conditions, effect };
+  }
+
+  function ax702(specs: Partial<SystemSpecs>): Diagnostic[] {
+    return runDiagnostics(makeSpecs(specs)).diagnostics.filter((d) => d.code === 'AX702');
+  }
+
+  it('warns about resource.* on a create capability (no record is loaded)', () => {
+    const found = ax702({
+      capabilities: [cap('create_post', ['owner_only'])],
+      policies: [policy('owner_only', [{ field: 'actor.id', operator: 'is_owner', value: 'resource.author_id' }])],
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.severity).toBe('warning');
+    expect(found[0]?.source).toBe('policy:owner_only');
+    expect(found[0]?.message).toContain("'resource.author_id'");
+    expect(found[0]?.message).toContain("'create_post'");
+    expect(found[0]?.message).toContain('create');
+    expect(found[0]?.suggestion).toBeDefined();
+  });
+
+  it('warns about resource.* on list capabilities but not on custom ones (served as reads by id)', () => {
+    const found = ax702({
+      capabilities: [
+        cap('list_posts', ['live_only']),
+        cap('reindex_post', ['live_only'], { route: { method: 'POST', path: '/posts/:id/reindex' } }),
+      ],
+      policies: [policy('live_only', [{ field: 'resource.status', operator: 'eq', value: 'live' }])],
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("'list_posts'");
+    expect(found[0]?.message).toContain('list operation');
+  });
+
+  it('warns about relation paths on custom capabilities', () => {
+    const found = ax702({
+      capabilities: [cap('reindex_post', ['ws'], { route: { method: 'POST', path: '/posts/:id/reindex' } })],
+      policies: [policy('ws', [{ field: 'resource.workspace.owner_id', operator: 'eq', value: 'actor.id' }])],
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain('relation path');
+  });
+
+  it('warns about relation paths (more than one segment after resource.) on any operation', () => {
+    const found = ax702({
+      capabilities: [cap('get_post', ['ws_owner', 'two_approvals'])],
+      policies: [
+        policy('ws_owner', [{ field: 'actor.id', operator: 'is_owner', value: 'resource.workspace.owner_id' }]),
+        policy('two_approvals', [{ field: 'resource.approval.count', operator: 'neq', value: '2' }], 'deny'),
+      ],
+    });
+    expect(found).toHaveLength(2);
+    expect(found[0]?.message).toContain("'resource.workspace.owner_id'");
+    expect(found[0]?.message).toContain('relation');
+    expect(found[1]?.message).toContain("'resource.approval.count'");
+  });
+
+  it('warns when a record-loading capability has no id source (no :id route, no id input)', () => {
+    const found = ax702({
+      capabilities: [
+        cap('export_post', ['live_only'], { input: [{ name: 'post_id', type: 'string', required: true }] }),
+        cap('archive_post_by_body', ['live_only'], { operation: 'custom', input: [{ name: 'id', type: 'string', required: true }] }),
+        cap('reindex_post', ['live_only'], { route: { method: 'POST', path: '/posts/:id/reindex' } }),
+      ],
+      policies: [policy('live_only', [{ field: 'resource.status', operator: 'eq', value: 'live' }])],
+    });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("'export_post'");
+    expect(found[0]?.message).toContain("no ':id' parameter");
+    expect(found[0]?.suggestion).toContain(':id');
+  });
+
+  it('checks reference values and bare is_owner field names', () => {
+    const found = ax702({
+      capabilities: [cap('get_post', ['a', 'b'])],
+      policies: [
+        policy('a', [{ field: 'actor.id', operator: 'eq', value: 'resource.author.id' }]),
+        policy('b', [{ field: 'actor.id', operator: 'is_owner', value: 'workspace.owner_id' }]),
+      ],
+    });
+    expect(found.map((d) => d.source)).toEqual(['policy:a', 'policy:b']);
+    expect(found[1]?.message).toContain("'resource.workspace.owner_id'");
+  });
+
+  it('does not warn about own-field resource paths on record operations', () => {
+    const found = ax702({
+      capabilities: [
+        cap('get_post', ['owner']),
+        cap('update_post', ['owner']),
+        cap('delete_post', ['owner']),
+        cap('publish_post', ['owner']),
+        cap('tag_post', ['owner'], { entities: ['post', 'tag'] }),
+      ],
+      policies: [policy('owner', [{ field: 'actor.id', operator: 'is_owner', value: 'author_id' }])],
+    });
+    expect(found).toEqual([]);
+  });
+
+  it('does not warn about non-resource conditions or unused policies', () => {
+    const found = ax702({
+      capabilities: [cap('create_post', ['admins'])],
+      policies: [
+        policy('admins', [{ field: 'actor.role', operator: 'eq', value: 'admin' }, { field: 'input.author_id', operator: 'eq', value: 'actor.id' }]),
+        policy('unused', [{ field: 'resource.workspace.owner_id', operator: 'eq', value: 'actor.id' }]),
+      ],
+    });
+    expect(found).toEqual([]);
   });
 });

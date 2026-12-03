@@ -82,7 +82,7 @@ policies:
     actor: any
     effect: deny
     conditions:
-      - field: resource.approval_request.requester_id
+      - field: resource.requester_id
         operator: eq
         value: actor.id
     capabilities:
@@ -105,13 +105,16 @@ policies:
       - modify_system_config
 
   - name: deployment_requires_two_approvals
-    description: Deployments require at least two independent reviewer approvals before execution
+    description: >
+      Deployments require at least two independent reviewer approvals before
+      execution. Applies to everyone, super_admin included; a request with two
+      or more approved steps is not blocked.
     actor: any
     effect: deny
     conditions:
-      - field: resource.approval_request.approved_step_count
-        operator: neq
-        value: "2"
+      - field: resource.approved_step_count
+        operator: in
+        value: ["0", "1"]
     capabilities:
       - trigger_deployment
 
