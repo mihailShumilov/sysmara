@@ -224,7 +224,7 @@ export class FlowExecutor {
 
       const stepStart = Date.now();
       const stepInput: Record<string, unknown> = { ...context.input, ...context.stepOutputs };
-      let stepRecord: StepExecutionRecord = {
+      const stepRecord: StepExecutionRecord = {
         stepName: step.name,
         action: step.action,
         status: 'running',
