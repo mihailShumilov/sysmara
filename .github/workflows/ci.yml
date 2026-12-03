@@ -30,6 +30,8 @@ jobs:
         run: npm run lint
       - run: npm run test
       - run: npm run build
+      - name: Publish whitelist (no secrets or stray files in the tarball)
+        run: npm run check:pack
 
   quality:
     runs-on: ubuntu-latest

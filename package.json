@@ -34,7 +34,15 @@
   "bin": {
     "sysmara": "./dist/cli/index.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "BOOTSTRAP.md",
+    "CHANGELOG.md"
+  ],
   "scripts": {
+    "prebuild": "npm run clean",
     "build": "tsc",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -46,7 +54,8 @@
     "quality:cycles": "madge --circular --extensions ts src",
     "quality:dupes": "jscpd src --threshold 1.5",
     "quality": "npm run quality:deadcode && npm run quality:cycles && npm run quality:dupes",
-    "typecheck:tests": "tsc -p tsconfig.test.json"
+    "typecheck:tests": "tsc -p tsconfig.test.json",
+    "check:pack": "node scripts/check-pack.mjs"
   },
   "keywords": [
     "sysmara",
