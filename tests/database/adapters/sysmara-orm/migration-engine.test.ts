@@ -265,7 +265,7 @@ describe('MigrationEngine provider-specific DDL', () => {
   });
 
   it('adds unique columns inline on postgres and via a unique index on sqlite', () => {
-    const slug: EntityField = { name: 'slug', type: 'string', required: false, constraints: [{ type: 'unique' }] };
+    const slug: EntityField = { name: 'slug', type: 'string', required: false, constraints: [{ type: 'unique', value: 'true' }] };
     const next = makeSpecs({ entities: [makeEntity('post', [id, title, slug])] });
     expect(new MigrationEngine('postgresql').diff(makeSpecs(), next).steps[0]?.sql)
       .toBe('ALTER TABLE "post" ADD COLUMN "slug" VARCHAR(255) UNIQUE;');
@@ -320,7 +320,7 @@ describe('MigrationEngine SQL applied to SQLite', () => {
   it('applies a required, unique add_column and a new table with a foreign key', async () => {
     const next = makeSpecs({
       entities: [
-        makeEntity('post', [id, title, { name: 'views', type: 'integer', required: true }, { name: 'slug', type: 'string', required: false, constraints: [{ type: 'unique' }] }]),
+        makeEntity('post', [id, title, { name: 'views', type: 'integer', required: true }, { name: 'slug', type: 'string', required: false, constraints: [{ type: 'unique', value: 'true' }] }]),
         makeEntity('comment', [id, { name: 'post_id', type: 'string', required: true }]),
       ],
     });

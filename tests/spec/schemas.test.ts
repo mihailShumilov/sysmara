@@ -207,8 +207,9 @@ describe('entitySpecSchema', () => {
   });
 
   it('accepts entity with field constraints', () => {
-    const entity = validEntity();
-    must(entity.fields[0]).constraints = [{ type: 'minLength', value: 1 }];
+    const base = validEntity();
+    const [first, ...rest] = base.fields;
+    const entity = { ...base, fields: [{ ...must(first), constraints: [{ type: 'minLength', value: 1 }] }, ...rest] };
     const result = entitySpecSchema.safeParse(entity);
     expect(result.success).toBe(true);
   });

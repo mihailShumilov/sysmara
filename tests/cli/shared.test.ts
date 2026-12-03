@@ -10,6 +10,7 @@ import {
   printJson,
   writeTextFile,
 } from '../../src/cli/shared.js';
+import type { Diagnostic } from '../../src/types/index.js';
 import { createTestProject, ExitCalled, type TestProject } from './commands/test-project.js';
 
 const BROKEN = 'capabilities:\n  - name: broken_cap\n    module: nowhere\n';
@@ -36,7 +37,8 @@ describe('cli/shared', () => {
 
   it('diagnosticLine / printDiagnosticLines', () => {
     expect(diagnosticLine({ severity: 'warning', message: 'm' })).toBe('[WARNING] m');
-    printDiagnosticLines([{ code: 'X', severity: 'error', message: 'boom', source: 's' }], '    ');
+    const diagnostic: Diagnostic = { code: 'X', severity: 'error', message: 'boom', source: 's' };
+    printDiagnosticLines([diagnostic], '    ');
     expect(project.stdout()).toBe('    [ERROR] boom');
   });
 

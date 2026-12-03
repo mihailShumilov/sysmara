@@ -216,10 +216,10 @@ describe('analyzeImpact on hand-built graphs', () => {
   it('resolves a repeated target id to its first node and traversed ids to their last', () => {
     const graph = graphOf(
       [
-        { id: 'entity:e', type: 'entity', name: 'first' },
-        { id: 'capability:c', type: 'capability', name: 'c-first' },
-        { id: 'entity:e', type: 'entity', name: 'second' },
-        { id: 'capability:c', type: 'capability', name: 'c-last' },
+        { id: 'entity:e', type: 'entity', name: 'first', metadata: {} },
+        { id: 'capability:c', type: 'capability', name: 'c-first', metadata: {} },
+        { id: 'entity:e', type: 'entity', name: 'second', metadata: {} },
+        { id: 'capability:c', type: 'capability', name: 'c-last', metadata: {} },
       ],
       [{ source: 'capability:c', target: 'entity:e', type: 'uses_entity' }],
     );
@@ -232,7 +232,7 @@ describe('analyzeImpact on hand-built graphs', () => {
     const ids = ['entity:e0', 'capability:c1', 'policy:p2', 'invariant:i3', 'module:m4'];
     const nodes = ids.map((id) => {
       const [type, name] = id.split(':') as [GraphNode['type'], string];
-      return { id, type, name };
+      return { id, type, name, metadata: {} };
     });
     const edges = ids.slice(1).map((id, i) => ({ source: ids[i] as string, target: id, type: 'uses_entity' as const }));
     const impact = analyzeImpact(graphOf(nodes, edges), 'entity:e0');
@@ -245,10 +245,10 @@ describe('analyzeImpact on hand-built graphs', () => {
     // Regression guard: dequeuing with Array.shift() made this quadratic (~20 s
     // at this size); the cursor-based BFS takes ~0.3 s. Bound is deliberately generous.
     const n = 300_000;
-    const nodes: GraphNode[] = [{ id: 'entity:hub', type: 'entity', name: 'hub' }];
+    const nodes: GraphNode[] = [{ id: 'entity:hub', type: 'entity', name: 'hub', metadata: {} }];
     const edges: GraphEdge[] = [];
     for (let i = 0; i < n; i++) {
-      nodes.push({ id: `capability:c${i}`, type: 'capability', name: `c${i}` });
+      nodes.push({ id: `capability:c${i}`, type: 'capability', name: `c${i}`, metadata: {} });
       edges.push({ source: `capability:c${i}`, target: 'entity:hub', type: 'uses_entity' });
     }
     const start = performance.now();
