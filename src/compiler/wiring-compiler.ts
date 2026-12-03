@@ -8,7 +8,10 @@
  * - `wiring/policies.ts` — every declared policy by name, and `policySpec(name)`;
  * - `wiring/index.ts` — all capability wirings by name and the route table;
  * - `handlers-index.ts` — every scaffolded handler module by capability name, and
- *   `registerCapabilities(server, orm)` used by the editable `app/server.ts`.
+ *   `registerCapabilities(server, orm)` used by the editable `app/server.ts`;
+ * - `invariants-index.ts` — the validator of every declared invariant by name
+ *   (imported from the editable `app/invariants/<name>.ts`), and
+ *   `checkInvariants(names, record)` the write handlers call before writing.
  *
  * All of them are regenerated on every build. Output is byte-stable: object
  * keys in code-point order, routes in spec order (the order `sysmara start`
@@ -35,6 +38,9 @@ export const WIRING_DIR = 'wiring';
 
 /** Path (under `generatedDir`) of the generated handler registry. */
 export const HANDLERS_INDEX_PATH = 'handlers-index.ts';
+
+/** Path (under `generatedDir`) of the generated invariant registry. */
+export const INVARIANTS_INDEX_PATH = 'invariants-index.ts';
 
 /** Path of a capability's wiring file, relative to `generatedDir`. */
 export function capabilityWiringPath(capability: string): string {
@@ -167,12 +173,44 @@ export function registerCapabilities(server: SysmaraServer, orm: SysmaraORM): Re
 `;
 }
 
+function invariantsIndexFile(specs: Pick<SystemSpecs, 'invariants'>): string {
+  // One entry per declared name (the first declaration; duplicates are AX1xx errors)
+  const names = [...new Set(specs.invariants.map((i) => i.name))].sort(compareCodePoints);
+  const ids = identifiers(names, 'i_');
+  const imports = names
+    .map((name) => `import { validate${toPascalCase(name)} as ${ids.get(name) ?? ''} } from ${tsStringLiteral(`../invariants/${name}.js`)};`)
+    .join('\n');
+  const table = Object.fromEntries(
+    names.map((name) => [name, new TsExpression(`${ids.get(name) ?? ''} as unknown as InvariantValidator`)]),
+  );
+  return `${header('system/invariants')}
+import type { InvariantValidator, InvariantViolation } from '@sysmara/core';
+import { checkInvariants as checkInvariantsWith } from '@sysmara/core';
+${imports}${imports ? '\n' : ''}
+/**
+ * The validator of every declared invariant, by name, from the editable
+ * \`app/invariants/<name>.ts\` files. An invariant added to the specs gets a
+ * validator stub and an entry here on the next build.
+ */
+export const invariants: Readonly<Record<string, InvariantValidator>> = ${tsLiteral(table)};
+
+/**
+ * Checks a record against the named invariants (\`wiring.invariants\`) before
+ * it is written: throws InvariantViolationError (HTTP 422) for the first
+ * error-severity violation and returns the warning-severity ones.
+ */
+export function checkInvariants(names: readonly string[], record: unknown): InvariantViolation[] {
+  return checkInvariantsWith(names, (record ?? {}) as Record<string, unknown>, invariants);
+}
+`;
+}
+
 /**
  * Generates the wiring files for a system.
  *
  * @param specs - The system specs.
  * @returns The files, paths relative to `generatedDir`: capability wirings in
- *   spec order, then the policy table, the wiring index and the handler registry.
+ *   spec order, then the policy table, the wiring index, the handler registry and the invariant registry.
  */
 export function compileWiring(specs: SystemSpecs): WiringFile[] {
   const wiring = buildWiring(specs);
@@ -185,6 +223,7 @@ export function compileWiring(specs: SystemSpecs): WiringFile[] {
     { path: `${WIRING_DIR}/policies.ts`, content: policiesFile(wiring), source: 'wiring:policies' },
     { path: `${WIRING_DIR}/index.ts`, content: indexFile(wiring), source: 'wiring:index' },
     { path: HANDLERS_INDEX_PATH, content: handlersIndexFile(wiring), source: 'wiring:handlers' },
+    { path: INVARIANTS_INDEX_PATH, content: invariantsIndexFile(specs), source: 'wiring:invariants' },
   );
   return files;
 }

@@ -71,10 +71,12 @@ export {
   ConflictError,
   PayloadTooLargeError,
   NotImplementedError,
+  InvariantViolationError,
+  checkInvariants,
   constraintKind,
   constraintViolationError,
 } from './runtime/index.js';
-export type { ConstraintKind } from './runtime/index.js';
+export type { ConstraintKind, InvariantViolation, InvariantValidator, InvariantRegistry } from './runtime/index.js';
 export { Logger } from './runtime/index.js';
 export {
   enforcePolicies,
@@ -130,6 +132,7 @@ export type {
   WiredRoute,
   CapabilityHandlerModule,
   RegisteredCapabilityRoute,
+  WiredHandlerOptions,
 } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement

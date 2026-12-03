@@ -18,6 +18,7 @@ import type {
   CapabilitySpec,
   CapabilityTransition,
   EntitySpec,
+  InvariantSpec,
   PolicySpec,
   SystemSpecs,
 } from '../types/index.js';
@@ -56,6 +57,10 @@ import { compareCodePoints } from '../shared/code-point-order.js';
  * @property listPlan - The filters and orderings a list accepts.
  * @property outputFields - The fields responses are limited to, or `null` for whole records.
  * @property transition - The field and value a transition sets, or `null` for other operations.
+ * @property invariants - The runtime invariants (`enforcement: runtime` or `both`) of the record the
+ *   capability writes — `entity`, or `linkEntity` for associate — in declaration order. Write handlers
+ *   check them by name before writing (see `checkInvariants`); undeclared names and invariants of
+ *   other entities are left out.
  */
 export interface CapabilityWiring {
   capability: string;
@@ -73,6 +78,7 @@ export interface CapabilityWiring {
   listPlan: ListQueryPlan;
   outputFields: string[] | null;
   transition: CapabilityTransition | null;
+  invariants: string[];
 }
 
 /** One entry of the route table: the route serving a capability. */
@@ -93,17 +99,34 @@ export interface SystemWiring {
   policies: Record<string, PolicySpec>;
 }
 
+/**
+ * The specs the wiring reads. `invariants` is optional so callers that only
+ * resolve routes and plans need not pass it (no invariant is then wired).
+ */
+type WiringSpecs = Pick<SystemSpecs, 'entities' | 'policies'> & Partial<Pick<SystemSpecs, 'invariants'>>;
+
+/** The runtime invariants of `entity` among a capability's invariants, in declaration order. */
+function runtimeInvariants(cap: CapabilitySpec, entity: string, invariants: ReadonlyMap<string, InvariantSpec>): string[] {
+  return cap.invariants.filter((name, i) => {
+    const spec = invariants.get(name);
+    // Listed twice: check it once
+    return spec !== undefined && spec.entity === entity && spec.enforcement !== 'compile' && cap.invariants.indexOf(name) === i;
+  });
+}
+
 /** Name indexes shared by every capability of one {@link buildWiring} call. */
 interface WiringIndex {
   entities: ReadonlyMap<string, EntitySpec>;
+  invariants: ReadonlyMap<string, InvariantSpec>;
   policies: ReadonlyMap<string, PolicySpec>;
   /** First-declared entity per name, for capability resolution (see `indexEntities`). */
   semantics: EntityIndex;
 }
 
-function indexSpecs(specs: Pick<SystemSpecs, 'entities' | 'policies'>): WiringIndex {
+function indexSpecs(specs: WiringSpecs): WiringIndex {
   return {
     entities: new Map(specs.entities.map((e) => [e.name, e])),
+    invariants: new Map((specs.invariants ?? []).map((i) => [i.name, i])),
     policies: new Map(specs.policies.map((p) => [p.name, p])),
     semantics: indexEntities(specs),
   };
@@ -113,13 +136,13 @@ function indexSpecs(specs: Pick<SystemSpecs, 'entities' | 'policies'>): WiringIn
  * Resolves the wiring of one capability.
  *
  * @param cap - The capability.
- * @param specs - The system specs (entities and policies are read).
+ * @param specs - The system specs (entities, policies and invariants are read).
  * @param index - Precomputed name indexes (used by {@link buildWiring}; built on demand otherwise).
  * @returns The capability's wiring.
  */
 export function capabilityWiring(
   cap: CapabilitySpec,
-  specs: Pick<SystemSpecs, 'entities' | 'policies'>,
+  specs: WiringSpecs,
   index: WiringIndex = indexSpecs(specs),
 ): CapabilityWiring {
   const resolved = resolveCapability(cap, specs, index.semantics);
@@ -147,6 +170,7 @@ export function capabilityWiring(
     // Responses carry only the declared output fields (of the link entity for associate)
     outputFields: outputProjection(operation === 'associate' ? linkSpec : entitySpec, cap),
     transition: resolved.transition ? { field: resolved.transition.field, to: resolved.transition.to } : null,
+    invariants: runtimeInvariants(cap, operation === 'associate' ? linkEntity : entity, index.invariants),
   };
 }
 
@@ -158,7 +182,7 @@ export function capabilityWiring(
  * @param specs - The system specs.
  * @returns The system wiring.
  */
-export function buildWiring(specs: Pick<SystemSpecs, 'entities' | 'policies' | 'capabilities'>): SystemWiring {
+export function buildWiring(specs: WiringSpecs & Pick<SystemSpecs, 'capabilities'>): SystemWiring {
   const index = indexSpecs(specs);
   const capabilities = specs.capabilities.map((cap) => capabilityWiring(cap, specs, index));
   const routes = capabilities.map((w) => ({ method: w.route.method, path: w.route.path, capability: w.capability }));

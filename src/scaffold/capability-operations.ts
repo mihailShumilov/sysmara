@@ -22,8 +22,6 @@ export interface HandlerBodyContext {
   entityType: string;
   /** The record type of the link entity associate/dissociate write. */
   linkType: string;
-  /** Invariant checks for writes, or ''. */
-  invariantCode: string;
 }
 
 /**
@@ -35,6 +33,8 @@ export interface HandlerBodyContext {
 export interface OperationEmitter {
   /** `@sysmara/core` value imports the body needs, in import order. */
   imports: readonly string[];
+  /** Whether the body calls `checkInvariants` (imported from the generated invariant registry). */
+  checksInvariants?: boolean;
   body(ctx: HandlerBodyContext): string;
 }
 
@@ -58,6 +58,13 @@ const POLICIES_UP_FRONT = `  // Policies from the specs (wiring.policies): a mat
 const TARGET_COMMENT = `  // Load the target record and enforce wiring.policies against it (403 before 400/404)
 `;
 
+/** Checks `candidate` against `wiring.invariants` before the write. */
+function invariantCheck(candidate: string): string {
+  return `  // Invariants of the record (wiring.invariants, by name), checked before anything is written (422)
+  checkInvariants(wiring.invariants, ${candidate});
+`;
+}
+
 /** `expr` limited to the declared output fields (`null` in the wiring keeps whole records). */
 function projected(expr: string): string {
   return `projectOutput(${expr}, wiring.outputFields)`;
@@ -67,6 +74,7 @@ function projected(expr: string): string {
 export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmitter>> = {
   create: {
     imports: ['enforcePolicies', 'policyContextFor', 'validateRequiredInputs', 'pickWritableInput', 'projectOutput'],
+    checksInvariants: true,
     body: (c) => `${POLICIES_UP_FRONT}
   // A request that omits a required input is a 400, exactly as in sysmara start
   validateRequiredInputs(wiring.requiredInputs, input);
@@ -74,10 +82,10 @@ export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmit
   // Required entity fields the request omits get their spec defaults; only declared
   // capability inputs are written, and keys unknown to the entity and the capability are a 400
   const data = { ...wiring.createDefaults, ...pickWritableInput(input, wiring.createPlan) };
-
+${invariantCheck('data')}
 ${targetRepo(c)}
   const result = await repo.create(data as unknown as Partial<${c.entityType}>);
-${c.invariantCode}
+
   return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
@@ -102,13 +110,15 @@ ${targetRepo(c)}
 
   update: {
     imports: ['authorizeRecord', 'pickWritableInput', 'projectOutput'],
+    checksInvariants: true,
     body: (c) => `${TARGET_COMMENT}${targetRepo(c)}
-  const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
+  const { id, record } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
   // Only declared inputs (never id) are written, as in sysmara start
   const data = pickWritableInput(ctx.body, wiring.updatePlan);
+${invariantCheck('{ ...record, ...data }')}
   const result = await repo.update(id, data as Partial<${c.entityType}>);
-${c.invariantCode}
+
   return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
@@ -124,24 +134,29 @@ ${c.invariantCode}
 
   transition: {
     imports: ['authorizeRecord', 'transitionUpdate', 'projectOutput'],
+    checksInvariants: true,
     body: (c) => `${TARGET_COMMENT}${targetRepo(c)}
-  const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
+  const { id, record } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
   // Set only the transitioned field (wiring.transition); other body fields are ignored
-  const result = await repo.update(id, transitionUpdate(wiring) as Partial<${c.entityType}>);
-${c.invariantCode}
+  const data = transitionUpdate(wiring);
+${invariantCheck('{ ...record, ...data }')}
+  const result = await repo.update(id, data as Partial<${c.entityType}>);
+
   return ${projected('result')} as unknown as ${c.pascal}Output;`,
   },
 
   // E.g. tag_post: create a row of the link entity for the :id owner
   associate: {
     imports: ['authorizeOptionalRecord', 'pickAssociationInput', 'projectOutput'],
+    checksInvariants: true,
     body: (c) => `${TARGET_COMMENT}${targetRepo(c, 'target')}
   await authorizeOptionalRecord(wiring.policies, ctx, (recordId) => target.findById(recordId), wiring);
 
   // Only declared inputs are written; the owner foreign key comes from the route :id,
   // never the body (as in sysmara start)
   const data = pickAssociationInput(ctx, wiring.associationPlan);
+${invariantCheck('data')}
 ${linkRepo(c)}
   const result = await repo.create(data as unknown as Partial<${c.linkType}>);
 

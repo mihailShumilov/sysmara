@@ -22,6 +22,8 @@ import {
   enforcePolicies,
   policyContextFor,
 } from './policy-enforcement.js';
+import { checkInvariants } from './invariants.js';
+import type { InvariantRegistry } from './invariants.js';
 import type { SysmaraServer } from './server.js';
 import { requiredInputNames } from '../model/capability-plans.js';
 import type { AssociationWritePlan, CapabilityInputs, ListQueryPlan, WritePlan } from '../model/capability-plans.js';
@@ -414,6 +416,16 @@ export function transitionUpdate(wiring: Pick<CapabilityWiring, 'transition'>): 
 }
 
 /**
+ * Options of {@link createWiredHandler}.
+ *
+ * @property invariants - Invariant validators by name. When given, writes check
+ *   `wiring.invariants` before writing; when omitted (as in `sysmara start`), none are checked.
+ */
+export interface WiredHandlerOptions {
+  invariants?: InvariantRegistry;
+}
+
+/**
  * Creates the generic handler of a capability from its wiring (see
  * `buildWiring` in model/wiring) — the handler `sysmara start` serves.
  *
@@ -428,15 +440,27 @@ export function transitionUpdate(wiring: Pick<CapabilityWiring, 'transition'>): 
  * Custom capabilities (no verb rule, no declared operation) have no generic
  * behaviour: their handler always throws NotImplementedError (HTTP 501).
  *
+ * With `options.invariants`, writes (create, update, transition, associate)
+ * check `wiring.invariants` against the candidate record before writing
+ * ({@link checkInvariants}; a violation is HTTP 422). `sysmara start` passes
+ * no validators — it does not run the app's invariant code — so it checks none.
+ *
  * @param wiring - The capability wiring.
  * @param orm - The ORM used for persistence.
+ * @param options - `invariants`: validators by invariant name.
  * @returns A route handler for SysmaraServer.
  */
 export function createWiredHandler(
   wiring: CapabilityWiring,
   orm: SysmaraORM,
+  options: WiredHandlerOptions = {},
 ): (ctx: HandlerContext) => Promise<unknown> {
   const { capability, operation: op, entity, linkEntity, policies, outputFields } = wiring;
+  const registry = options.invariants;
+  // Checks the record as it would be stored, before it is written
+  const checkCandidate = (candidate: Record<string, unknown>): void => {
+    if (registry !== undefined) checkInvariants(wiring.invariants, candidate, registry);
+  };
   // Custom capabilities have no generic behaviour: never guess one (501 until implemented).
   if (op === 'custom') {
     return () => Promise.reject(new NotImplementedError(capability));
@@ -451,8 +475,9 @@ export function createWiredHandler(
         enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
         validateRequiredInputs(wiring.requiredInputs, ctx.body);
         // Only declared inputs are written; required entity fields the request omits get their defaults
-        const input = pickWritableInput(ctx.body, wiring.createPlan);
-        const result = await repo.create({ ...wiring.createDefaults, ...input });
+        const data = { ...wiring.createDefaults, ...pickWritableInput(ctx.body, wiring.createPlan) };
+        checkCandidate(data);
+        const result = await repo.create(data);
         return projectOutput(result, outputFields);
       }
       case 'read': {
@@ -466,9 +491,11 @@ export function createWiredHandler(
         return { items: projectOutput(results, outputFields), count: results.length, limit, offset };
       }
       case 'update': {
-        const { id } = await authorizeRecord(policies, ctx, find, wiring);
+        const { id, record } = await authorizeRecord(policies, ctx, find, wiring);
         // Only declared inputs (never id) are written: undeclared columns such as owner fields are dropped
-        const result = await repo.update(id, pickWritableInput(ctx.body, wiring.updatePlan));
+        const changes = pickWritableInput(ctx.body, wiring.updatePlan);
+        checkCandidate({ ...record, ...changes });
+        const result = await repo.update(id, changes);
         return projectOutput(result, outputFields);
       }
       case 'delete': {
@@ -477,16 +504,20 @@ export function createWiredHandler(
         return { success: true, deleted: id };
       }
       case 'transition': {
-        const { id } = await authorizeRecord(policies, ctx, find, wiring);
+        const { id, record } = await authorizeRecord(policies, ctx, find, wiring);
         // A transition sets only its field; other body fields are ignored (use an update capability for edits).
-        const result = await repo.update(id, transitionUpdate(wiring));
+        const changes = transitionUpdate(wiring);
+        checkCandidate({ ...record, ...changes });
+        const result = await repo.update(id, changes);
         return projectOutput(result, outputFields);
       }
       case 'associate': {
         await authorizeOptionalRecord(policies, ctx, find, wiring);
         const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, capability);
         // Same write rule as create, on the link entity; the owner FK comes from :id, not the body
-        const result = await assocRepo.create(pickAssociationInput(ctx, wiring.associationPlan));
+        const data = pickAssociationInput(ctx, wiring.associationPlan);
+        checkCandidate(data);
+        const result = await assocRepo.create(data);
         return projectOutput(result, outputFields);
       }
       case 'dissociate': {
@@ -532,16 +563,18 @@ export type RegisteredCapabilityRoute = WiredRoute;
  * @param server - The server to register routes on.
  * @param specs - The full system specs.
  * @param orm - The ORM used by the handlers.
+ * @param options - Passed to every {@link createWiredHandler} (e.g. invariant validators).
  * @returns The registered routes, in capability order.
  */
 export function registerCapabilityRoutes(
   server: SysmaraServer,
   specs: SystemSpecs,
   orm: SysmaraORM,
+  options: WiredHandlerOptions = {},
 ): RegisteredCapabilityRoute[] {
   const wiring = buildWiring(specs);
   for (const capability of wiring.capabilities) {
-    server.route(capability.route.method, capability.route.path, capability.capability, createWiredHandler(capability, orm));
+    server.route(capability.route.method, capability.route.path, capability.capability, createWiredHandler(capability, orm, options));
   }
   return wiring.routes;
 }

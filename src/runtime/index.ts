@@ -23,7 +23,11 @@ export {
   ConflictError,
   PayloadTooLargeError,
   NotImplementedError,
+  InvariantViolationError,
 } from './errors.js';
+
+export { checkInvariants } from './invariants.js';
+export type { InvariantViolation, InvariantValidator, InvariantRegistry } from './invariants.js';
 
 export { constraintKind, constraintViolationError } from './constraint-errors.js';
 export type { ConstraintKind } from './constraint-errors.js';
@@ -59,7 +63,7 @@ export {
   DEFAULT_LIST_LIMIT,
   DEFAULT_MAX_LIMIT,
 } from './auto-handlers.js';
-export type { ListQuery, CapabilityHandlerModule, RegisteredCapabilityRoute } from './auto-handlers.js';
+export type { ListQuery, CapabilityHandlerModule, RegisteredCapabilityRoute, WiredHandlerOptions } from './auto-handlers.js';
 
 // Spec-derived planners live in model/ (pure, no request handling); they are
 // re-exported here so their public names stay importable from the runtime.

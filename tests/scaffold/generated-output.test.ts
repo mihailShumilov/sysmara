@@ -327,9 +327,8 @@ describe('scaffold implement mode: capability handlers', () => {
       import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput, projectOutput } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
       import { wiring } from '../generated/wiring/capabilities/create_post.js';
+      import { checkInvariants } from '../generated/invariants-index.js';
       import type { Post } from '../entities/post.js';
-
-      import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';
 
       // Initialize ORM (in production, share a single instance across handlers)
       let orm: SysmaraORM;
@@ -365,14 +364,11 @@ describe('scaffold implement mode: capability handlers', () => {
         // Required entity fields the request omits get their spec defaults; only declared
         // capability inputs are written, and keys unknown to the entity and the capability are a 400
         const data = { ...wiring.createDefaults, ...pickWritableInput(input, wiring.createPlan) };
+        // Invariants of the record (wiring.invariants, by name), checked before anything is written (422)
+        checkInvariants(wiring.invariants, data);
 
         const repo = orm.repository<Post>(wiring.entity, wiring.capability);
         const result = await repo.create(data as unknown as Partial<Post>);
-
-        const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
-        if (postTitleNotEmptyViolation) {
-          throw new Error(\`Invariant violation: \${postTitleNotEmptyViolation.message}\`);
-        }
 
         return projectOutput(result, wiring.outputFields) as unknown as CreatePostOutput;
       }
@@ -444,8 +440,8 @@ describe('scaffold implement mode: capability handlers', () => {
         "import { SysmaraORM, authorizeRecord, pickWritableInput, projectOutput } from '@sysmara/core';",
         "import type { UpdatePostInput, UpdatePostOutput } from '../generated/routes/update_post.js';",
         "import { wiring } from '../generated/wiring/capabilities/update_post.js';",
+        "import { checkInvariants } from '../generated/invariants-index.js';",
         "import type { Post } from '../entities/post.js';",
-        "import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';",
       ]
     `);
     expect(handlerSection(src)).toMatchInlineSnapshot(`
@@ -455,16 +451,14 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target record and enforce wiring.policies against it (403 before 400/404)
         const repo = orm.repository<Post>(wiring.entity, wiring.capability);
-        const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
+        const { id, record } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
         // Only declared inputs (never id) are written, as in sysmara start
         const data = pickWritableInput(ctx.body, wiring.updatePlan);
-        const result = await repo.update(id, data as Partial<Post>);
+        // Invariants of the record (wiring.invariants, by name), checked before anything is written (422)
+        checkInvariants(wiring.invariants, { ...record, ...data });
 
-        const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
-        if (postTitleNotEmptyViolation) {
-          throw new Error(\`Invariant violation: \${postTitleNotEmptyViolation.message}\`);
-        }
+        const result = await repo.update(id, data as Partial<Post>);
 
         return projectOutput(result, wiring.outputFields) as unknown as UpdatePostOutput;
       }
@@ -508,6 +502,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import { SysmaraORM, authorizeRecord, transitionUpdate, projectOutput } from '@sysmara/core';",
         "import type { PublishPostInput, PublishPostOutput } from '../generated/routes/publish_post.js';",
         "import { wiring } from '../generated/wiring/capabilities/publish_post.js';",
+        "import { checkInvariants } from '../generated/invariants-index.js';",
         "import type { Post } from '../entities/post.js';",
       ]
     `);
@@ -518,10 +513,14 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target record and enforce wiring.policies against it (403 before 400/404)
         const repo = orm.repository<Post>(wiring.entity, wiring.capability);
-        const { id } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
+        const { id, record } = await authorizeRecord(wiring.policies, ctx, (recordId) => repo.findById(recordId), wiring);
 
         // Set only the transitioned field (wiring.transition); other body fields are ignored
-        const result = await repo.update(id, transitionUpdate(wiring) as Partial<Post>);
+        const data = transitionUpdate(wiring);
+        // Invariants of the record (wiring.invariants, by name), checked before anything is written (422)
+        checkInvariants(wiring.invariants, { ...record, ...data });
+
+        const result = await repo.update(id, data as Partial<Post>);
 
         return projectOutput(result, wiring.outputFields) as unknown as PublishPostOutput;
       }
@@ -537,6 +536,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import { SysmaraORM, authorizeOptionalRecord, pickAssociationInput, projectOutput } from '@sysmara/core';",
         "import type { TagPostInput, TagPostOutput } from '../generated/routes/tag_post.js';",
         "import { wiring } from '../generated/wiring/capabilities/tag_post.js';",
+        "import { checkInvariants } from '../generated/invariants-index.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
       ]
@@ -553,6 +553,9 @@ describe('scaffold implement mode: capability handlers', () => {
         // Only declared inputs are written; the owner foreign key comes from the route :id,
         // never the body (as in sysmara start)
         const data = pickAssociationInput(ctx, wiring.associationPlan);
+        // Invariants of the record (wiring.invariants, by name), checked before anything is written (422)
+        checkInvariants(wiring.invariants, data);
+
         const repo = orm.repository<PostTag>(wiring.linkEntity, wiring.capability);
         const result = await repo.create(data as unknown as Partial<PostTag>);
 
@@ -603,6 +606,7 @@ describe('scaffold implement mode: capability handlers', () => {
         "import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput, projectOutput } from '@sysmara/core';",
         "import type { CreateThingInput, CreateThingOutput } from '../generated/routes/create_thing.js';",
         "import { wiring } from '../generated/wiring/capabilities/create_thing.js';",
+        "import { checkInvariants } from '../generated/invariants-index.js';",
       ]
     `);
     expect(src).toContain('orm.repository<Record<string, unknown>>(wiring.entity, wiring.capability)');
@@ -695,6 +699,8 @@ describe('scaffold implement mode: other files', () => {
       // SCAFFOLD: invariant:post_title_not_empty
       // Edit Zone: editable — generated once, safe to modify
       // Source: system/invariants.yaml
+      // Checked by name before writes: app/generated/invariants-index.ts registers
+      // validatePostTitleNotEmpty, and handlers call checkInvariants(wiring.invariants, record).
       // ============================================================
 
       import type { Post } from '../entities/post.js';
@@ -742,6 +748,7 @@ describe('scaffold implement mode: other files', () => {
       // ============================================================
 
       import { SysmaraORM, ValidationError, pickWritableInput, transitionUpdate, validateRequiredInputs } from '@sysmara/core';
+      import { checkInvariants } from '../generated/invariants-index.js';
       import { wiring as createPostWiring } from '../generated/wiring/capabilities/create_post.js';
       import { wiring as publishPostWiring } from '../generated/wiring/capabilities/publish_post.js';
 
@@ -765,8 +772,10 @@ describe('scaffold implement mode: other files', () => {
          */
         async createPost(input: unknown): Promise<unknown> {
           validateRequiredInputs(createPostWiring.requiredInputs, input);
+          const data = { ...createPostWiring.createDefaults, ...pickWritableInput(input, createPostWiring.createPlan) };
+          checkInvariants(createPostWiring.invariants, data);
           const repo = this.orm.repository<Record<string, unknown>>(createPostWiring.entity, createPostWiring.capability);
-          return repo.create({ ...createPostWiring.createDefaults, ...pickWritableInput(input, createPostWiring.createPlan) });
+          return repo.create(data);
         }
 
         /**
@@ -778,7 +787,9 @@ describe('scaffold implement mode: other files', () => {
             throw new ValidationError('Missing required field: id', { field: 'id' });
           }
           const repo = this.orm.repository<Record<string, unknown>>(publishPostWiring.entity, publishPostWiring.capability);
-          return repo.update(id, transitionUpdate(publishPostWiring));
+          const changes = transitionUpdate(publishPostWiring);
+          if (publishPostWiring.invariants.length > 0) checkInvariants(publishPostWiring.invariants, { ...(await repo.findById(id)), ...changes });
+          return repo.update(id, changes);
         }
       }
       "

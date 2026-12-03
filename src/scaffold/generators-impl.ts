@@ -175,23 +175,15 @@ export function generateCapabilityImpl(
     .map((e) => `import type { ${toPascalCase(e)} } from ${tsStringLiteral(`../entities/${e}.js`)};\n`)
     .join('');
 
-  // Import invariant validators
-  const invariantImports = capability.invariants
-    .map((i) => `import { validate${toPascalCase(i)} } from ${tsStringLiteral(`../invariants/${i}.js`)};`)
-    .join('\n');
-
-  const allImports = [entityImport, invariantImports].filter(Boolean).join('\n');
-
-  // Invariant validation code (for writes of the target entity)
-  const invariantCode = (op === 'create' || op === 'update') && capability.invariants.length > 0
-    ? '\n' + capability.invariants
-        .map((i) => `  const ${toCamelCase(i)}Violation = validate${toPascalCase(i)}(result as unknown as ${entityType});\n  if (${toCamelCase(i)}Violation) {\n    throw new Error(\`Invariant violation: \${${toCamelCase(i)}Violation.message}\`);\n  }`)
-        .join('\n') + '\n'
-    : '';
-
   // Operation-specific body (see ./capability-operations)
   const emitter = OPERATION_EMITTERS[op];
-  const body = emitter.body({ capabilityName: tsLineCommentText(capability.name), pascal, entityType, linkType, invariantCode });
+  const body = emitter.body({ capabilityName: tsLineCommentText(capability.name), pascal, entityType, linkType });
+  // Writes check wiring.invariants by name through the generated registry, so an
+  // invariant added to the capability later is enforced without editing this file
+  const invariantImport = emitter.checksInvariants === true
+    ? "import { checkInvariants } from '../generated/invariants-index.js';\n"
+    : '';
+  const allImports = `${invariantImport}${entityImport}`.trimEnd();
   const coreImports = ['SysmaraORM', ...emitter.imports];
 
   return `// ============================================================
@@ -301,6 +293,12 @@ export function generateInvariantImpl(invariant: InvariantSpec): string {
   const name = invariant.name.toLowerCase();
   const rule = invariant.rule.toLowerCase();
   let checkLogic: string;
+  // Every spec string is escaped: names and descriptions may contain quotes or comment terminators
+  const violation = `    return {
+      invariant: ${tsStringLiteral(invariant.name)},
+      message: ${tsStringLiteral(invariant.description)},
+      severity: ${tsStringLiteral(invariant.severity)},
+    };`;
 
   if (name.includes('unique') || rule.includes('unique') || rule.includes('no two')) {
     // Uniqueness — can't validate in isolation, return null (DB constraint handles it)
@@ -314,13 +312,9 @@ export function generateInvariantImpl(invariant: InvariantSpec): string {
       .replace('_must_not_be_empty', '')
       .replace('_not_empty', '')
       .replace(invariant.entity + '_', '');
-    checkLogic = `  const value = (entity as Record<string, unknown>).${fieldGuess};
+    checkLogic = `  const value = ${tsPropertyAccess('(entity as Record<string, unknown>)', fieldGuess)};
   if (value === undefined || value === null || value === '') {
-    return {
-      invariant: '${invariant.name}',
-      message: '${invariant.description}',
-      severity: '${invariant.severity}',
-    };
+${violation}
   }
   return null;`;
   } else if (rule.includes('must be') && rule.includes('member')) {
@@ -329,36 +323,34 @@ export function generateInvariantImpl(invariant: InvariantSpec): string {
   return null;`;
   } else if (rule.includes('positive') || rule.includes('greater than')) {
     const fieldGuess = name.replace(invariant.entity + '_', '').replace('_must_be_positive', '');
-    checkLogic = `  const value = (entity as Record<string, unknown>).${fieldGuess || 'amount'} as number;
+    checkLogic = `  const value = ${tsPropertyAccess('(entity as Record<string, unknown>)', fieldGuess || 'amount')} as number;
   if (typeof value === 'number' && value <= 0) {
-    return {
-      invariant: '${invariant.name}',
-      message: '${invariant.description}',
-      severity: '${invariant.severity}',
-    };
+${violation}
   }
   return null;`;
   } else {
     // Generic fallback — validate based on rule text
-    checkLogic = `  // Rule: "${invariant.rule}"
+    checkLogic = `  // Rule: "${tsLineCommentText(invariant.rule)}"
   // Auto-implementation not available for this rule pattern.
   // Implement your validation logic here.
   return null;`;
   }
 
   return `// ============================================================
-// SCAFFOLD: invariant:${invariant.name}
+// SCAFFOLD: invariant:${tsLineCommentText(invariant.name)}
 // Edit Zone: editable — generated once, safe to modify
 // Source: system/invariants.yaml
+// Checked by name before writes: app/generated/invariants-index.ts registers
+// validate${pascal}, and handlers call checkInvariants(wiring.invariants, record).
 // ============================================================
 
-import type { ${entityPascal} } from '../entities/${invariant.entity}.js';
+import type { ${entityPascal} } from ${tsStringLiteral(`../entities/${invariant.entity}.js`)};
 
 /**
- * ${invariant.description}
+ * ${tsCommentText(invariant.description)}
  *
- * Entity: ${invariant.entity}
- * Rule: ${invariant.rule}
+ * Entity: ${tsCommentText(invariant.entity)}
+ * Rule: ${tsCommentText(invariant.rule)}
  * Severity: ${invariant.severity}
  * Enforcement: ${invariant.enforcement}
  */
@@ -369,7 +361,7 @@ export interface InvariantViolation {
 }
 
 /**
- * Validates the ${invariant.name} invariant.
+ * Validates the ${tsCommentText(invariant.name)} invariant.
  * Returns null if valid, or a violation describing the breach.
  */
 export function validate${pascal}(entity: ${entityPascal}): InvariantViolation | null {
@@ -379,6 +371,11 @@ ${checkLogic}
 }
 
 /** Code that reads a required string `id` from a service method's input (400 otherwise). */
+/** Checks `changes` applied to the stored record against the invariants (loads it only when there are some). */
+function serviceStoredCheck(w: string): string {
+  return `    if (${w}.invariants.length > 0) checkInvariants(${w}.invariants, { ...(await repo.findById(id)), ...changes });`;
+}
+
 const SERVICE_ID_CODE = `    const id = (input as Record<string, unknown> | null | undefined)?.id;
     if (typeof id !== 'string' || id === '') {
       throw new ValidationError('Missing required field: id', { field: 'id' });
@@ -402,6 +399,7 @@ export function generateServiceImpl(
   const capabilityMap = index.capabilities;
   const imports = new Set<string>(['SysmaraORM']);
   const wiringImports: string[] = [];
+  let checksInvariants = false;
 
   const methodImpls = mod.capabilities
     .map((capName) => {
@@ -432,9 +430,12 @@ export function generateServiceImpl(
       switch (op) {
         case 'create':
           needs('pickWritableInput', 'validateRequiredInputs');
+          checksInvariants = true;
           body = `    validateRequiredInputs(${w}.requiredInputs, input);
+    const data = { ...${w}.createDefaults, ...pickWritableInput(input, ${w}.createPlan) };
+    checkInvariants(${w}.invariants, data);
 ${repo('entity')}
-    return repo.create({ ...${w}.createDefaults, ...pickWritableInput(input, ${w}.createPlan) });`;
+    return repo.create(data);`;
           break;
         case 'read':
           needs('ValidationError');
@@ -449,10 +450,13 @@ ${repo('entity')}
           break;
         case 'update':
           needs('ValidationError', 'pickWritableInput');
+          checksInvariants = true;
           body = `${SERVICE_ID_CODE}
     const { id: _id, ...data } = input as Record<string, unknown>;
 ${repo('entity')}
-    return repo.update(id, pickWritableInput(data, ${w}.updatePlan));`;
+    const changes = pickWritableInput(data, ${w}.updatePlan);
+${serviceStoredCheck(w)}
+    return repo.update(id, changes);`;
           break;
         case 'delete':
         case 'dissociate':
@@ -461,16 +465,24 @@ ${repo('entity')}
           break;
         case 'transition':
           needs('ValidationError', 'transitionUpdate');
-          body = `${SERVICE_ID_CODE}\n${repo('entity')}\n    return repo.update(id, transitionUpdate(${w}));`;
+          checksInvariants = true;
+          body = `${SERVICE_ID_CODE}
+${repo('entity')}
+    const changes = transitionUpdate(${w});
+${serviceStoredCheck(w)}
+    return repo.update(id, changes);`;
           break;
         case 'associate':
           // Same rule as the handler, on the link entity; the owner key comes from input.<owner>_id
           needs('pickAssociationInput');
+          checksInvariants = true;
           body = `    const plan = ${w}.associationPlan;
     const ownerId = plan.ownerKey === null ? undefined : (input as Record<string, unknown> | null | undefined)?.[plan.ownerKey];
     const params: Record<string, string> = typeof ownerId === 'string' ? { [plan.idParam]: ownerId } : {};
+    const data = pickAssociationInput({ body: input, params }, plan);
+    checkInvariants(${w}.invariants, data);
 ${repo('linkEntity')}
-    return repo.create(pickAssociationInput({ body: input, params }, plan));`;
+    return repo.create(data);`;
           break;
         case 'custom':
           needs('NotImplementedError');
@@ -502,7 +514,7 @@ ${body}
 // ============================================================
 
 import { ${valueImports.join(', ')} } from '@sysmara/core';
-${wiringImports.map((line) => `${line}\n`).join('')}
+${checksInvariants ? "import { checkInvariants } from '../generated/invariants-index.js';\n" : ''}${wiringImports.map((line) => `${line}\n`).join('')}
 /**
  * Service layer for the ${tsCommentText(mod.name)} module.
  * ${tsCommentText(mod.description)}

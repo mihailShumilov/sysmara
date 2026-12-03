@@ -34,8 +34,8 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    // route, test scaffold and metadata, then the wiring: per capability, policies, index, handlers
-    expect(result.files).toHaveLength(7);
+    // route, test scaffold and metadata, then the wiring: per capability, policies, index, handlers, invariants
+    expect(result.files).toHaveLength(8);
 
     const paths = result.files.map((f) => f.path);
     expect(paths).toContain('routes/create-user.ts');
@@ -187,7 +187,7 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    expect(result.manifest.files).toHaveLength(7);
+    expect(result.manifest.files).toHaveLength(8);
     expect(new Date(result.manifest.generatedAt).toISOString()).toBe(result.manifest.generatedAt);
     expect(result.manifest.files.map((f) => f.path)).toEqual([
       'routes/create-user.ts',
@@ -197,10 +197,11 @@ describe('compileCapabilities', () => {
       'wiring/policies.ts',
       'wiring/index.ts',
       'handlers-index.ts',
+      'invariants-index.ts',
     ]);
 
     for (const entry of result.manifest.files) {
-      expect(entry.source).toMatch(/^(capability:create-user|wiring:(policies|index|handlers))$/);
+      expect(entry.source).toMatch(/^(capability:create-user|wiring:(policies|index|handlers|invariants))$/);
       expect(entry.checksum).toMatch(/^[a-f0-9]{64}$/); // SHA-256 hex
       expect(typeof entry.regenerable).toBe('boolean');
     }
@@ -242,9 +243,9 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    // 4 files per capability * 2 capabilities + 3 shared wiring files = 11
-    expect(result.files).toHaveLength(11);
-    expect(result.manifest.files).toHaveLength(11);
+    // 4 files per capability * 2 capabilities + 4 shared wiring files = 12
+    expect(result.files).toHaveLength(12);
+    expect(result.manifest.files).toHaveLength(12);
 
     const routeFiles = result.files.filter((f) => f.path.startsWith('routes/'));
     expect(routeFiles).toHaveLength(2);

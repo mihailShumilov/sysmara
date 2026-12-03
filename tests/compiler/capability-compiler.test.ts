@@ -89,6 +89,7 @@ describe('compileCapabilities output for one capability', () => {
       ['wiring/policies.ts', 'wiring:policies', 'generated'],
       ['wiring/index.ts', 'wiring:index', 'generated'],
       ['handlers-index.ts', 'wiring:handlers', 'generated'],
+      ['invariants-index.ts', 'wiring:invariants', 'generated'],
     ]);
   });
 

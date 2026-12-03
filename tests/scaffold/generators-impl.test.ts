@@ -116,7 +116,11 @@ describe('generateCapabilityImpl', () => {
     // Policies come from the wiring, so policies added to the capability later are enforced too
     expect(content).not.toContain('../policies/');
     expect(content).toContain('enforcePolicies(wiring.policies, ctx.actor, policyContextFor(ctx));');
-    expect(content).toContain('validateEmailUnique');
+    // Invariants are checked by name through the generated registry, before the write
+    expect(content).toContain("import { checkInvariants } from '../generated/invariants-index.js';");
+    expect(content).toContain('checkInvariants(wiring.invariants, data);');
+    expect(content.indexOf('checkInvariants(wiring.invariants, data);')).toBeLessThan(content.indexOf('repo.create('));
+    expect(content).not.toContain('validateEmailUnique');
     expect(content).not.toContain('throw new Error(\'Not implemented');
   });
 
@@ -441,7 +445,8 @@ describe('generated literals are escaped', () => {
     if (!mod) throw new Error('no module');
     const src = generateServiceImpl(mod, specs);
     expect(syntaxErrors(src)).toEqual([]);
-    expect(src).toContain('return repo.update(id, transitionUpdate(approvePostWiring));');
+    expect(src).toContain('const changes = transitionUpdate(approvePostWiring);');
+    expect(src).toContain('return repo.update(id, changes);');
     // the transition itself is in the wiring, escaped by the wiring compiler
     expect(capabilityWiring(must(specs.capabilities[0], 'capability'), specs).transition).toEqual({ field: 'review-state', to: "it's approved" });
   });

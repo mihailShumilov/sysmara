@@ -132,16 +132,17 @@ describe('commandCompile --json', () => {
       'wiring/policies.ts',
       'wiring/index.ts',
       'handlers-index.ts',
+      'invariants-index.ts',
     ]);
     expect(out.diagnostics).toEqual([]);
-    expect(out.manifest.files).toHaveLength(11);
+    expect(out.manifest.files).toHaveLength(12);
   });
 
   it('writes the generated files and manifest to disk', async () => {
     await commandCompile(project.dir, project.config, true);
     await expect(access(join(project.dir, 'app', 'generated', 'routes', 'create_user.ts'))).resolves.toBeUndefined();
     const manifest = JSON.parse(await readFile(join(project.dir, '.framework', 'generated-manifest.json'), 'utf-8')) as { files: unknown[] };
-    expect(manifest.files).toHaveLength(11);
+    expect(manifest.files).toHaveLength(12);
     await expect(access(join(project.dir, 'app', 'generated', 'wiring', 'capabilities', 'get_user.ts'))).resolves.toBeUndefined();
     await expect(access(join(project.dir, 'app', 'generated', 'handlers-index.ts'))).resolves.toBeUndefined();
   });

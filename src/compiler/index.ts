@@ -17,5 +17,6 @@ export {
   capabilityWiringPath,
   WIRING_DIR,
   HANDLERS_INDEX_PATH,
+  INVARIANTS_INDEX_PATH,
   type WiringFile,
 } from './wiring-compiler.js';

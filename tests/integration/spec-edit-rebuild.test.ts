@@ -180,4 +180,45 @@ describe('spec edits reach a generated app on rebuild without touching editable 
     expect(listed.status).toBe(200);
     expect(listed.json).toMatchObject({ count: 1, items: [{ email: 'b@x.io', bio: 'hello' }] });
   }, 60_000);
+
+  it('an invariant added to a capability is checked before the write, without regenerating the handler', async () => {
+    await commandInit(project, { db: 'sqlite', orm: 'sysmara-orm' });
+    await build();
+    const editable = await editableFiles();
+    expect(editable.get('capabilities/create_user.ts')).toContain("import { checkInvariants } from '../generated/invariants-index.js';");
+
+    const before = await serve();
+    expect((await request(before.url, 'POST', '/users', 'admin', { id: 'u-0', email: 'a@x.io', name: '' })).status).toBe(200);
+
+    await editSpec('invariants.yaml', (y) => `${y}  - name: name_must_not_be_empty
+    description: A user's display name must not be empty
+    entity: user
+    rule: name must not be empty
+    severity: error
+    enforcement: runtime
+`);
+    await editSpec('capabilities.yaml', (y) => y.replace(
+      '    invariants:\n      - email_must_be_unique\n    idempotent: false\n',
+      '    invariants:\n      - email_must_be_unique\n      - name_must_not_be_empty\n    idempotent: false\n',
+    ));
+    await build();
+
+    // The handler is untouched; the new invariant got an editable validator and a registry entry
+    const after = await editableFiles();
+    for (const [path, content] of editable) {
+      expect(after.get(path), path).toBe(content);
+    }
+    expect(after.get('invariants/name_must_not_be_empty.ts')).toContain('export function validateNameMustNotBeEmpty');
+    expect(await readFile(join(project, 'app', 'generated', 'invariants-index.ts'), 'utf-8')).toContain(
+      "import { validateNameMustNotBeEmpty as i_name_must_not_be_empty } from '../invariants/name_must_not_be_empty.js';",
+    );
+
+    const served = await serve();
+    const rejected = await request(served.url, 'POST', '/users', 'admin', { id: 'u-1', email: 'b@x.io', name: '' });
+    expect(rejected.status).toBe(422);
+    expect(rejected.json).toMatchObject({ error: { code: 'INVARIANT_VIOLATION', details: { invariant: 'name_must_not_be_empty' } } });
+    // Checked before the write: nothing was stored
+    expect((await request(served.url, 'GET', '/users/u-1', 'admin')).status).toBe(404);
+    expect((await request(served.url, 'POST', '/users', 'admin', { id: 'u-2', email: 'c@x.io', name: 'C' })).status).toBe(200);
+  }, 60_000);
 });

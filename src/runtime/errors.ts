@@ -142,3 +142,18 @@ export class NotImplementedError extends SysmaraError {
     );
   }
 }
+
+/**
+ * Error indicating that a write would break an invariant. Raised before the
+ * write, so nothing is stored. Maps to HTTP 422 with error code
+ * `INVARIANT_VIOLATION`; `details` names the invariant.
+ */
+export class InvariantViolationError extends SysmaraError {
+  /**
+   * @param invariant - The violated invariant.
+   * @param message - What is wrong (the violation's message).
+   */
+  constructor(invariant: string, message: string) {
+    super('INVARIANT_VIOLATION', message, 422, { invariant });
+  }
+}

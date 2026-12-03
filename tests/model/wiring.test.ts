@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildWiring, capabilityWiring } from '../../src/model/wiring.js';
 import { resolveCapability } from '../../src/model/capability-semantics.js';
 import * as root from '../../src/index.js';
+import { must } from '../helpers/assert.js';
 import type { CapabilitySpec, PolicySpec, SystemSpecs } from '../../src/types/index.js';
 
 function makeCap(name: string, overrides: Partial<CapabilitySpec> = {}): CapabilitySpec {
@@ -162,3 +163,31 @@ describe('buildWiring', () => {
     expect(typeof root.createWiredHandler).toBe('function');
   });
 });
+
+describe('wiring invariants', () => {
+  const inv = (name: string, entity: string, enforcement: 'runtime' | 'compile' | 'both' = 'runtime') => ({
+    name, description: name, entity, rule: 'r', severity: 'error' as const, enforcement,
+  });
+  const specs = makeSpecs({
+    invariants: [inv('title_set', 'post'), inv('checked_at_compile', 'post', 'compile'), inv('both_ways', 'post', 'both'), inv('tag_set', 'post_tag')],
+    capabilities: [
+      makeCap('create_post', { invariants: ['title_set', 'checked_at_compile', 'both_ways', 'tag_set', 'ghost', 'title_set'] }),
+      makeCap('tag_post', { entities: ['post', 'post_tag'], invariants: ['title_set', 'tag_set'] }),
+    ],
+  });
+
+  it('lists the declared runtime invariants of the written entity, once, in declaration order', () => {
+    // compile-only, other-entity and undeclared invariants are left out; duplicates count once
+    expect(wiringOf(specs, 'create_post').invariants).toEqual(['title_set', 'both_ways']);
+  });
+
+  it('associate checks the invariants of the link entity it writes', () => {
+    expect(wiringOf(specs, 'tag_post').invariants).toEqual(['tag_set']);
+  });
+
+  it('is empty when the specs passed carry no invariants', () => {
+    const cap = must(specs.capabilities[0]);
+    expect(capabilityWiring(cap, { entities: specs.entities, policies: specs.policies }).invariants).toEqual([]);
+  });
+});
+
