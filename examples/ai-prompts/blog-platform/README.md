@@ -13,7 +13,7 @@ blog-platform/
   README.md                   # This file
   system/
     entities.yaml             # Data model: author, post, tag, post_tag, comment, moderation_log
-    capabilities.yaml         # 21 capabilities across 3 modules
+    capabilities.yaml         # 24 capabilities across 3 modules
     policies.yaml             # 8 access control policies
     invariants.yaml           # 9 business rule invariants
     modules.yaml              # 3 modules: authors, content, engagement
@@ -45,8 +45,8 @@ npx sysmara validate
 # Build the application from the spec
 npx sysmara build
 
-# Start the development server
-npx sysmara dev
+# Serve every capability with policies enforced
+npx sysmara start
 ```
 
 ## Key Design Decisions
@@ -56,3 +56,10 @@ npx sysmara dev
 - **Role hierarchy**: writer < editor < admin, with each role inheriting lower-level permissions
 - **Module boundaries**: `authors` cannot depend on `engagement`, enforcing clean separation
 - **Audit trail**: All moderation actions are logged in `moderation_log` for accountability
+
+## Policies at Runtime
+
+Policies are enforced the same way by `sysmara start` and the generated `app/server.ts`: a matching `deny` wins, otherwise at least one listed `allow` must match, and anything undefined fails closed. Callers are identified by the `X-Actor-Id` and `X-Actor-Roles` headers. Ownership policies use `is_owner` against the record the capability targets. That record is loaded by `:id` (or a body `id`) **before** policies are evaluated, so an actor who does not own it gets 403 whether or not it exists.
+
+- `post_owner_policy` (`actor.id is_owner resource.author_id`) lets authors update only their own posts (`PUT /posts/:id`).
+- `author_self_policy` (`actor.id is_owner resource.id`) lets authors update only their own profile (`PUT /authors/:id`).

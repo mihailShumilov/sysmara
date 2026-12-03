@@ -130,6 +130,14 @@ capabilities:
     sideEffects:  # optional
       - <human-readable side effect>
     idempotent: <true|false>  # optional
+    # Optional explicit semantics — only when the name does not say what the capability does:
+    operation: <create|read|list|update|delete|transition|associate|dissociate|custom>
+    route:
+      method: <GET|POST|PUT|PATCH|DELETE>
+      path: </plural/:id/...>
+    transition:  # implies operation: transition
+      field: <field of the primary entity>
+      to: <target value>
 ```
 
 **Decision rules for capabilities:**
@@ -142,23 +150,39 @@ capabilities:
 - Input fields are what the caller provides
 - Output fields are what the capability returns
 
-**Standard capability patterns:**
+**Routes and operations (verb → route conventions):**
 
-For each entity, you typically need:
+The capability name decides the operation and the HTTP route. `sysmara start`, the generated `app/server.ts`, scaffolded handlers and the ORM all use the same rules (`resolveCapability()`), so they always agree. Prefixes include the trailing underscore (`add_` matches `add_member`, not `addendum_post`). `<plural>` is the **first** entity in `entities` plus `s`, and that entity is the one the capability reads or writes.
+
+| Name prefix | Operation | Route |
+|---|---|---|
+| `create_`, `add_`, `register_` | `create` | `POST /<plural>` |
+| `list_`, `get_all_`, `search_` | `list` | `GET /<plural>` |
+| `get_`, `find_`, `fetch_` | `read` | `GET /<plural>/:id` |
+| `update_`, `edit_`, `modify_` | `update` | `PUT /<plural>/:id` |
+| `delete_`, `remove_`, `deactivate_` | `delete` | `DELETE /<plural>/:id` |
+| `publish_`, `archive_`, `approve_`, `reject_`, `submit_`, `moderate_`, `flag_`, `unflag_`, `suspend_`, `activate_`, `close_`, `reopen_`, `cancel_`, `verify_`, `complete_`, `assign_`, `block_`, `unblock_`, `ban_`, `unban_`, `lock_`, `unlock_`, `pin_`, `unpin_`, `feature_`, `unfeature_`, `hide_`, `unhide_` | `transition`: sets `status` (`publish_` → `published`, `approve_` → `approved`, `submit_*_for_review` → `in_review`, …) | `PATCH /<plural>/:id/<verb>` |
+| `tag_`, `link_`, `invite_` | `associate`: creates a record in the **second** entity | `POST /<plural>/:id/<verb>` |
+| `untag_`, `unlink_`, `kick_` | `dissociate`: deletes from the second entity | `POST /<plural>/:id/<verb>` |
+| anything else | `custom` | `POST /<name-with-dashes>` |
+
+For each entity you typically need:
 ```
-create_<entity>  — POST, creates a new record
-get_<entity>     — GET by ID, reads a single record
-list_<entities>  — GET, reads multiple records with optional filters
-update_<entity>  — PUT/PATCH, modifies an existing record
-delete_<entity>  — DELETE, removes a record
+create_<entity>  — POST /<plural>
+get_<entity>     — GET /<plural>/:id
+list_<entities>  — GET /<plural>
+update_<entity>  — PUT /<plural>/:id
+delete_<entity>  — DELETE /<plural>/:id
 ```
 
-Plus domain-specific capabilities:
-```
-assign_task      — assigns a task to a user
-complete_task    — marks a task as done
-process_payment  — runs payment for an order
-```
+Plus domain-specific capabilities, e.g. `complete_task` (PATCH /tasks/:id/complete) or `process_payment` (custom, POST /process-payment).
+
+**When to declare `operation`, `route` or `transition`:** only when inference is wrong. Explicit fields always win over the name.
+- A capability whose name matches no verb is `custom` and is served as a read by id at `POST /<name-with-dashes>`. If it lists or nests under a resource, declare it: `operation: list` plus `route: { method: GET, path: /workspaces/:id/members }`
+- A status change with a non-standard field or value: `transition: { field: tier, to: gold }`
+- Two capabilities that resolve to the same method and path are error **AX701**, and so is a capability on a built-in route (`GET /health`, `GET /_sysmara/routes`). Give one of them an explicit `route`. Path parameter names do not matter: `/posts/:id` and `/posts/:postId` collide
+- Cross-validation rejects a `transition.field` that is not a field of the primary entity, a `transition` on a non-transition `operation`, and `operation: transition` without a declared or inferable target
+- `sysmara explain capability <name>` shows the resolved operation and route, and whether they were inferred or declared
 
 ### Step 5: Write Policy Specs
 
@@ -172,19 +196,37 @@ policies:
     capabilities:
       - <capability_name>
     conditions:
-      - field: <actor.role|actor.id|resource.owner_id>
+      - field: <actor.role|actor.id|resource.owner_id|input.x|action>
         operator: <eq|neq|in|not_in|exists|is_owner|has_role>
-        value: <string_or_string_array>
+        value: <string_or_string_array_or_reference>
     effect: <allow|deny>
 ```
 
 **Decision rules for policies:**
 - `actor` is the role or identity type (authenticated_user, admin, workspace_member)
-- `effect: allow` — grants access when conditions match
-- `effect: deny` — blocks access when conditions match
-- Use `is_owner` operator for ownership checks
-- Use `has_role` or `in` operator for role-based access
+- `effect: allow` — grants access when **all** its conditions match
+- `effect: deny` — blocks access when **all** its conditions match
+- Use `has_role` or `in` on `actor.role` for role-based access
+- Use `is_owner` for ownership: `field: actor.id`, `operator: is_owner`, `value: resource.<owner_field>` (a bare `<owner_field>` means the same)
 - Group capabilities that share the same access rules under one policy
+- A capability lists the policies that apply to it in its own `policies` array. That list decides enforcement; the policy's `capabilities` list is documentation
+
+**How policies are enforced** (`sysmara start` and generated handlers use the same runtime, so they always agree):
+1. **Deny wins.** Any listed `deny` policy whose conditions all match forbids the request, even if an `allow` policy matches too
+2. **Allows are OR-ed.** If the capability lists `allow` policies, at least one of them must match. A capability with only `deny` policies is open to everyone the denies do not match
+3. **No policies = open.** A capability with `policies: []` is public
+4. **Fail-closed.** An undefined policy name or an unknown operator never grants access. A violation is HTTP 403 `FORBIDDEN` with `Policy violation: <policy>`
+
+**Condition fields:**
+- `actor.*` / `caller.*` / `user.*` — the actor: `id`, `role`/`roles` (the role list from `X-Actor-Roles`), anything else from `actor.attributes`
+- `input.*`, `params.*`, `query.*`, `request.method`, `request.path` — the request. `action` is the capability name
+- `resource.*` — the record the capability targets. For `read`, `update`, `delete`, `transition`, `associate`, `dissociate` and `custom` capabilities, the record of the **first** entity whose id is the `:id` route parameter (or a body `id`) is loaded **before** policies run
+- String values starting with one of these prefixes are references, e.g. `value: actor.id`
+
+**Resource conditions — what to expect:**
+- Order: load record → policies (403) → missing id (400) → missing record (404). An actor who is not permitted gets 403 whether or not the record exists. Only a `deny` that depends on the record's own data can reveal to the denied actor that the record exists
+- `create` and `list` have no record: `resource.*` resolves to nothing there. An `allow` on `resource.*` never matches (nobody gets in through it) and a `deny` on `resource.*` never fires. For lists, require the owner filter instead: `query.author_id eq actor.id` only lets callers list with `?author_id=<their id>`, and list handlers filter by query parameters
+- `resource` is the primary entity's own row. Relation paths such as `resource.workspace.owner_id` are not loaded: they resolve to nothing, so an `allow` on them never matches and a `deny` on them never fires. Put the owner field on the entity itself or check it in the handler
 
 ### Step 6: Write Invariant Specs
 
@@ -303,33 +345,30 @@ The database schema is auto-generated from your entity specs — no separate `sy
 
 ### Step 11: Implement Capability Logic
 
-The compiler generates stubs in `app/generated/routes/<name>.ts`. These throw "Not implemented". You need to implement the actual business logic.
+`sysmara build` scaffolds a working handler for every capability in `app/capabilities/<name>.ts`. Each exports `handle<PascalName>(ctx)` and `setOrm(orm)`, and does the CRUD, transition or association work its operation implies. These files are generated once and are yours to edit; later builds never overwrite them. `app/generated/` is overwritten on every build, so never edit it.
 
-Create files in `app/capabilities/` for each capability:
+Keep the authorization calls at the top of each handler when you edit it:
 
 ```typescript
-// app/capabilities/create_user.ts
+// app/capabilities/update_task.ts (scaffolded, then edited)
 import type { HandlerContext } from '@sysmara/core';
+import { SysmaraORM, authorizeRecord } from '@sysmara/core';
+import { taskOwnerPolicy } from '../policies/task_owner_policy.js';
+// ...
 
-export async function handle(ctx: HandlerContext) {
-  const { email, name, role } = ctx.body as { email: string; name: string; role?: string };
+export async function handleUpdateTask(ctx: HandlerContext): Promise<UpdateTaskOutput> {
+  const orm = getOrm(ctx);
+  const repo = orm.repository<Task>('task', 'update_task');
+  // Loads the task, enforces policies with it as `resource` (403), then 400/404
+  const { id, record } = await authorizeRecord([taskOwnerPolicy], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'Task' });
 
   // Your business logic here
-  const user = {
-    id: crypto.randomUUID(),
-    email,
-    name,
-    role: role ?? 'member',
-    created_at: new Date().toISOString(),
-  };
-
-  // In production: save to database via SysmaraORM
-  // const orm = new SysmaraORM(config, specs);
-  // const user = await orm.capability('create_user', { email, name, role });
-
-  return { user };
+  const result = await repo.update(id, { title: (ctx.body as { title: string }).title });
+  return result as unknown as UpdateTaskOutput;
 }
 ```
+
+Create and list handlers have no target record and call `enforcePolicies([...], ctx.actor, policyContextFor(ctx))` instead.
 
 ### Step 12: Write Tests
 
@@ -362,41 +401,29 @@ npx vitest run
 
 ### Step 13: Start the Server
 
-Create `server.ts` in your project root:
+Either way, every capability is served at the route from the verb → route table in Step 4, and the same policies authorize the same requests.
 
-```typescript
-import { SysmaraServer } from '@sysmara/core';
-
-const server = new SysmaraServer({ port: 3000 });
-
-// Register routes for each capability
-server.post('/api/users', 'create_user', async (ctx) => {
-  const { handle } = await import('./app/capabilities/create_user.js');
-  return handle(ctx);
-});
-
-server.get('/api/users/:id', 'get_user', async (ctx) => {
-  const { handle } = await import('./app/capabilities/get_user.js');
-  return handle(ctx);
-});
-
-// ... register all capability routes
-
-await server.start();
-console.log('Server running on http://localhost:3000');
-```
-
-Start:
+**Option A — no code: `sysmara start`.** Parses the specs, connects to the configured database, applies the schema and auto-wires a generic handler for every capability:
 
 ```bash
-npx tsx server.ts
+npx sysmara start            # --port <n>, --host <h>, --no-schema
 ```
+
+**Option B — the generated app: `app/server.ts`.** `sysmara build` writes `app/server.ts`. It registers your handlers from `app/capabilities/` at the same routes:
+
+```bash
+npx tsx app/server.ts
+```
+
+Both identify the caller from the `X-Actor-Id` and `X-Actor-Roles` (comma-separated) headers, via `headerActorExtractor` from `@sysmara/core`. Without them the caller is `anonymous` with no roles. These headers are trusted as sent, so for production pass your own `actorExtractor` to `SysmaraServer` (e.g. one that verifies a JWT).
 
 Verify:
 
 ```bash
 curl http://localhost:3000/health
 # → {"status":"ok","uptime":...}
+curl -H 'X-Actor-Id: u1' -H 'X-Actor-Roles: admin' http://localhost:3000/tasks
+curl http://localhost:3000/_sysmara/routes   # every registered route
 ```
 
 ## Validation Checklist
@@ -414,6 +441,8 @@ Before reporting completion, verify:
 - [ ] No circular module dependencies
 - [ ] Module `entities` and `capabilities` lists match what's declared in the spec files
 - [ ] Flow triggers and step actions reference existing capabilities
+- [ ] No two capabilities resolve to the same route (`sysmara diagnose` reports no AX701)
+- [ ] Every non-public capability lists at least one `allow` policy; `resource.*` conditions are only used on capabilities that target an existing record
 - [ ] Database container starts (`docker compose up -d`) — skip for SQLite
 - [ ] Database schema generated in `app/database/`
 - [ ] Tests pass
@@ -437,6 +466,14 @@ Before reporting completion, verify:
 
 8. **Invariant without matching entity** — The `entity` field on an invariant must reference an existing entity.
 
+9. **Route collisions (AX701)** — e.g. `find_task` and `get_task` both resolve to `GET /tasks/:id`. Rename one or give it an explicit `route`.
+
+10. **Expecting `resource.*` to work on create/list** — there is no record there: an `allow` on `resource.*` locks everyone out and a `deny` on it never fires.
+
+11. **Listing a policy only in the policy's `capabilities`** — enforcement follows each capability's own `policies` array.
+
+12. **Requiring a compensation on the failing step** — `onFailure: compensate` undoes the steps that already completed; give `compensation` to the steps whose effects must be undone.
+
 ## Quick Reference: Field Types
 
 Entity fields: `string`, `number`, `integer`, `float`, `decimal`, `boolean`, `date`, `datetime`, `timestamp`, `uuid`, `enum`, `text`, `json`, `boolean[]`, `string[]`, `number[]`
@@ -450,6 +487,8 @@ sysmara init [--db pg|mysql|sqlite] [--orm sysmara-orm|prisma|drizzle|typeorm]
                                      # Create project with DB, Docker, and env files
 sysmara validate                      # Validate all specs
 sysmara build                         # Full build pipeline
+sysmara start [--port n] [--host h] [--no-schema]
+                                      # Serve all capabilities (auto-wired, policies enforced)
 sysmara compile                       # Compile capabilities only
 sysmara graph                         # Generate system graph + map
 sysmara diagnose                      # Run diagnostics

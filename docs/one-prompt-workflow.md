@@ -49,6 +49,12 @@ Follow the spec format exactly as described in BOOTSTRAP.md.
 Use snake_case for all names. Entities are singular nouns. Modules are plural.
 Every entity needs id and created_at fields.
 Every capability needs policies and invariants arrays (use [] if none).
+Name capabilities with the verbs from BOOTSTRAP.md Step 4 so their operation
+and route are inferred. Where a name does not fit, declare `operation`, `route`
+or `transition`.
+Put owner fields (e.g. author_id) on the entity itself and use
+`is_owner` with `value: resource.<owner_field>` for ownership policies. Use
+resource.* conditions only on capabilities that target an existing record.
 
 Run `sysmara validate` to check for errors and fix any before finishing.
 ```
@@ -63,6 +69,8 @@ system map, route handlers, and test scaffolds.
 
 If there are errors, read the diagnostic output, fix the YAML specs, and
 rebuild. Repeat until `sysmara build` completes with 0 errors.
+For AX701 (two capabilities on the same route), rename one or give it an
+explicit `route`.
 ```
 
 ### Step 5: AI Compiles Route Handlers
@@ -78,8 +86,10 @@ Prompt:
 
 ```
 Implement the business logic for each capability.
-For each capability in system/capabilities.yaml, create a file at
-app/capabilities/<capability_name>.ts that exports a handle function.
+`sysmara build` has scaffolded app/capabilities/<capability_name>.ts for
+each one. Each file exports handle<PascalName>(ctx) and setOrm(orm), and
+already does the CRUD/transition work. Edit these files and keep the
+authorizeRecord(...) / enforcePolicies(...) call at the top of each handler.
 
 The handle function receives a HandlerContext with:
 - ctx.params — URL parameters
@@ -89,7 +99,7 @@ The handle function receives a HandlerContext with:
 - ctx.capability — capability name
 
 Return the output matching the capability's output spec.
-For now, use in-memory storage. Follow the patterns in BOOTSTRAP.md.
+Follow the patterns in BOOTSTRAP.md (Step 11).
 ```
 
 ### Step 7: AI Writes and Runs Tests
@@ -112,18 +122,15 @@ Run `npx vitest run` and fix any failures.
 Prompt:
 
 ```
-Create server.ts in the project root.
-Import SysmaraServer from @sysmara/core.
-Register HTTP routes for each capability:
-- create_* → POST
-- get_* → GET with :id param
-- list_* → GET
-- update_* → PUT/PATCH with :id param
-- delete_* → DELETE with :id param
-- Domain capabilities → appropriate HTTP method
+Start the generated server: `npx tsx app/server.ts` (registers every handler
+from app/capabilities/ at its resolved route). For a no-code server, run
+`npx sysmara start` instead: it serves the same routes with the same policies.
+Routes follow BOOTSTRAP.md Step 4 (e.g. create_task → POST /tasks,
+complete_task → PATCH /tasks/:id/complete).
 
-Start the server on port 3000.
 Verify with: curl http://localhost:3000/health
+and curl http://localhost:3000/_sysmara/routes
+Authenticate test calls with the X-Actor-Id and X-Actor-Roles headers.
 ```
 
 ## Complete One-Shot Prompt
@@ -147,11 +154,11 @@ Do the following in order:
    - system/flows.yaml
 3. Run `sysmara validate` — fix any errors
 4. Run `sysmara build` — verify success
-5. Implement capability handlers in app/capabilities/
-6. Create server.ts with HTTP routes
+5. Implement capability handlers in app/capabilities/ (scaffolded by the build)
+6. Check routes with `sysmara explain capability <name>`; fix any AX701
 7. Write tests in app/tests/
 8. Run tests with `npx vitest run`
-9. Start the server and verify /health responds
+9. Start the server (`npx tsx app/server.ts` or `npx sysmara start`) and verify /health responds
 
 Follow BOOTSTRAP.md exactly. Use snake_case everywhere. Entities singular,
 modules plural. Do not skip validation.
@@ -167,7 +174,6 @@ modules plural. Do not skip validation.
 ```
 my-task-manager/
 ├── sysmara.config.yaml
-├── server.ts
 ├── system/
 │   ├── entities.yaml        # user, workspace, task, workspace_member
 │   ├── capabilities.yaml    # 13 capabilities (CRUD + domain)
@@ -176,7 +182,9 @@ my-task-manager/
 │   ├── modules.yaml         # auth, workspaces, tasks
 │   └── flows.yaml           # task_lifecycle flow
 ├── app/
-│   ├── capabilities/        # 13 capability handlers
+│   ├── server.ts            # generated entry: every handler at its resolved route
+│   ├── capabilities/        # 13 capability handlers (scaffolded, then edited)
+│   ├── policies/            # policy specs, evaluated by the @sysmara/core runtime
 │   ├── tests/               # test files
 │   └── generated/           # compiler output (routes, tests, metadata)
 └── .framework/
@@ -190,7 +198,7 @@ my-task-manager/
 sysmara validate    # 0 errors
 sysmara build       # Success
 npx vitest run      # All tests pass
-npx tsx server.ts   # Server running on :3000
+npx tsx app/server.ts   # Server running on :3000 (or: npx sysmara start)
 curl localhost:3000/health  # {"status":"ok"}
 ```
 
