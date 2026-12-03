@@ -12,15 +12,26 @@
 
 import type { SystemSpecs, CapabilitySpec } from '../../../types/index.js';
 import type { DatabaseAdapterConfig } from '../../adapter.js';
-import { SysmaraRepository } from './repository.js';
+import { SysmaraRepository, resolveInvariantsChecked } from './repository.js';
 import { CapabilityQueryBuilder } from './query-builder.js';
 import { OperationLog } from './operation-log.js';
 import type { OperationLogEntry } from './operation-log.js';
 import { generateSchema } from './schema-generator.js';
 import { MigrationEngine } from './migration-engine.js';
+import { resolveCapability, sqlOperationOf } from '../../../model/capability-semantics.js';
 import type { MigrationPlan } from './migration-engine.js';
 import type { DatabaseDriver } from './driver.js';
 import { createDriver, createInMemoryDriver } from './driver.js';
+
+/**
+ * Runtime options for a {@link SysmaraORM} instance.
+ *
+ * @property operationLogMaxEntries - Maximum operation log entries kept in memory
+ *   (oldest dropped first). Defaults to 1000; pass `Infinity` for an unbounded log.
+ */
+export interface SysmaraORMOptions {
+  operationLogMaxEntries?: number;
+}
 
 /**
  * The AI-first ORM for SysMARA. Every database operation is scoped to
@@ -61,6 +72,9 @@ export class SysmaraORM {
   /** Cache of resolved capability specs by name. */
   private capabilityMap: Map<string, CapabilitySpec>;
 
+  /** Invariants checked per capability/entity pair, cached across repository() calls. */
+  private invariantsCheckedCache = new Map<string, readonly string[]>();
+
   /** The database driver for executing queries. */
   private driver: DatabaseDriver | null = null;
 
@@ -69,12 +83,14 @@ export class SysmaraORM {
    *
    * @param config - Database adapter configuration (provider, connection string, etc.)
    * @param specs - The complete system specifications defining entities, capabilities, and invariants
+   * @param options - Runtime options such as the operation log capacity
    */
   constructor(
     private config: DatabaseAdapterConfig,
     private specs: SystemSpecs,
+    options: SysmaraORMOptions = {},
   ) {
-    this.operationLog = new OperationLog();
+    this.operationLog = new OperationLog({ maxEntries: options.operationLogMaxEntries });
     this.queryBuilder = new CapabilityQueryBuilder(specs);
     this.migrationEngine = new MigrationEngine(config.provider);
     this.capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
@@ -147,7 +163,16 @@ export class SysmaraORM {
   /**
    * Executes a capability as a database operation. Resolves the capability
    * from specs, validates the input against the capability contract, and
-   * routes to the appropriate entity operation.
+   * routes to the appropriate entity operation. Results match the capability
+   * handlers: a status transition sets only its field (other input fields are
+   * ignored), and delete/dissociate return `{ success: true, deleted: <id> }`.
+   *
+   * This is a trusted programmatic path: unlike the HTTP handlers it enforces
+   * no policies and writes `input` as given (no declared-input filtering, see
+   * `pickWritableInput` / `pickAssociationInput` in runtime/auto-handlers).
+   * A dissociate deletes the link row `input.id` without checking which owner
+   * it belongs to (the HTTP handlers scope it to the route `:id`, see
+   * `resolveDissociationId`). Never pass an unvalidated request body.
    *
    * @param name - The capability name to execute
    * @param input - The input data matching the capability's input contract
@@ -173,16 +198,26 @@ export class SysmaraORM {
       throw new Error(`Capability "${name}" has no entities defined.`);
     }
 
-    const op = inferOperation(name);
+    const resolved = resolveCapability(cap, this.specs);
+    const op = sqlOperationOf(resolved.operation);
     const repo = this.repository<Record<string, unknown>>(primaryEntity, name);
+    // Associations live in the capability's link entity (e.g. post_tag for tag_post)
+    const assocRepo = (): SysmaraRepository<Record<string, unknown>> =>
+      this.repository<Record<string, unknown>>(resolved.association?.link ?? primaryEntity, name);
     let result: unknown;
 
-    switch (op) {
-      case 'insert': {
+    switch (resolved.operation) {
+      case 'create': {
         result = await repo.create(input);
         break;
       }
-      case 'select': {
+      case 'associate': {
+        result = await assocRepo().create(input);
+        break;
+      }
+      case 'read':
+      case 'list':
+      case 'custom': {
         if (input.id) {
           result = await repo.findById(input.id as string);
         } else {
@@ -195,9 +230,22 @@ export class SysmaraORM {
         result = await repo.update(id as string, data);
         break;
       }
+      case 'transition': {
+        // Like the capability handlers, a transition sets only its field; other input fields are ignored.
+        const transition = resolved.transition ?? { field: 'status', to: 'updated' };
+        result = await repo.update(input.id as string, { [transition.field]: transition.to });
+        break;
+      }
       case 'delete': {
-        await repo.delete(input.id as string);
-        result = { success: true };
+        const id = input.id as string;
+        await repo.delete(id);
+        result = { success: true, deleted: id };
+        break;
+      }
+      case 'dissociate': {
+        const id = input.id as string;
+        await assocRepo().delete(id);
+        result = { success: true, deleted: id };
         break;
       }
     }
@@ -254,12 +302,21 @@ export class SysmaraORM {
       cap = found;
     }
 
+    const cacheKey = `${cap.name}\u0000${entityName}`;
+    let invariantsChecked = this.invariantsCheckedCache.get(cacheKey);
+    if (!invariantsChecked) {
+      invariantsChecked = resolveInvariantsChecked(this.specs, cap, entityName);
+      this.invariantsCheckedCache.set(cacheKey, invariantsChecked);
+    }
+
     return new SysmaraRepository<T>(
       entityName,
       cap,
       this.specs,
       this.operationLog,
       this.driver,
+      invariantsChecked,
+      this.queryBuilder,
     );
   }
 
@@ -282,6 +339,15 @@ export class SysmaraORM {
    */
   getOperationLog(): OperationLogEntry[] {
     return this.operationLog.getAll();
+  }
+
+  /**
+   * Returns the maximum number of operation log entries retained in memory.
+   *
+   * @returns The operation log capacity
+   */
+  getOperationLogCapacity(): number {
+    return this.operationLog.maxEntries;
   }
 
   /**
@@ -339,24 +405,4 @@ export class SysmaraORM {
     }
     return cap;
   }
-}
-
-/**
- * Infers the SQL operation type from a capability name using naming conventions.
- *
- * @param capabilityName - The capability name to analyze
- * @returns The inferred SQL operation type
- */
-function inferOperation(capabilityName: string): OperationLogEntry['operation'] {
-  const lower = capabilityName.toLowerCase();
-  if (lower.startsWith('create') || lower.startsWith('add') || lower.startsWith('register')) {
-    return 'insert';
-  }
-  if (lower.startsWith('update') || lower.startsWith('edit') || lower.startsWith('modify')) {
-    return 'update';
-  }
-  if (lower.startsWith('delete') || lower.startsWith('remove') || lower.startsWith('deactivate')) {
-    return 'delete';
-  }
-  return 'select';
 }

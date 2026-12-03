@@ -20,36 +20,40 @@ on:
           - minor
           - major
 
+# One release at a time; a queued release waits instead of racing the
+# version-bump push of the running one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
 jobs:
-  release:
+  verify:
+    # workflow_dispatch can target any branch: only main is released
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      id-token: write  # Required for OIDC trusted publisher
-
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@v7
 
-      # Do NOT use registry-url here — it creates .npmrc with NODE_AUTH_TOKEN
-      # which conflicts with OIDC trusted publisher auth
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
-
-      # Manually configure registry without auth token
-      # OIDC token is provided automatically via id-token: write permission
-      - name: Configure npm registry
-        run: |
-          npm config set registry https://registry.npmjs.org/
 
       - run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Type-check tests
+        run: npm run typecheck:tests
+
+      - name: Lint
+        run: npm run lint
 
       - name: Test
         run: npm run test
@@ -57,33 +61,81 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Configure git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+      - name: Publish whitelist (no secrets or stray files in the tarball)
+        run: npm run check:pack
+
+      - name: Dead code (knip)
+        run: npm run quality:deadcode
+
+      - name: Dead code in shipped files (knip --production)
+        run: npm run quality:deadcode:production
+
+      - name: Circular imports (madge)
+        run: npm run quality:cycles
+
+      - name: Duplication (jscpd)
+        run: npm run quality:dupes
+
+  publish:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write  # Required for OIDC trusted publisher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Do NOT use registry-url here — it creates .npmrc with NODE_AUTH_TOKEN
+      # which conflicts with OIDC trusted publisher auth
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # Manually configure registry without auth token
+      # OIDC token is provided automatically via id-token: write permission
+      - name: Configure npm registry
+        run: npm config set registry https://registry.npmjs.org/
+
+      # Trusted publishing needs npm >= 11.5.1; pin the major instead of @latest
+      - name: Install npm with trusted publishing support
+        run: npm install -g npm@^11.5.1
+
+      - run: npm ci
 
       - name: Bump version
         id: bump
+        env:
+          BUMP_TYPE: ${{ github.event.inputs.bump || 'patch' }}
         run: |
-          BUMP_TYPE="${{ github.event.inputs.bump || 'patch' }}"
-          NEW_VERSION=$(npm version $BUMP_TYPE --no-git-tag-version)
-          echo "version=${NEW_VERSION}" >> $GITHUB_OUTPUT
+          NEW_VERSION=$(npm version "$BUMP_TYPE" --no-git-tag-version)
+          echo "version=${NEW_VERSION}" >> "$GITHUB_OUTPUT"
           echo "Bumped to $NEW_VERSION"
 
-      - name: Commit version bump
-        run: |
-          git add package.json package-lock.json
-          git commit -m "chore: bump version to ${{ steps.bump.outputs.version }} [skip ci]"
-          git push
-
-      - name: Update npm (OIDC trusted publisher requires npm >= 9.6.0)
-        run: npm install -g npm@latest
-
+      # Publish first: if publishing fails, no version-bump commit or tag is
+      # pushed for a version that never reached the registry.
+      # prepublishOnly cleans, builds and tests.
       - name: Publish to npm (trusted publisher / OIDC)
         run: npm publish --provenance --access public
 
+      - name: Commit and tag the version bump
+        env:
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore: bump version to ${VERSION} [skip ci]"
+          git tag "${VERSION}"
+          git push origin HEAD:main
+          git push origin "refs/tags/${VERSION}"
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ steps.bump.outputs.version }}
           generate_release_notes: true

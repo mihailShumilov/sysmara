@@ -12,15 +12,7 @@ import { parse, stringify } from 'yaml';
 import { createEmptyPlan, renderChangePlanTerminal, renderChangePlanJSON } from '../../plan/index.js';
 import type { SysmaraConfig, ChangePlan } from '../../types/index.js';
 import { header, success, error } from '../format.js';
-
-/**
- * Creates a directory (and any missing parent directories) if it does not already exist.
- *
- * @param dirPath - Absolute path of the directory to create.
- */
-async function ensureDir(dirPath: string): Promise<void> {
-  await fs.mkdir(dirPath, { recursive: true });
-}
+import { ensureDir, printJson } from '../shared.js';
 
 /**
  * Creates a new change plan skeleton and writes it as a YAML file to
@@ -51,12 +43,12 @@ export async function commandPlanCreate(
   await fs.writeFile(filePath, yamlContent, 'utf-8');
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       success: true,
       planId: plan.id,
       file: path.relative(cwd, filePath),
       plan,
-    }, null, 2));
+    });
   } else {
     console.log(header('Change Plan Created'));
     console.log('');

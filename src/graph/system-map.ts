@@ -5,6 +5,8 @@
  * view of modules, capabilities, entities, and any unresolved references.
  */
 
+import { compareCodePoints } from '../shared/code-point-order.js';
+import { buildTimestamp } from '../shared/build-time.js';
 import type {
   SystemSpecs,
   RouteSpec,
@@ -151,15 +153,15 @@ export function buildSystemMap(specs: SystemSpecs, routes?: RouteSpec[]): System
   }
 
   // Deterministic ordering
-  modules.sort((a, b) => a.name.localeCompare(b.name));
-  capabilities.sort((a, b) => a.name.localeCompare(b.name));
+  modules.sort((a, b) => compareCodePoints(a.name, b.name));
+  capabilities.sort((a, b) => compareCodePoints(a.name, b.name));
 
   const entityNames = specs.entities.map((e) => e.name).sort();
   const unresolvedSorted = [...unresolved].sort();
 
   return {
     version: '0.1.0',
-    generatedAt: new Date().toISOString(),
+    generatedAt: buildTimestamp(),
     modules,
     capabilities,
     entities: entityNames,

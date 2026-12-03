@@ -5,13 +5,12 @@
  * be affected by a change to the specified target.
  */
 
-import * as path from 'node:path';
 import * as process from 'node:process';
-import { parseSpecDirectory } from '../../spec/index.js';
 import { buildSystemGraph } from '../../graph/index.js';
 import { analyzeImpact, formatImpactTerminal, formatImpactJSON } from '../../impact/index.js';
 import type { SysmaraConfig } from '../../types/index.js';
 import { header, error } from '../format.js';
+import { parseSpecsOrExitListingDiagnostics } from '../shared.js';
 
 /** The spec types that can be analyzed for impact. */
 type ImpactType = 'capability' | 'entity';
@@ -41,20 +40,7 @@ export async function commandImpact(
     process.exit(1);
   }
 
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-
-  if (!result.specs) {
-    console.error(error('Failed to parse specs.'));
-    if (result.diagnostics.length > 0) {
-      for (const d of result.diagnostics) {
-        console.log(`  [${d.severity.toUpperCase()}] ${d.message}`);
-      }
-    }
-    process.exit(1);
-  }
-
-  const specs = result.specs;
+  const specs = await parseSpecsOrExitListingDiagnostics(cwd, config);
   const graph = buildSystemGraph(specs);
   const target = `${type}:${name}`;
   const impact = analyzeImpact(graph, target, specs);

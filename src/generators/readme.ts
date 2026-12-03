@@ -54,7 +54,7 @@ ${dbSetup}### Build the project
 npm run build
 \`\`\`
 
-This runs the full SysMARA pipeline: validates specs, builds the system graph, compiles capabilities, scaffolds implementation files, generates the database schema, and runs diagnostics.
+This runs the full SysMARA pipeline: validates specs, builds the system graph, compiles capabilities, scaffolds implementation files, generates the database schema, and runs diagnostics. It then compiles \`app/\` with \`tsc\` into \`dist/\`; the server runs from \`dist/app/server.js\`.
 
 ### Start development
 
@@ -62,7 +62,7 @@ This runs the full SysMARA pipeline: validates specs, builds the system graph, c
 npm run dev
 \`\`\`
 
-${provider !== 'sqlite' ? 'Starts the database (if not running), builds, and launches the server with file watching.\n' : 'Builds and launches the server with file watching.\n'}
+${provider !== 'sqlite' ? 'Starts the database (if not running), builds, and launches the compiled server with file watching. Run `npm run watch` in a second terminal to recompile on save.\n' : 'Builds and launches the compiled server with file watching. Run `npm run watch` in a second terminal to recompile on save.\n'}
 ### Start production
 
 \`\`\`bash
@@ -74,8 +74,10 @@ npm start
 | Command | Description |
 |---------|-------------|
 | \`npm run dev\` | Start development environment |
-| \`npm start\` | Start production server |
-| \`npm run build\` | Full build pipeline |
+| \`npm start\` | Start production server (\`dist/app/server.js\`) |
+| \`npm run build\` | Full build pipeline, then compile to \`dist/\` |
+| \`npm run watch\` | Recompile \`app/\` on change |
+| \`npm run typecheck\` | Type-check \`app/\` without emitting |
 | \`npm run validate\` | Validate all specs |
 ${dbCommands}| \`npm run sysmara:doctor\` | Run comprehensive health check |
 | \`npm run sysmara:graph\` | Generate system graph |

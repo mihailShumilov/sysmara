@@ -12,7 +12,8 @@ import type {
   ModuleSpec,
   SystemSpecs,
 } from '../types/index.js';
-import { toPascalCase, toCamelCase, mapFieldType } from './type-utils.js';
+import { renderFieldLines } from './type-utils.js';
+import { toPascalCase, toCamelCase, tsPropertyAccess } from '../shared/naming.js';
 
 /**
  * Generates a starter TypeScript entity file with an interface, type alias,
@@ -21,14 +22,7 @@ import { toPascalCase, toCamelCase, mapFieldType } from './type-utils.js';
 export function generateEntityStub(entity: EntitySpec): string {
   const pascal = toPascalCase(entity.name);
 
-  const fieldLines = entity.fields
-    .map((f) => {
-      const optional = f.required ? '' : '?';
-      const tsType = mapFieldType(f.type);
-      const desc = f.description ? `  /** ${f.description} */\n` : '';
-      return `${desc}  ${f.name}${optional}: ${tsType};`;
-    })
-    .join('\n');
+  const fieldLines = renderFieldLines(entity.fields);
 
   return `// ============================================================
 // SCAFFOLD: entity:${entity.name}
@@ -53,7 +47,7 @@ export function validate${pascal}(data: unknown): data is ${pascal} {
   const obj = data as Record<string, unknown>;
 ${entity.fields
   .filter((f) => f.required)
-  .map((f) => `  if (obj.${f.name} === undefined) return false;`)
+  .map((f) => `  if (${tsPropertyAccess('obj', f.name)} === undefined) return false;`)
   .join('\n')}
   return true;
 }
@@ -94,8 +88,16 @@ export function generateCapabilityStub(
 // Source: system/capabilities.yaml
 // ============================================================
 
-import type { HandlerContext } from '@sysmara/core';
+import type { HandlerContext, SysmaraORM } from '@sysmara/core';
 import type { ${pascal}Input, ${pascal}Output } from '../generated/routes/${capability.name}.js';
+
+// Shared ORM instance, injected once at startup (registerCapabilities in app/generated/handlers-index.ts)
+let orm: SysmaraORM | undefined;
+
+/** Set the shared ORM instance (call once at app startup). */
+export function setOrm(instance: SysmaraORM): void {
+  orm = instance;
+}
 
 /**
  * ${capability.description}
@@ -111,6 +113,7 @@ export async function handle${pascal}(ctx: HandlerContext): Promise<${pascal}Out
 ${policyChecks}${entityRefs}  // TODO: Implement business logic
 
 ${invariantChecks}  void input; // remove when implemented
+  void orm; // use orm.repository(...) when implemented
   throw new Error('Not implemented: ${capability.name}');
 }
 `;
@@ -208,9 +211,9 @@ export function validate${pascal}(entity: ${entityPascal}): InvariantViolation |
 export function generateServiceStub(
   mod: ModuleSpec,
   specs: SystemSpecs,
+  capabilityMap: ReadonlyMap<string, CapabilitySpec> = new Map(specs.capabilities.map((c) => [c.name, c])),
 ): string {
   const pascal = toPascalCase(mod.name);
-  const capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
 
   const methodStubs = mod.capabilities
     .map((capName) => {

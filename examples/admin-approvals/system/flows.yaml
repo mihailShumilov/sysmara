@@ -3,73 +3,62 @@ flows:
     description: >
       Standard approval workflow triggered when a new request is created.
       Determines the required reviewers based on request type and priority,
-      creates the approval steps, and notifies the assigned reviewers.
+      creates the approval steps, escalates critical requests, and notifies
+      the assigned reviewers.
     trigger: create_approval_request
     module: approvals
     steps:
       - name: create_request
-        action: persist_approval_request
+        action: create_approval_request
         onFailure: abort
 
-      - name: determine_reviewers
-        action: compute_reviewers
-        onFailure: abort
-
-      - name: create_steps
-        action: persist_approval_steps
+      - name: assign_reviewers
+        action: assign_reviewers
         onFailure: abort
 
       - name: check_auto_escalation
-        action: evaluate_auto_escalation
+        action: escalate_request
         onFailure: skip
         condition: request.priority == critical
 
       - name: notify_reviewers
-        action: notify_assigned_reviewers
+        action: notify_reviewers
         onFailure: skip
 
   - name: multi_step_approval
     description: >
       Handles the progression of multi-step approvals. When a step is approved,
-      checks if more steps remain. If all steps are complete, finalizes the
-      request. Otherwise, activates the next step.
+      the decision is written to the audit trail, then the request either
+      activates its next pending step or is finalized when no steps remain.
     trigger: approve_step
     module: approvals
     steps:
       - name: record_approval
-        action: update_approval_step
+        action: approve_step
         onFailure: abort
 
       - name: log_approval
-        action: create_audit_log_entry
+        action: record_audit_entry
         onFailure: skip
 
-      - name: check_remaining_steps
-        action: evaluate_remaining_steps
-        onFailure: abort
-
       - name: finalize_or_continue
-        action: finalize_or_activate_next
+        action: advance_approval_request
         onFailure: abort
 
   - name: role_change_flow
     description: >
       End-to-end flow for changing a user's role. Creates an approval request,
-      waits for the required approvals, then applies the role change and logs
+      checks that it has been approved, then applies the role change and logs
       the action.
     trigger: update_user_role
     module: identity
     steps:
-      - name: validate_role_change
-        action: evaluate_role_change_validity
-        onFailure: abort
-
       - name: create_role_change_request
         action: create_approval_request
         onFailure: abort
 
       - name: await_approval
-        action: wait_for_approval
+        action: get_approval_request
         onFailure: abort
 
       - name: apply_role_change
@@ -78,31 +67,28 @@ flows:
         condition: approval_request.status == approved
 
       - name: log_role_change
-        action: create_audit_log_entry
+        action: record_audit_entry
         onFailure: skip
 
   - name: data_export_flow
     description: >
-      Controlled export of protected data. Verifies that the required approvals
-      exist, performs the export, logs the action, and notifies the requester
+      Controlled export of protected data. Verifies that the required approval
+      exists, performs the export, logs the action, and notifies the requester
       with the download link.
     trigger: export_protected_data
     module: resources
     steps:
       - name: verify_approval
-        action: evaluate_approval_status
-        onFailure: abort
-
-      - name: check_sensitivity_requirements
-        action: evaluate_sensitivity_rules
+        action: get_approval_request
         onFailure: abort
 
       - name: export_data
-        action: execute_data_export
+        action: export_protected_data
         onFailure: abort
+        condition: approval_request.status == approved
 
       - name: log_export
-        action: create_audit_log_entry
+        action: record_audit_entry
         onFailure: skip
 
       - name: notify_requester

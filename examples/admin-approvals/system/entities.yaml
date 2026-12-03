@@ -71,6 +71,10 @@ entities:
         type: json
         required: false
         description: Additional context specific to the request type
+      - name: approved_step_count
+        type: integer
+        required: true
+        description: Number of approved steps, maintained by approve_step (read by deployment_requires_two_approvals)
       - name: created_at
         type: datetime
         required: true
@@ -99,6 +103,13 @@ entities:
         type: uuid
         required: true
         description: The parent approval request
+      - name: requester_id
+        type: uuid
+        required: true
+        description: >
+          Requester of the parent approval request, copied onto the step when it
+          is created so self_service_blocked can compare it with the actor
+          (policies see only the step row itself)
       - name: reviewer_id
         type: uuid
         required: true

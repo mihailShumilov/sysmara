@@ -14,17 +14,18 @@
 
 // Core ORM
 export { SysmaraORM } from './orm.js';
+export type { SysmaraORMOptions } from './orm.js';
 
 // Repository
 export { SysmaraRepository } from './repository.js';
 
 // Query builder
-export { CapabilityQueryBuilder } from './query-builder.js';
-export type { BuiltQuery, QueryOperation } from './query-builder.js';
+export { CapabilityQueryBuilder, normalizeOrderDirection } from './query-builder.js';
+export type { BuiltQuery, QueryOperation, OrderDirection } from './query-builder.js';
 
 // Operation log
-export { OperationLog } from './operation-log.js';
-export type { OperationLogEntry } from './operation-log.js';
+export { OperationLog, DEFAULT_OPERATION_LOG_MAX_ENTRIES } from './operation-log.js';
+export type { OperationLogEntry, OperationLogOptions } from './operation-log.js';
 
 // Schema generator
 export { generateSchema } from './schema-generator.js';
@@ -34,7 +35,7 @@ export { MigrationEngine } from './migration-engine.js';
 export type { MigrationStep, MigrationPlan } from './migration-engine.js';
 
 // Database driver
-export { createDriver, createInMemoryDriver } from './driver.js';
+export { createDriver, createInMemoryDriver, resolveSqliteConnection } from './driver.js';
 export type { DatabaseDriver, QueryResult, Row } from './driver.js';
 
 // Adapter (DatabaseAdapter implementation)

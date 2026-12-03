@@ -7,6 +7,8 @@
  */
 
 import type { Diagnostic, SystemSpecs } from '../types/index.js';
+import { hasTransitionTarget } from '../model/capability-semantics.js';
+import { findModuleCycles } from '../shared/cycles.js';
 
 /**
  * Cross-validates a fully parsed {@link SystemSpecs} object, checking for:
@@ -242,6 +244,46 @@ export function crossValidate(specs: SystemSpecs): Diagnostic[] {
     }
   }
 
+  // ── Explicit capability semantics (operation / transition) ──
+
+  const entityByName = new Map(specs.entities.map((e) => [e.name, e]));
+  for (const cap of specs.capabilities) {
+    if (cap.transition && cap.operation !== undefined && cap.operation !== 'transition') {
+      diagnostics.push({
+        code: 'INCONSISTENT_CAPABILITY_OPERATION',
+        severity: 'error',
+        message: `Capability "${cap.name}" declares a transition but its operation is "${cap.operation}"`,
+        source: `capability:${cap.name}`,
+        path: 'transition',
+        suggestion: `Set operation to "transition" or remove the transition`,
+      });
+    }
+
+    if (cap.operation === 'transition' && !hasTransitionTarget(cap)) {
+      diagnostics.push({
+        code: 'MISSING_TRANSITION_TARGET',
+        severity: 'error',
+        message: `Capability "${cap.name}" has operation "transition" but no transition target can be determined`,
+        source: `capability:${cap.name}`,
+        path: 'transition',
+        suggestion: `Add transition: { field: <entity field>, to: <value> } to "${cap.name}"`,
+      });
+    }
+
+    const primary = cap.entities[0];
+    const primaryEntity = primary === undefined ? undefined : entityByName.get(primary);
+    if (cap.transition && primaryEntity && !primaryEntity.fields.some((f) => f.name === cap.transition?.field)) {
+      diagnostics.push({
+        code: 'UNRESOLVED_TRANSITION_FIELD',
+        severity: 'error',
+        message: `Capability "${cap.name}" transitions field "${cap.transition.field}" which is not a field of entity "${primaryEntity.name}"`,
+        source: `capability:${cap.name}`,
+        path: 'transition.field',
+        suggestion: `Add field "${cap.transition.field}" to entity "${primaryEntity.name}" or fix the transition field`,
+      });
+    }
+  }
+
   // ── Flow reference checks ──
 
   for (const flow of specs.flows) {
@@ -269,27 +311,33 @@ export function crossValidate(specs: SystemSpecs): Diagnostic[] {
       });
     }
 
-    // Check step actions (they can reference capabilities)
+    // Check step actions. The flow executor invokes every step action as a
+    // capability, so an unknown action can never run: this is an error and
+    // agrees with diagnostics AX207.
     for (const step of flow.steps) {
-      if (capabilityNames.size > 0 && !capabilityNames.has(step.action)) {
-        // Side-effects are allowed as actions, so only warn
+      if (!capabilityNames.has(step.action)) {
         diagnostics.push({
           code: 'UNRESOLVED_STEP_ACTION',
-          severity: 'warning',
-          message: `Flow "${flow.name}" step "${step.name}" action "${step.action}" is not a known capability (may be a side-effect)`,
+          severity: 'error',
+          message: `Flow "${flow.name}" step "${step.name}" action "${step.action}" is not a known capability`,
           source: `flow:${flow.name}`,
           path: `steps.${step.name}.action`,
+          suggestion: `Define capability "${step.action}" or fix the step action reference`,
         });
       }
 
-      // Check compensation references
+      // Check compensation references. When any step fails with
+      // onFailure "compensate", the executor runs the compensation of every
+      // completed step, so an unknown compensation always fails at runtime:
+      // this is an error and agrees with diagnostics AX210.
       if (step.compensation && !capabilityNames.has(step.compensation)) {
         diagnostics.push({
           code: 'UNRESOLVED_COMPENSATION_REF',
-          severity: 'warning',
+          severity: 'error',
           message: `Flow "${flow.name}" step "${step.name}" compensation "${step.compensation}" is not a known capability`,
           source: `flow:${flow.name}`,
           path: `steps.${step.name}.compensation`,
+          suggestion: `Define capability "${step.compensation}" or fix the step compensation reference`,
         });
       }
     }
@@ -360,54 +408,12 @@ function checkUniqueness(
 function detectModuleCycles(
   modules: SystemSpecs['modules'],
 ): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [];
-  const adjacency = new Map<string, string[]>();
-
-  for (const mod of modules) {
-    adjacency.set(mod.name, mod.allowedDependencies);
-  }
-
-  const visited = new Set<string>();
-  const inStack = new Set<string>();
-
-  function dfs(node: string, path: string[]): boolean {
-    if (inStack.has(node)) {
-      const cycleStart = path.indexOf(node);
-      const cycle = path.slice(cycleStart).concat(node);
-      diagnostics.push({
-        code: 'MODULE_DEPENDENCY_CYCLE',
-        severity: 'error',
-        message: `Module dependency cycle detected: ${cycle.join(' -> ')}`,
-        source: `module:${node}`,
-        path: 'allowedDependencies',
-        suggestion: 'Break the cycle by removing one of the dependencies',
-      });
-      return true;
-    }
-
-    if (visited.has(node)) {
-      return false;
-    }
-
-    visited.add(node);
-    inStack.add(node);
-
-    const deps = adjacency.get(node) ?? [];
-    for (const dep of deps) {
-      if (adjacency.has(dep)) {
-        dfs(dep, [...path, node]);
-      }
-    }
-
-    inStack.delete(node);
-    return false;
-  }
-
-  for (const mod of modules) {
-    if (!visited.has(mod.name)) {
-      dfs(mod.name, []);
-    }
-  }
-
-  return diagnostics;
+  return findModuleCycles(modules).map((cycle) => ({
+    code: 'MODULE_DEPENDENCY_CYCLE',
+    severity: 'error',
+    message: `Module dependency cycle detected: ${cycle.join(' -> ')}`,
+    source: `module:${cycle[0]}`,
+    path: 'allowedDependencies',
+    suggestion: 'Break the cycle by removing one of the dependencies',
+  }));
 }

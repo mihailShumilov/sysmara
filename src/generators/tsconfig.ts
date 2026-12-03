@@ -11,7 +11,9 @@ interface GeneratedFile {
 /**
  * Generates a tsconfig.json configured for a SysMARA project.
  * Targets ES2022 with NodeNext module resolution — matches the
- * TypeScript settings used by @sysmara/core itself.
+ * TypeScript settings used by @sysmara/core itself. With `rootDir: '.'`
+ * and `outDir: './dist'`, `app/server.ts` compiles to `dist/app/server.js`,
+ * the path the generated `start`/`dev` scripts and Dockerfile run.
  */
 export function generateTsconfig(): GeneratedFile {
   const config = {
@@ -30,7 +32,8 @@ export function generateTsconfig(): GeneratedFile {
       forceConsistentCasingInFileNames: true,
     },
     include: ['app/**/*.ts'],
-    exclude: ['node_modules', 'dist'],
+    // Generated vitest scaffolds are run by vitest, not compiled into the server build.
+    exclude: ['node_modules', 'dist', 'app/**/*.test.ts'],
   };
 
   return {

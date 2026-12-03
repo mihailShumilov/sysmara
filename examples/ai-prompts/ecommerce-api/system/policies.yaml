@@ -20,6 +20,7 @@ policies:
       - create_order
       - list_orders
       - process_payment
+      - send_order_confirmation
     conditions:
       - field: actor.id
         operator: exists
@@ -59,6 +60,7 @@ policies:
     capabilities:
       - get_order
       - cancel_order
+      - send_cancellation_notification
     conditions:
       - field: actor.id
         operator: is_owner

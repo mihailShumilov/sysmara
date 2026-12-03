@@ -31,6 +31,8 @@ modules:
       - list_tags
       - tag_post
       - untag_post
+      - notify_editor_review
+      - notify_new_post
     allowedDependencies:
       - authors
     forbiddenDependencies: []
@@ -46,6 +48,7 @@ modules:
       - approve_comment
       - reject_comment
       - flag_content
+      - notify_comment_approved
     allowedDependencies:
       - content
       - authors

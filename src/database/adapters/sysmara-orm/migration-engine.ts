@@ -11,6 +11,8 @@
 
 import type { SystemSpecs, EntitySpec, EntityField, ImpactSurface } from '../../../types/index.js';
 import type { DatabaseProvider } from '../../adapter.js';
+import { columnTypeFor, generateCreateTable, timestampDefault } from './schema-generator.js';
+import { isUnique } from '../../field-helpers.js';
 
 /**
  * A single step in a migration plan.
@@ -130,6 +132,82 @@ function buildFieldMap(entity: EntitySpec): Map<string, EntityField> {
 }
 
 /**
+ * Orders new entities so that a table referenced through an `<entity>_id`
+ * field is created before the table that references it. Cycles keep their
+ * spec order.
+ *
+ * @param entities - The entities to create, in spec order
+ * @returns The same entities, dependencies first
+ */
+function orderByForeignKeys(entities: EntitySpec[]): EntitySpec[] {
+  const byName = new Map(entities.map((e) => [e.name, e]));
+  const ordered: EntitySpec[] = [];
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+
+  const visit = (entity: EntitySpec): void => {
+    if (visited.has(entity.name) || visiting.has(entity.name)) return;
+    visiting.add(entity.name);
+    for (const field of entity.fields) {
+      if (!field.name.endsWith('_id')) continue;
+      const ref = byName.get(field.name.slice(0, -'_id'.length));
+      if (ref && ref !== entity) visit(ref);
+    }
+    visiting.delete(entity.name);
+    visited.add(entity.name);
+    ordered.push(entity);
+  };
+
+  for (const entity of entities) visit(entity);
+  return ordered;
+}
+
+/**
+ * Returns a constant default for a NOT NULL column added to an existing
+ * SQLite table. SQLite rejects `ADD COLUMN ... NOT NULL` without a non-null
+ * constant default, even on an empty table.
+ *
+ * @param sqlType - The SQLite column type
+ * @returns The default literal
+ */
+function sqliteZeroDefault(sqlType: string): string {
+  return sqlType === 'INTEGER' || sqlType === 'REAL' ? '0' : "''";
+}
+
+/**
+ * Builds the executable `ALTER TABLE ... ADD COLUMN` statement(s) for a field.
+ *
+ * @param table - The table to alter
+ * @param field - The field being added
+ * @param provider - The target database provider
+ * @param allEntities - All entities of the next specs (a foreign key takes the referenced id type)
+ * @returns The SQL statement(s), newline-separated
+ */
+function addColumnSQL(table: string, field: EntityField, provider: DatabaseProvider, allEntities: readonly EntitySpec[]): string {
+  const sqlType = columnTypeFor(field, allEntities, provider);
+  const parts: string[] = [`ALTER TABLE "${table}" ADD COLUMN "${field.name}" ${sqlType}`];
+  const isTimestamp = field.name === 'created_at' || field.name === 'updated_at';
+  const notNull = field.required || isTimestamp;
+
+  if (provider === 'sqlite') {
+    // SQLite only accepts constant defaults and no UNIQUE/PRIMARY KEY in ADD COLUMN
+    if (notNull) parts.push(`NOT NULL DEFAULT ${sqliteZeroDefault(sqlType)}`);
+  } else {
+    if (isTimestamp) parts.push(`DEFAULT ${timestampDefault(provider)}`);
+    if (notNull) parts.push('NOT NULL');
+  }
+
+  const unique = isUnique(field);
+  const statements: string[] = [];
+  if (unique && provider !== 'sqlite') parts.push('UNIQUE');
+  statements.push(`${parts.join(' ')};`);
+  if (unique && provider === 'sqlite') {
+    statements.push(`CREATE UNIQUE INDEX IF NOT EXISTS "uq_${table}_${field.name}" ON "${table}" ("${field.name}");`);
+  }
+  return statements.join('\n');
+}
+
+/**
  * Impact-aware migration engine for SysMARA ORM.
  * Produces migration plans by diffing SystemSpecs versions,
  * tracks affected capabilities and invariants, and generates SQL.
@@ -156,31 +234,29 @@ export class MigrationEngine {
     const steps: MigrationStep[] = [];
     const affectedEntityNames = new Set<string>();
 
-    // Detect new entities (present in next but not prev)
-    for (const [name, entity] of nextEntities) {
-      if (!prevEntities.has(name)) {
-        affectedEntityNames.add(name);
-        const columns = entity.fields
-          .map((f) => `"${f.name}" /* ${f.type}${f.required ? ', NOT NULL' : ''} */`)
-          .join(', ');
-        steps.push({
-          action: 'create_table',
-          entity: name,
-          details: `Create new table "${name}" with fields: ${entity.fields.map((f) => f.name).join(', ')}`,
-          sql: `-- CREATE TABLE "${name}" (${columns}); -- See full schema for complete DDL`,
-        });
-      }
+    // Detect new entities (present in next but not prev), referenced tables first
+    const newEntities = orderByForeignKeys(next.entities.filter((e) => !prevEntities.has(e.name)));
+    for (const entity of newEntities) {
+      affectedEntityNames.add(entity.name);
+      steps.push({
+        action: 'create_table',
+        entity: entity.name,
+        details: `Create new table "${entity.name}" with fields: ${entity.fields.map((f) => f.name).join(', ')}`,
+        sql: generateCreateTable(entity, next.entities, this.provider),
+      });
     }
 
     // Detect removed entities (present in prev but not next)
     for (const [name] of prevEntities) {
       if (!nextEntities.has(name)) {
         affectedEntityNames.add(name);
+        // CASCADE is PostgreSQL-only; SQLite rejects it and MySQL ignores it
+        const cascade = this.provider === 'postgresql' ? ' CASCADE' : '';
         steps.push({
           action: 'drop_table',
           entity: name,
           details: `Drop table "${name}" — entity removed from specs`,
-          sql: `DROP TABLE IF EXISTS "${name}" CASCADE;`,
+          sql: `DROP TABLE IF EXISTS "${name}"${cascade};`,
         });
       }
     }
@@ -203,7 +279,7 @@ export class MigrationEngine {
             entity: name,
             field: fieldName,
             details: `Add column "${fieldName}" (${field.type}${nullable}) to "${name}"`,
-            sql: `ALTER TABLE "${name}" ADD COLUMN "${fieldName}" /* ${field.type} */${nullable};`,
+            sql: addColumnSQL(name, field, this.provider, next.entities),
           });
         }
       }
@@ -269,7 +345,6 @@ export class MigrationEngine {
       '-- ============================================================',
       '-- SYSMARA ORM MIGRATION',
       `-- Provider: ${this.provider}`,
-      `-- Generated at: ${new Date().toISOString()}`,
       `-- Risk level: ${plan.riskLevel}`,
       `-- Requires review: ${plan.requiresReview}`,
       `-- Steps: ${plan.steps.length}`,

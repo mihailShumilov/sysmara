@@ -120,7 +120,7 @@ describe('generateChangePlan', () => {
     expect(plan.title).toBe('Modify user creation');
     expect(plan.status).toBe('draft');
     expect(plan.capabilityChanges).toHaveLength(1);
-    expect(plan.capabilityChanges[0]!.capability).toBe('create_user');
+    expect(plan.capabilityChanges[0]?.capability).toBe('create_user');
     expect(plan.affectedEntities.length).toBeGreaterThan(0);
     expect(plan.specsToUpdate.length).toBeGreaterThan(0);
     expect(plan.specsToUpdate).toContain('system/capabilities.yaml');

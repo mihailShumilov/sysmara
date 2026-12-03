@@ -5,6 +5,9 @@
  * The graph represents all spec elements as nodes and their relationships as typed edges.
  */
 
+import { compareCodePoints } from '../shared/code-point-order.js';
+import { buildTimestamp } from '../shared/build-time.js';
+import { indexEntities, resolveCapability } from '../model/capability-semantics.js';
 import type {
   SystemSpecs,
   RouteSpec,
@@ -28,6 +31,12 @@ import type {
  * - `exposes`: route -> capability
  * - `step_of`: capability -> flow
  * - `owns`: module -> file
+ *
+ * Capability node metadata holds the module and the resolved semantics
+ * (`resolveCapability`): `operation`, `method`, `path`, `idParam`,
+ * `transition` (`{ field, to }`), `association` (`{ owner, link }`) — `null`
+ * when absent — and `origin` (`{ operation, route, transition }`, each
+ * `'spec'` or `'inferred'`).
  *
  * Nodes and edges are sorted deterministically by ID for stable output.
  *
@@ -56,12 +65,25 @@ export function buildSystemGraph(specs: SystemSpecs, routes?: RouteSpec[]): Syst
     });
   }
 
+  // Capability nodes carry how the capability is served (resolveCapability), so
+  // agents reading the graph see routes and operations without re-deriving them.
+  const entityIndex = indexEntities(specs);
   for (const capability of specs.capabilities) {
+    const resolved = resolveCapability(capability, specs, entityIndex);
     nodes.push({
       id: `capability:${capability.name}`,
       type: 'capability',
       name: capability.name,
-      metadata: { module: capability.module },
+      metadata: {
+        module: capability.module,
+        operation: resolved.operation,
+        method: resolved.route.method,
+        path: resolved.route.path,
+        idParam: resolved.idParam ?? null,
+        transition: resolved.transition ? { field: resolved.transition.field, to: resolved.transition.to } : null,
+        association: resolved.association ? { owner: resolved.association.owner, link: resolved.association.link } : null,
+        origin: { ...resolved.origin },
+      },
     });
   }
 
@@ -185,16 +207,24 @@ export function buildSystemGraph(specs: SystemSpecs, routes?: RouteSpec[]): Syst
     });
   }
 
-  // invariant protects capabilities that reference the invariant
+  // invariant protects capabilities that reference the invariant.
+  // Index invariant name -> referencing capabilities (in spec order, once per
+  // capability) so this is linear rather than invariants x capabilities.
+  const capabilitiesByInvariant = new Map<string, string[]>();
+  for (const capability of specs.capabilities) {
+    for (const invName of new Set(capability.invariants)) {
+      const caps = capabilitiesByInvariant.get(invName);
+      if (caps) caps.push(capability.name);
+      else capabilitiesByInvariant.set(invName, [capability.name]);
+    }
+  }
   for (const invariant of specs.invariants) {
-    for (const capability of specs.capabilities) {
-      if (capability.invariants.includes(invariant.name)) {
-        edges.push({
-          source: `invariant:${invariant.name}`,
-          target: `capability:${capability.name}`,
-          type: 'protects',
-        });
-      }
+    for (const capName of capabilitiesByInvariant.get(invariant.name) ?? []) {
+      edges.push({
+        source: `invariant:${invariant.name}`,
+        target: `capability:${capName}`,
+        type: 'protects',
+      });
     }
   }
 
@@ -259,18 +289,18 @@ export function buildSystemGraph(specs: SystemSpecs, routes?: RouteSpec[]): Syst
   }
 
   // --- Deterministic ordering ---
-  nodes.sort((a, b) => a.id.localeCompare(b.id));
+  nodes.sort((a, b) => compareCodePoints(a.id, b.id));
   edges.sort((a, b) => {
-    const srcCmp = a.source.localeCompare(b.source);
+    const srcCmp = compareCodePoints(a.source, b.source);
     if (srcCmp !== 0) return srcCmp;
-    const tgtCmp = a.target.localeCompare(b.target);
+    const tgtCmp = compareCodePoints(a.target, b.target);
     if (tgtCmp !== 0) return tgtCmp;
-    return a.type.localeCompare(b.type);
+    return compareCodePoints(a.type, b.type);
   });
 
   return {
     version: '0.1.0',
-    generatedAt: new Date().toISOString(),
+    generatedAt: buildTimestamp(),
     nodes,
     edges,
   };

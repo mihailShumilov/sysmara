@@ -31,8 +31,8 @@ capabilities:
 
   - name: update_user_role
     module: identity
-    description: Change a user's role — triggers approval workflow unless performed by super_admin
-    entities: [user, approval_request]
+    description: Apply a role change to a user — gated by the role_change_flow approval workflow unless performed by super_admin
+    entities: [user]
     input:
       - name: user_id
         type: uuid
@@ -44,8 +44,8 @@ capabilities:
         type: string
         required: true
     output:
-      - name: approval_request
-        type: approval_request
+      - name: user
+        type: user
         required: true
     policies:
       - super_admin_full_access
@@ -218,6 +218,10 @@ capabilities:
       - audit_log_entry
 
   - name: escalate_request
+    operation: transition
+    transition:
+      field: status
+      to: escalated
     module: approvals
     description: Escalate a request to a higher authority when current reviewer cannot decide
     entities: [approval_request, approval_step]
@@ -241,7 +245,94 @@ capabilities:
     sideEffects:
       - audit_log_entry
 
+  - name: assign_reviewers
+    module: approvals
+    description: Determine the required reviewers for a request (by type and priority) and create its ordered approval steps
+    entities: [approval_request, approval_step]
+    input:
+      - name: request_id
+        type: uuid
+        required: true
+    output:
+      - name: steps
+        type: list
+        required: true
+    policies:
+      - super_admin_full_access
+      - admin_manage_users
+    invariants:
+      - requester_cannot_approve_own_request
+      - approval_steps_must_be_sequential
+      - deployment_requires_admin_final_approval
+
+  - name: advance_approval_request
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    module: approvals
+    description: After a step is decided, activate the next pending step or finalize the request when no steps remain
+    entities: [approval_request, approval_step]
+    input:
+      - name: request_id
+        type: uuid
+        required: true
+    output:
+      - name: approval_request
+        type: approval_request
+        required: true
+    policies:
+      - super_admin_full_access
+      - reviewer_approve_requests
+    invariants:
+      - approval_steps_must_be_sequential
+
+  - name: notify_reviewers
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    module: approvals
+    description: Notify the reviewers assigned to the currently active approval step
+    entities: [approval_request, approval_step]
+    input:
+      - name: request_id
+        type: uuid
+        required: true
+    output:
+      - name: notified
+        type: integer
+        required: true
+    policies:
+      - super_admin_full_access
+      - admin_manage_users
+    invariants: []
+
   # ── Audit Module ───────────────────────────────────────────────────────
+  - name: record_audit_entry
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    module: audit
+    description: Append an immutable entry to the audit trail
+    entities: [audit_log]
+    input:
+      - name: action
+        type: string
+        required: true
+      - name: resource_type
+        type: string
+        required: true
+      - name: resource_id
+        type: uuid
+        required: true
+      - name: details
+        type: json
+        required: false
+    output:
+      - name: audit_log
+        type: audit_log
+        required: true
+    policies:
+      - super_admin_full_access
+      - audit_log_read_admin_only
+    invariants:
+      - audit_log_immutable
   - name: get_audit_log
     module: audit
     description: Retrieve a single audit log entry by ID
@@ -301,11 +392,14 @@ capabilities:
   - name: export_protected_data
     module: resources
     description: Export data from a protected resource — requires prior approval for confidential/restricted
+    # :id is the protected resource; it is loaded before policies run, so
+    # restricted_data_requires_approval sees its sensitivity.
+    operation: custom
+    route:
+      method: POST
+      path: /protected_resources/:id/export
     entities: [protected_resource, approval_request]
     input:
-      - name: resource_id
-        type: uuid
-        required: true
       - name: format
         type: enum
         required: false
@@ -358,7 +452,13 @@ capabilities:
   - name: trigger_deployment
     module: resources
     description: Trigger a deployment — requires two reviewer approvals plus admin final sign-off
-    entities: [protected_resource, approval_request]
+    # :id is the approved deployment request; it is loaded before policies run,
+    # so deployment_requires_two_approvals sees its approved_step_count.
+    operation: custom
+    route:
+      method: POST
+      path: /approval_requests/:id/deploy
+    entities: [approval_request, protected_resource]
     input:
       - name: resource_id
         type: uuid
@@ -368,9 +468,6 @@ capabilities:
         required: true
       - name: version
         type: string
-        required: true
-      - name: approval_request_id
-        type: uuid
         required: true
     output:
       - name: deployment_id
@@ -387,3 +484,24 @@ capabilities:
       - deactivated_users_cannot_act
     sideEffects:
       - audit_log_entry
+
+  - name: notify_export_ready
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    module: resources
+    description: Send the requester the download link for a completed protected-data export
+    entities: [protected_resource]
+    input:
+      - name: resource_id
+        type: uuid
+        required: true
+      - name: download_url
+        type: string
+        required: true
+    output:
+      - name: notified
+        type: boolean
+        required: true
+    policies:
+      - super_admin_full_access
+    invariants: []

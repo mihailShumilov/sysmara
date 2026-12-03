@@ -6,6 +6,14 @@
  * - `context.input.role === "admin"`
  * - `context.stepOutputs.create_user.id !== null`
  * - `context.input.amount > 1000`
+ * - `!context.input.disabled && context.input.active`
+ *
+ * Negation: `!` is a JavaScript-style unary operator that binds tighter than
+ * comparisons (`!a === b` is `(!a) === b`); the `not` keyword negates the whole
+ * comparison that follows it (`not a === b` is `!(a === b)`).
+ *
+ * Malformed input (trailing tokens, unbalanced parentheses, unterminated
+ * strings) throws an Error rather than being silently accepted.
  */
 
 import type { FlowContext } from './types.js';
@@ -24,6 +32,7 @@ type TokenType =
   | 'and'
   | 'or'
   | 'not'
+  | 'bang'
   | 'lparen'
   | 'rparen';
 
@@ -45,7 +54,7 @@ function tokenize(expr: string): Token[] {
   let i = 0;
 
   while (i < expr.length) {
-    const ch = expr[i]!;
+    const ch = expr.charAt(i);
 
     // Skip whitespace
     if (/\s/.test(ch)) {
@@ -86,20 +95,30 @@ function tokenize(expr: string): Token[] {
           i++;
         }
       }
+      if (i >= expr.length) {
+        throw new Error(`Unterminated string literal in condition: "${expr}"`);
+      }
       i++; // skip closing quote
       tokens.push({ type: 'string', value: str });
       continue;
     }
 
     // Numbers
-    if (/[0-9]/.test(ch) || (ch === '-' && i + 1 < expr.length && /[0-9]/.test(expr[i + 1]!))) {
+    if (/[0-9]/.test(ch) || (ch === '-' && i + 1 < expr.length && /[0-9]/.test(expr.charAt(i + 1)))) {
       let num = ch;
       i++;
-      while (i < expr.length && /[0-9.]/.test(expr[i]!)) {
+      while (i < expr.length && /[0-9.]/.test(expr.charAt(i))) {
         num += expr[i];
         i++;
       }
       tokens.push({ type: 'number', value: num });
+      continue;
+    }
+
+    // Prefix negation: a `!` not followed by `=`
+    if (ch === '!' && expr[i + 1] !== '=') {
+      tokens.push({ type: 'bang', value: '!' });
+      i++;
       continue;
     }
 
@@ -123,7 +142,7 @@ function tokenize(expr: string): Token[] {
     if (/[a-zA-Z_$]/.test(ch)) {
       let ident = ch;
       i++;
-      while (i < expr.length && /[a-zA-Z0-9_$]/.test(expr[i]!)) {
+      while (i < expr.length && /[a-zA-Z0-9_$]/.test(expr.charAt(i))) {
         ident += expr[i];
         i++;
       }
@@ -192,12 +211,12 @@ function resolveProperty(path: string[], context: FlowContext): unknown {
   }
 
   let current: unknown = context;
-  for (let i = 1; i < path.length; i++) {
+  for (const key of path.slice(1)) {
     if (current === null || current === undefined) {
       return undefined;
     }
     if (typeof current === 'object') {
-      current = (current as Record<string, unknown>)[path[i]!];
+      current = (current as Record<string, unknown>)[key];
     } else {
       return undefined;
     }
@@ -221,9 +240,14 @@ class ConditionParser {
    * Parses and evaluates the full expression.
    *
    * @returns The boolean result of the expression
+   * @throws Error if tokens remain after a complete expression
    */
   evaluate(): boolean {
     const result = this.parseOr();
+    const trailing = this.tokens[this.pos];
+    if (trailing) {
+      throw new Error(`Unexpected trailing token: ${trailing.type} "${trailing.value}" at token ${this.pos}`);
+    }
     return Boolean(result);
   }
 
@@ -259,8 +283,9 @@ class ConditionParser {
 
     const left = this.parsePrimary();
 
-    if (this.pos < this.tokens.length && this.tokens[this.pos]?.type === 'operator') {
-      const op = this.tokens[this.pos]!.value;
+    const opToken = this.tokens[this.pos];
+    if (opToken?.type === 'operator') {
+      const op = opToken.value;
       this.pos++;
       const right = this.parsePrimary();
       return this.compare(left, op, right);
@@ -301,12 +326,17 @@ class ConditionParser {
         this.pos++;
         return undefined;
 
+      case 'bang':
+        this.pos++;
+        return !this.parsePrimary();
+
       case 'lparen': {
         this.pos++;
         const result = this.parseOr();
-        if (this.pos < this.tokens.length && this.tokens[this.pos]?.type === 'rparen') {
-          this.pos++;
+        if (this.tokens[this.pos]?.type !== 'rparen') {
+          throw new Error('Missing closing parenthesis');
         }
+        this.pos++;
         return result;
       }
 
@@ -314,15 +344,12 @@ class ConditionParser {
         // Build a dotted property path
         const path: string[] = [token.value];
         this.pos++;
-        while (
-          this.pos < this.tokens.length &&
-          this.tokens[this.pos]?.type === 'dot' &&
-          this.pos + 1 < this.tokens.length &&
-          this.tokens[this.pos + 1]?.type === 'identifier'
-        ) {
-          this.pos++; // skip dot
-          path.push(this.tokens[this.pos]!.value);
-          this.pos++;
+        for (;;) {
+          const dot = this.tokens[this.pos];
+          const segment = this.tokens[this.pos + 1];
+          if (dot?.type !== 'dot' || segment?.type !== 'identifier') break;
+          path.push(segment.value);
+          this.pos += 2; // skip dot and identifier
         }
         return resolveProperty(path, this.context);
       }

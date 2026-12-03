@@ -7,11 +7,14 @@
  * Operations are logged to the operation log for AI-readable audit trails.
  */
 
+import { randomUUID } from 'node:crypto';
 import type { CapabilitySpec, SystemSpecs, EntitySpec } from '../../../types/index.js';
 import { CapabilityQueryBuilder } from './query-builder.js';
+import type { OrderDirection } from './query-builder.js';
 import { OperationLog } from './operation-log.js';
 import type { OperationLogEntry } from './operation-log.js';
 import type { DatabaseDriver } from './driver.js';
+import { NotFoundError } from '../../../runtime/errors.js';
 
 /**
  * A typed repository scoped to a single entity within a capability's boundaries.
@@ -27,6 +30,12 @@ export class SysmaraRepository<T> {
   /** The query builder for generating parameterized SQL. */
   private queryBuilder: CapabilityQueryBuilder;
 
+  /** Capability invariants that apply to this entity, resolved once per repository. */
+  private invariantsChecked: readonly string[];
+
+  /** Boolean-typed columns, whose 1/0 values (SQLite, MySQL) are read back as booleans. */
+  private booleanFields: readonly string[];
+
   /**
    * Creates a new SysmaraRepository.
    *
@@ -35,20 +44,30 @@ export class SysmaraRepository<T> {
    * @param specs - The complete system specifications
    * @param operationLog - The shared operation log for recording operations
    * @param driver - The database driver for executing queries
+   * @param invariantsChecked - Optional precomputed result of
+   *   {@link resolveInvariantsChecked} for this entity and capability
+   * @param queryBuilder - Optional shared query builder (its entity index is
+   *   reused, so creating a repository does not scan the specs)
    */
   constructor(
     private entityName: string,
     private capability: CapabilitySpec,
-    private specs: SystemSpecs,
+    specs: SystemSpecs,
     private operationLog: OperationLog,
     private driver: DatabaseDriver,
+    invariantsChecked?: readonly string[],
+    queryBuilder: CapabilityQueryBuilder = new CapabilityQueryBuilder(specs),
   ) {
-    const found = specs.entities.find((e) => e.name === entityName);
+    const found = queryBuilder.entitySpec(entityName);
     if (!found) {
       throw new Error(`Entity "${entityName}" not found in system specs.`);
     }
     this.entity = found;
-    this.queryBuilder = new CapabilityQueryBuilder(specs);
+    this.booleanFields = found.fields
+      .filter((f) => ['boolean', 'bool'].includes(f.type.toLowerCase()))
+      .map((f) => f.name);
+    this.queryBuilder = queryBuilder;
+    this.invariantsChecked = invariantsChecked ?? resolveInvariantsChecked(specs, capability, entityName);
   }
 
   /**
@@ -62,7 +81,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? null;
+    const result = this.fromRow(qr.rows[0]) ?? null;
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
     return result;
@@ -82,7 +101,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? null;
+    const result = this.fromRow(qr.rows[0]) ?? null;
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
     return result;
@@ -96,7 +115,7 @@ export class SysmaraRepository<T> {
    */
   async findMany(
     filters?: Partial<T>,
-    options?: { limit?: number; offset?: number; orderBy?: string; orderDir?: 'ASC' | 'DESC' },
+    options?: { limit?: number; offset?: number; orderBy?: string; orderDir?: OrderDirection | Lowercase<OrderDirection> },
   ): Promise<T[]> {
     const query = this.queryBuilder.select(this.capability, this.entityName, {
       where: filters as Record<string, unknown> | undefined,
@@ -108,7 +127,7 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const results = qr.rows as T[];
+    const results = qr.rows.map((row) => this.fromRow(row) as T);
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, results.length);
     return results;
@@ -117,19 +136,24 @@ export class SysmaraRepository<T> {
   /**
    * Creates a new entity record.
    *
+   * When the entity's `id` is a `string`/`uuid` field and `data` has none,
+   * the id is generated here with `crypto.randomUUID()` instead of relying on
+   * the column default, so every provider returns the stored row with its id
+   * (MySQL has no `RETURNING` and reports `insertId: 0` for `UUID()` defaults).
+   *
    * @param data - The fields to set on the new record
    * @returns The created record
    */
   async create(data: Partial<T>): Promise<T> {
-    const query = this.queryBuilder.insert(
-      this.capability,
-      this.entityName,
-      data as Record<string, unknown>,
-    );
+    const row: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+    if ((row.id === undefined || row.id === null) && this.generatesId) {
+      row.id = randomUUID();
+    }
+    const query = this.queryBuilder.insert(this.capability, this.entityName, row);
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? data as T;
+    const result = this.fromRow(qr.rows[0] ?? row) as T;
 
     this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
     return result;
@@ -141,6 +165,7 @@ export class SysmaraRepository<T> {
    * @param id - The record ID to update
    * @param data - The fields to update
    * @returns The updated record
+   * @throws NotFoundError (HTTP 404) if no record with the given ID exists
    */
   async update(id: string, data: Partial<T>): Promise<T> {
     const query = this.queryBuilder.update(
@@ -152,9 +177,12 @@ export class SysmaraRepository<T> {
     const start = Date.now();
 
     const qr = await this.driver.query(query.sql, query.params);
-    const result = (qr.rows[0] as T | undefined) ?? { id, ...data } as T;
+    const result = this.fromRow(qr.rows[0]);
 
-    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
+    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, result ? 1 : 0);
+    if (result === undefined) {
+      throw new NotFoundError(`${this.entityName} "${id}" not found`);
+    }
     return result;
   }
 
@@ -162,14 +190,41 @@ export class SysmaraRepository<T> {
    * Deletes an entity record by ID.
    *
    * @param id - The record ID to delete
+   * @throws NotFoundError (HTTP 404) if no record with the given ID exists
    */
   async delete(id: string): Promise<void> {
     const query = this.queryBuilder.delete(this.capability, this.entityName, id);
     const start = Date.now();
 
-    await this.driver.query(query.sql, query.params);
+    const qr = await this.driver.query(query.sql, query.params);
 
-    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, 1);
+    this.logOperation(query.operation, query.affected_fields, query.sql, Date.now() - start, qr.rowCount);
+    if (qr.rowCount === 0) {
+      throw new NotFoundError(`${this.entityName} "${id}" not found`);
+    }
+  }
+
+  /**
+   * Converts a driver row to an entity record: boolean columns stored as
+   * `1`/`0` (SQLite `INTEGER`, MySQL `TINYINT(1)`) become `true`/`false`, so
+   * every provider returns the same values (and policies see booleans).
+   */
+  private fromRow(row: unknown): T | undefined {
+    if (row === undefined || row === null) return undefined;
+    if (this.booleanFields.length === 0 || typeof row !== 'object') return row as T;
+    const record: Record<string, unknown> = { ...(row as Record<string, unknown>) };
+    for (const name of this.booleanFields) {
+      const value = record[name];
+      if (typeof value === 'number' || typeof value === 'bigint') record[name] = Number(value) !== 0;
+    }
+    return record as T;
+  }
+
+  /** Whether {@link create} fills an absent `id` (string/uuid id fields only). */
+  private get generatesId(): boolean {
+    const idField = this.entity.fields.find((f) => f.name === 'id');
+    const type = idField?.type.toLowerCase();
+    return type === 'string' || type === 'uuid';
   }
 
   /**
@@ -197,21 +252,36 @@ export class SysmaraRepository<T> {
     durationMs: number,
     affectedRows: number,
   ): void {
-    // Resolve invariant names from the capability
-    const invariantsChecked = this.capability.invariants.filter((invName) => {
-      const inv = this.specs.invariants.find((i) => i.name === invName);
-      return inv && inv.entity === this.entityName;
-    });
-
     this.operationLog.record({
       capability: this.capability.name,
       entity: this.entityName,
       operation,
-      invariants_checked: invariantsChecked,
+      invariants_checked: [...this.invariantsChecked],
       affected_fields: affectedFields,
       duration_ms: durationMs,
       affected_rows: affectedRows,
       sql_template: sqlTemplate,
     });
   }
+}
+
+/**
+ * Returns the capability's invariant names, in declaration order, whose
+ * invariant spec targets `entityName`. Names without a matching invariant spec
+ * are dropped; when several specs share a name, the first one decides.
+ *
+ * @param specs - The complete system specifications
+ * @param capability - The capability whose invariants are listed
+ * @param entityName - The entity the repository operates on
+ * @returns The invariant names recorded as checked in the operation log
+ */
+export function resolveInvariantsChecked(
+  specs: SystemSpecs,
+  capability: CapabilitySpec,
+  entityName: string,
+): string[] {
+  return capability.invariants.filter((invName) => {
+    const inv = specs.invariants.find((i) => i.name === invName);
+    return inv?.entity === entityName;
+  });
 }

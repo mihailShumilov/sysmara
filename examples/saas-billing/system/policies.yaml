@@ -22,23 +22,30 @@ policies:
       - generate_invoice
       - void_invoice
       - get_invoice
+      - delete_workspace
+      - validate_new_owner
+      - notify_workspace_welcome
+      - notify_ownership_transferred
+      - notify_invoice_issued
+      - process_payment
 
   - name: workspace_owner_manage
-    description: Workspace owners can manage their own workspaces and related billing
+    description: >
+      Workspace owners can manage their own workspace (members and ownership).
+      Only the target workspace row is loaded, so ownership is checked against
+      its own owner_id; owners do not get billing access through this policy
+      because subscriptions and invoices do not carry the owner's id.
     actor: workspace_owner
     effect: allow
     conditions:
       - field: caller.id
         operator: is_owner
-        value: resource.workspace.owner_id
+        value: resource.owner_id
     capabilities:
       - transfer_workspace_owner
+      - validate_new_owner
       - add_workspace_member
-      - create_subscription
-      - cancel_subscription
-      - upgrade_subscription
-      - downgrade_subscription
-      - get_invoice
+      - list_workspace_members
 
   - name: billing_admin_manage_subscriptions
     description: Billing administrators can manage subscriptions and invoices across all workspaces
@@ -56,6 +63,8 @@ policies:
       - generate_invoice
       - void_invoice
       - get_invoice
+      - notify_invoice_issued
+      - process_payment
 
   - name: member_read_only
     description: Regular members can only read data within their workspace
@@ -87,7 +96,7 @@ policies:
     conditions:
       - field: caller.id
         operator: is_owner
-        value: resource.workspace.owner_id
+        value: resource.owner_id
       - field: action
         operator: eq
         value: transfer_workspace_owner

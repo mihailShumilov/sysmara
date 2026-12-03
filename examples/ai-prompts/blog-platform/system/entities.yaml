@@ -12,8 +12,8 @@ entities:
         required: true
         description: Author email address
         constraints:
-          - type: format
-            value: email
+          - type: pattern
+            value: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
             message: Must be a valid email address
       - name: name
         type: string
@@ -204,8 +204,8 @@ entities:
         required: true
         description: Email of the commenter
         constraints:
-          - type: format
-            value: email
+          - type: pattern
+            value: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
             message: Must be a valid email address
       - name: body
         type: text

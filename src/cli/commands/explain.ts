@@ -5,11 +5,11 @@
  * to other specs in the system.
  */
 
-import * as path from 'node:path';
 import * as process from 'node:process';
-import { parseSpecDirectory } from '../../spec/index.js';
 import type { SysmaraConfig, SystemSpecs, CapabilitySpec, InvariantSpec, ModuleSpec } from '../../types/index.js';
 import { header, error, section } from '../format.js';
+import { parseSpecsOrExitListingDiagnostics, printJson } from '../shared.js';
+import { resolveCapability } from '../../model/capability-semantics.js';
 
 /** The spec types that the `explain` command can describe. */
 type ExplainType = 'capability' | 'invariant' | 'module';
@@ -34,6 +34,12 @@ function explainCapability(cap: CapabilitySpec, specs: SystemSpecs): string {
   lines.push(`  Module:       ${cap.module}`);
   lines.push(`  Idempotent:   ${cap.idempotent ?? 'not specified'}`);
   lines.push(`  Side Effects: ${cap.sideEffects?.join(', ') || 'none'}`);
+  const semantics = resolveCapability(cap, specs);
+  lines.push(`  Operation:    ${semantics.operation} (${semantics.origin.operation})`);
+  lines.push(`  Route:        ${semantics.route.method} ${semantics.route.path} (${semantics.origin.route})`);
+  if (semantics.transition) {
+    lines.push(`  Transition:   ${semantics.transition.field} → ${semantics.transition.to} (${semantics.origin.transition})`);
+  }
 
   lines.push(section('Entities'));
   if (cap.entities.length > 0) {
@@ -113,6 +119,7 @@ function explainCapability(cap: CapabilitySpec, specs: SystemSpecs): string {
  */
 function explainCapabilityJSON(cap: CapabilitySpec, specs: SystemSpecs): Record<string, unknown> {
   const ownerModule = specs.modules.find((m) => m.name === cap.module);
+  const semantics = resolveCapability(cap, specs);
   return {
     name: cap.name,
     description: cap.description,
@@ -131,6 +138,11 @@ function explainCapabilityJSON(cap: CapabilitySpec, specs: SystemSpecs): Record<
       return { name: inv, description: invariant?.description ?? null, severity: invariant?.severity ?? null };
     }),
     ownerModule: ownerModule ? { name: ownerModule.name, owner: ownerModule.owner ?? null } : null,
+    operation: semantics.operation,
+    route: semantics.route,
+    transition: semantics.transition ?? null,
+    // Per field: { operation, route, transition }, each 'spec' or 'inferred'
+    semanticsOrigin: semantics.origin,
   };
 }
 
@@ -296,20 +308,7 @@ export async function commandExplain(
     process.exit(1);
   }
 
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-
-  if (!result.specs) {
-    console.error(error('Failed to parse specs.'));
-    if (result.diagnostics.length > 0) {
-      for (const d of result.diagnostics) {
-        console.log(`  [${d.severity.toUpperCase()}] ${d.message}`);
-      }
-    }
-    process.exit(1);
-  }
-
-  const specs = result.specs;
+  const specs = await parseSpecsOrExitListingDiagnostics(cwd, config);
   const explainType = type as ExplainType;
 
   switch (explainType) {
@@ -321,7 +320,7 @@ export async function commandExplain(
         process.exit(1);
       }
       if (jsonMode) {
-        console.log(JSON.stringify(explainCapabilityJSON(cap, specs), null, 2));
+        printJson(explainCapabilityJSON(cap, specs));
       } else {
         console.log(explainCapability(cap, specs));
       }
@@ -335,7 +334,7 @@ export async function commandExplain(
         process.exit(1);
       }
       if (jsonMode) {
-        console.log(JSON.stringify(explainInvariantJSON(inv, specs), null, 2));
+        printJson(explainInvariantJSON(inv, specs));
       } else {
         console.log(explainInvariant(inv, specs));
       }
@@ -349,7 +348,7 @@ export async function commandExplain(
         process.exit(1);
       }
       if (jsonMode) {
-        console.log(JSON.stringify(explainModuleJSON(mod, specs), null, 2));
+        printJson(explainModuleJSON(mod, specs));
       } else {
         console.log(explainModule(mod, specs));
       }

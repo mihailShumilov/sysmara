@@ -23,6 +23,8 @@ Generating database schemas, migrations, and repository code from entity specs. 
 ### API Client Generation
 Generating typed API clients from capability/route specs. Deferred until runtime stabilizes.
 
+*Update (0.9.0): unblocked, not yet implemented.* Every capability now resolves to one route, operation and input/output contract (ADR-009), available as data from `buildWiring` and the generated `app/generated/wiring/` route table (ADR-010). Route collisions are an error (AX701). A client generator should consume the wiring, not re-derive routes.
+
 ### Flow Execution Engine
 Actually executing multi-step flows with compensation and retry logic. v0.1 only models flows as specs.
 

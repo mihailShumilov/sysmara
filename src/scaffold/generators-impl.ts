@@ -13,64 +13,12 @@ import type {
   ModuleSpec,
   SystemSpecs,
 } from '../types/index.js';
-import { toPascalCase, toCamelCase, mapFieldType } from './type-utils.js';
-
-/**
- * Infers the CRUD operation type from a capability name.
- */
-type OperationType = 'create' | 'read' | 'update' | 'delete' | 'list' | 'status_transition' | 'associate' | 'dissociate';
-
-function inferOperation(name: string): OperationType {
-  const n = name.toLowerCase();
-  if (n.startsWith('create_') || n.startsWith('add_') || n.startsWith('register_')) return 'create';
-  if (n.startsWith('list_') || n.startsWith('get_all_') || n.startsWith('search_')) return 'list';
-  if (n.startsWith('update_') || n.startsWith('edit_') || n.startsWith('modify_')) return 'update';
-  if (n.startsWith('delete_') || n.startsWith('remove_') || n.startsWith('deactivate_')) return 'delete';
-  if (n.startsWith('get_') || n.startsWith('find_') || n.startsWith('fetch_')) return 'read';
-
-  // Status transition operations
-  if (n.startsWith('publish_') || n.startsWith('archive_') || n.startsWith('activate_')
-    || n.startsWith('suspend_') || n.startsWith('close_') || n.startsWith('reopen_')
-    || n.startsWith('approve_') || n.startsWith('reject_') || n.startsWith('cancel_')
-    || n.startsWith('complete_') || n.startsWith('assign_')
-    || n.startsWith('submit_') || n.startsWith('moderate_') || n.startsWith('flag_')
-    || n.startsWith('unflag_') || n.startsWith('verify_') || n.startsWith('block_')
-    || n.startsWith('unblock_')) return 'status_transition';
-
-  // Association operations (tag_post, untag_post, add_member, etc.)
-  if (n.startsWith('tag_') || n.startsWith('link_') || n.startsWith('invite_')) return 'associate';
-  if (n.startsWith('untag_') || n.startsWith('unlink_') || n.startsWith('kick_')) return 'dissociate';
-
-  return 'read';
-}
-
-/**
- * Infers the target status from a capability name for status transition operations.
- * E.g., publish_post → 'published', archive_post → 'archived', submit_post_for_review → 'in_review'
- */
-function inferTargetStatus(name: string): string {
-  const n = name.toLowerCase();
-  if (n.startsWith('publish_')) return 'published';
-  if (n.startsWith('archive_')) return 'archived';
-  if (n.startsWith('activate_')) return 'active';
-  if (n.startsWith('suspend_')) return 'suspended';
-  if (n.startsWith('close_')) return 'closed';
-  if (n.startsWith('reopen_')) return 'open';
-  if (n.startsWith('approve_')) return 'approved';
-  if (n.startsWith('reject_')) return 'rejected';
-  if (n.startsWith('cancel_')) return 'cancelled';
-  if (n.startsWith('complete_')) return 'completed';
-  if (n.startsWith('flag_')) return 'flagged';
-  if (n.startsWith('unflag_')) return 'approved';
-  if (n.startsWith('verify_')) return 'verified';
-  if (n.startsWith('block_')) return 'blocked';
-  if (n.startsWith('unblock_')) return 'active';
-  if (n.includes('_for_review')) return 'in_review';
-  if (n.startsWith('submit_')) return 'submitted';
-  if (n.startsWith('moderate_')) return 'moderated';
-  if (n.startsWith('assign_')) return 'assigned';
-  return 'updated';
-}
+import { mapFieldType, renderFieldLines } from './type-utils.js';
+import { toPascalCase, toCamelCase, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../shared/naming.js';
+import { indexEntities, resolveCapability } from '../model/capability-semantics.js';
+import type { EntityIndex } from '../model/capability-semantics.js';
+import { OPERATION_EMITTERS } from './capability-operations.js';
+import { tsLineCommentText } from '../shared/ts-literal.js';
 
 /**
  * Generates an entity file with full type-checked validation logic.
@@ -78,51 +26,46 @@ function inferTargetStatus(name: string): string {
 export function generateEntityImpl(entity: EntitySpec): string {
   const pascal = toPascalCase(entity.name);
 
-  const fieldLines = entity.fields
-    .map((f) => {
-      const optional = f.required ? '' : '?';
-      const tsType = mapFieldType(f.type);
-      const desc = f.description ? `  /** ${f.description} */\n` : '';
-      return `${desc}  ${f.name}${optional}: ${tsType};`;
-    })
-    .join('\n');
+  const fieldLines = renderFieldLines(entity.fields);
 
   // Generate detailed validation with type checks
   const validationLines = entity.fields
     .map((f) => {
       const tsType = mapFieldType(f.type);
+      const acc = tsPropertyAccess('obj', f.name);
       const checks: string[] = [];
       if (f.required) {
-        checks.push(`  if (obj.${f.name} === undefined || obj.${f.name} === null) return false;`);
+        checks.push(`  if (${acc} === undefined || ${acc} === null) return false;`);
       }
       if (tsType === 'string' && f.required) {
-        checks.push(`  if (typeof obj.${f.name} !== 'string') return false;`);
+        checks.push(`  if (typeof ${acc} !== 'string') return false;`);
       } else if (tsType === 'number' && f.required) {
-        checks.push(`  if (typeof obj.${f.name} !== 'number') return false;`);
+        checks.push(`  if (typeof ${acc} !== 'number') return false;`);
       } else if (tsType === 'boolean' && f.required) {
-        checks.push(`  if (typeof obj.${f.name} !== 'boolean') return false;`);
+        checks.push(`  if (typeof ${acc} !== 'boolean') return false;`);
       }
       // Constraint-based checks
       if (f.constraints) {
         for (const c of f.constraints) {
           if (c.type === 'enum' && Array.isArray(c.value)) {
-            const vals = (c.value as string[]).map((v) => `'${v}'`).join(', ');
-            checks.push(`  if (obj.${f.name} !== undefined && ![${vals}].includes(obj.${f.name} as string)) return false;`);
+            const vals = c.value.map((v) => tsStringLiteral(String(v))).join(', ');
+            checks.push(`  if (${acc} !== undefined && ![${vals}].includes(${acc} as string)) return false;`);
           }
           if (c.type === 'minLength' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'string' && obj.${f.name}.length < ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'string' && ${acc}.length < ${c.value}) return false;`);
           }
           if (c.type === 'maxLength' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'string' && obj.${f.name}.length > ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'string' && ${acc}.length > ${c.value}) return false;`);
           }
           if (c.type === 'min' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'number' && obj.${f.name} < ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'number' && ${acc} < ${c.value}) return false;`);
           }
           if (c.type === 'max' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'number' && obj.${f.name} > ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'number' && ${acc} > ${c.value}) return false;`);
           }
           if (c.type === 'pattern' && typeof c.value === 'string') {
-            checks.push(`  if (typeof obj.${f.name} === 'string' && !/${c.value}/.test(obj.${f.name})) return false;`);
+            // A RegExp constructed from a string literal: a '/' (or quote) in the pattern cannot end it early
+            checks.push(`  if (typeof ${acc} === 'string' && !new RegExp(${tsStringLiteral(c.value)}).test(${acc})) return false;`);
           }
         }
       }
@@ -138,8 +81,8 @@ export function generateEntityImpl(entity: EntitySpec): string {
 // ============================================================
 
 /**
- * ${entity.description}
- * Module: ${entity.module}
+ * ${tsCommentText(entity.description)}
+ * Module: ${tsCommentText(entity.module)}
  */
 export interface ${pascal} {
 ${fieldLines}
@@ -159,157 +102,95 @@ ${validationLines}
 }
 
 /**
+ * Name indexes shared by every file of one `scaffoldSpecs` run, so scaffolding
+ * stays linear in the spec size.
+ *
+ * @property capabilities - Capabilities by name (the last declaration wins).
+ * @property entities - Entities by name, for capability resolution.
+ */
+export interface ScaffoldIndex {
+  capabilities: ReadonlyMap<string, CapabilitySpec>;
+  entities: EntityIndex;
+}
+
+/**
+ * Builds the {@link ScaffoldIndex} of a system.
+ *
+ * @param specs - The system specs.
+ * @returns The name indexes.
+ */
+export function indexScaffold(specs: Pick<SystemSpecs, 'capabilities' | 'entities'>): ScaffoldIndex {
+  return {
+    capabilities: new Map(specs.capabilities.map((c) => [c.name, c])),
+    entities: indexEntities(specs),
+  };
+}
+
+/** Import path (from `app/capabilities/` or `app/services/`) of a capability's generated wiring. */
+function wiringImportPath(capability: string): string {
+  return `../generated/wiring/capabilities/${capability}.js`;
+}
+
+/**
  * Generates a capability handler with real CRUD logic using SysMARA ORM.
+ *
+ * The handler holds no spec data: it imports the capability's generated
+ * wiring (`app/generated/wiring/capabilities/<name>.ts`, rewritten on every
+ * build) and passes `wiring.policies`, `wiring.createPlan`, … to the runtime
+ * helpers `sysmara start` uses. Editing policies, inputs, outputs or routes in
+ * the specs therefore changes this handler's behaviour on the next build
+ * without touching the file. Only the operation decides the body's shape.
  */
 export function generateCapabilityImpl(
   capability: CapabilitySpec,
-  _specs: SystemSpecs,
+  specs: SystemSpecs,
+  index: ScaffoldIndex = indexScaffold(specs),
 ): string {
   const pascal = toPascalCase(capability.name);
-  const op = inferOperation(capability.name);
-  const primaryEntity = capability.entities[0] ?? 'unknown';
-  const entityPascal = toPascalCase(primaryEntity);
+  const resolved = resolveCapability(capability, specs, index.entities);
+  // Custom capabilities have no generic behaviour: the emitter scaffolds a 501 TODO stub.
+  const op = resolved.operation;
+  // Associations target their owning entity (tag_post → post) and write rows of
+  // their link entity (post_tag), as resolved by resolveCapability.
+  const primaryEntity = resolved.association?.owner ?? capability.entities[0];
+  const linkEntity = resolved.association?.link ?? primaryEntity;
+  const usesAssociation = op === 'associate' || op === 'dissociate';
+  const recordType = (entity: string | undefined): string =>
+    entity === undefined ? 'Record<string, unknown>' : toPascalCase(entity);
+  const entityType = recordType(primaryEntity);
+  const linkType = recordType(linkEntity);
 
-  // Import entity for typing
-  const entityImport = capability.entities.length > 0
-    ? `import type { ${entityPascal} } from '../entities/${primaryEntity}.js';\n`
+  // Import every entity type the handler body references
+  const typedEntities = primaryEntity === undefined
+    ? []
+    : [...new Set(usesAssociation && linkEntity !== undefined ? [primaryEntity, linkEntity] : [primaryEntity])];
+  const entityImport = typedEntities
+    .map((e) => `import type { ${toPascalCase(e)} } from ${tsStringLiteral(`../entities/${e}.js`)};\n`)
+    .join('');
+
+  // Operation-specific body (see ./capability-operations)
+  const emitter = OPERATION_EMITTERS[op];
+  const body = emitter.body({ capabilityName: tsLineCommentText(capability.name), pascal, entityType, linkType });
+  // Writes check wiring.invariants by name through the generated registry, so an
+  // invariant added to the capability later is enforced without editing this file
+  const invariantImport = emitter.checksInvariants === true
+    ? "import { checkInvariants } from '../generated/invariants-index.js';\n"
     : '';
-
-  // Import policy enforcers
-  const policyImports = capability.policies
-    .map((p) => `import { enforce${toPascalCase(p)} } from '../policies/${p}.js';`)
-    .join('\n');
-
-  // Import invariant validators
-  const invariantImports = capability.invariants
-    .map((i) => `import { validate${toPascalCase(i)} } from '../invariants/${i}.js';`)
-    .join('\n');
-
-  const allImports = [entityImport, policyImports, invariantImports].filter(Boolean).join('\n');
-
-  // Policy enforcement code — throws ForbiddenError (HTTP 403) on violation
-  const policyCode = capability.policies.length > 0
-    ? capability.policies
-        .map((p) => `  if (!enforce${toPascalCase(p)}(ctx.actor)) {\n    throw new ForbiddenError('Policy violation: ${p}');\n  }`)
-        .join('\n') + '\n\n'
-    : '';
-
-  // Track whether we need ForbiddenError import
-  const needsForbiddenImport = capability.policies.length > 0;
-
-  // Invariant validation code (for create/update)
-  const invariantCode = (op === 'create' || op === 'update') && capability.invariants.length > 0
-    ? '\n' + capability.invariants
-        .map((i) => `  const ${toCamelCase(i)}Violation = validate${toPascalCase(i)}(result as unknown as ${entityPascal});\n  if (${toCamelCase(i)}Violation) {\n    throw new Error(\`Invariant violation: \${${toCamelCase(i)}Violation.message}\`);\n  }`)
-        .join('\n') + '\n'
-    : '';
-
-  // Generate operation-specific body
-  let body: string;
-
-  switch (op) {
-    case 'create':
-      body = `${policyCode}  // Create ${primaryEntity} using ORM repository
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const result = await repo.create(input as unknown as Partial<${entityPascal}>);
-${invariantCode}
-  return result as unknown as ${pascal}Output;`;
-      break;
-    case 'read':
-      body = `${policyCode}  // Find ${primaryEntity} by ID
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const result = await repo.findById((input as Record<string, unknown>).id as string);
-  if (!result) {
-    throw new Error('${entityPascal} not found');
-  }
-
-  return result as unknown as ${pascal}Output;`;
-      break;
-    case 'list':
-      body = `${policyCode}  // List ${primaryEntity} records (use query params for GET requests)
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
-  const filters = filterParams as unknown as Partial<${entityPascal}>;
-  const hasFilters = Object.keys(filters).length > 0;
-  const limit = limitStr ? parseInt(limitStr, 10) : 50;
-  const offset = offsetStr ? parseInt(offsetStr, 10) : 0;
-  const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
-
-  return { items: results, count: results.length, limit, offset } as unknown as ${pascal}Output;`;
-      break;
-    case 'update':
-      body = `${policyCode}  // Update ${primaryEntity}
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const { id, ...data } = input as Record<string, unknown>;
-  const result = await repo.update(id as string, data as Partial<${entityPascal}>);
-${invariantCode}
-  return result as unknown as ${pascal}Output;`;
-      break;
-    case 'delete':
-      body = `${policyCode}  // Delete ${primaryEntity}
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  await repo.delete((input as Record<string, unknown>).id as string);
-
-  return { success: true } as unknown as ${pascal}Output;`;
-      break;
-    case 'status_transition': {
-      const targetStatus = inferTargetStatus(capability.name);
-      body = `${policyCode}  // Status transition: set ${primaryEntity}.status to '${targetStatus}'
-  const repo = orm.repository<${entityPascal}>('${primaryEntity}', '${capability.name}');
-  const id = (input as Record<string, unknown>).id as string ?? ctx.params.id;
-  const existing = await repo.findById(id);
-  if (!existing) {
-    throw new NotFoundError('${entityPascal} not found');
-  }
-
-  const result = await repo.update(id, { status: '${targetStatus}' } as unknown as Partial<${entityPascal}>);
-${invariantCode}
-  return result as unknown as ${pascal}Output;`;
-      break;
-    }
-    case 'associate': {
-      // For operations like tag_post — create an association record
-      const associationEntity = (capability.entities.length > 1 ? capability.entities[1] : capability.entities[0]) ?? primaryEntity;
-      const assocPascal = toPascalCase(associationEntity);
-      body = `${policyCode}  // Create association record in ${associationEntity}
-  const repo = orm.repository<${assocPascal}>('${associationEntity}', '${capability.name}');
-  const result = await repo.create(input as unknown as Partial<${assocPascal}>);
-
-  return result as unknown as ${pascal}Output;`;
-      break;
-    }
-    case 'dissociate': {
-      const associationEntity = (capability.entities.length > 1 ? capability.entities[1] : capability.entities[0]) ?? primaryEntity;
-      const assocPascal = toPascalCase(associationEntity);
-      body = `${policyCode}  // Remove association record from ${associationEntity}
-  const repo = orm.repository<${assocPascal}>('${associationEntity}', '${capability.name}');
-  const id = (input as Record<string, unknown>).id as string ?? ctx.params.id;
-  await repo.delete(id);
-
-  return { success: true } as unknown as ${pascal}Output;`;
-      break;
-    }
-  }
-
-  // Build core framework imports
-  const coreImports = ['SysmaraORM'];
-  const coreTypeImports = ['HandlerContext'];
-  if (needsForbiddenImport) {
-    coreImports.push('ForbiddenError');
-  }
-  if (op === 'status_transition') {
-    coreImports.push('NotFoundError');
-  }
+  const allImports = `${invariantImport}${entityImport}`.trimEnd();
+  const coreImports = ['SysmaraORM', ...emitter.imports];
 
   return `// ============================================================
-// SCAFFOLD: capability:${capability.name}
+// SCAFFOLD: capability:${tsLineCommentText(capability.name)}
 // Edit Zone: editable — generated once, safe to modify
 // Source: system/capabilities.yaml
+// Spec data (route, policies, plans, defaults, outputs) is read from the
+// generated wiring, which every \`sysmara build\` rewrites from the specs.
 // ============================================================
 
-import type { ${coreTypeImports.join(', ')} } from '@sysmara/core';
+import type { HandlerContext } from '@sysmara/core';
 import { ${coreImports.join(', ')} } from '@sysmara/core';
-import type { ${pascal}Input, ${pascal}Output } from '../generated/routes/${capability.name}.js';
+import type { ${pascal}Input, ${pascal}Output } from ${tsStringLiteral(`../generated/routes/${capability.name}.js`)};
+import { wiring } from ${tsStringLiteral(wiringImportPath(capability.name))};
 ${allImports}
 
 // Initialize ORM (in production, share a single instance across handlers)
@@ -323,18 +204,15 @@ function getOrm(ctx: HandlerContext): SysmaraORM {
   return orm;
 }
 
-/** Set the shared ORM instance (call once at app startup). */
+/** Set the shared ORM instance (called once at startup by registerCapabilities). */
 export function setOrm(instance: SysmaraORM): void {
   orm = instance;
 }
 
 /**
- * ${capability.description}
+ * ${tsCommentText(capability.description)}
  *
- * Module: ${capability.module}
- * Entities: ${capability.entities.join(', ') || 'none'}
- * Policies: ${capability.policies.join(', ') || 'none'}
- * Invariants: ${capability.invariants.join(', ') || 'none'}
+ * Module: ${tsCommentText(capability.module)}
  */
 export async function handle${pascal}(ctx: HandlerContext): Promise<${pascal}Output> {
   const input = ctx.body as ${pascal}Input;
@@ -346,72 +224,53 @@ ${body}
 }
 
 /**
- * Generates a policy enforcer with real condition logic.
+ * Name of the `PolicySpec` constant a generated policy file exports
+ * (`author_only` → `authorOnlyPolicy`, `admin_policy` → `adminPolicy`).
+ */
+export function policySpecConstName(policyName: string): string {
+  const camel = toCamelCase(policyName);
+  return camel.endsWith('Policy') ? camel : `${camel}Policy`;
+}
+
+/**
+ * Generates a policy module: the policy spec — read from the generated policy
+ * table, so YAML edits take effect on the next build — and an editable
+ * enforcement hook for custom code.
+ *
+ * Evaluation is delegated to the runtime (`policyPermits` from
+ * `@sysmara/core`), the same code `sysmara start` uses. Capability handlers
+ * enforce `wiring.policies` themselves; this hook is for application code that
+ * wants to ask the same question.
  */
 export function generatePolicyImpl(policy: PolicySpec): string {
   const pascal = toPascalCase(policy.name);
-
-  // Generate actual condition checks
-  const conditionChecks = policy.conditions.map((c) => {
-    const fieldParts = c.field.split('.');
-
-    // Map accessor to actual code — handle 'actor.role', 'actor.id' etc.
-    const valueAccessor = fieldParts.length > 1
-      ? `actor.${fieldParts.slice(1).join('.')}`
-      : `actor.attributes.${c.field}`;
-
-    // Handle roles specially
-    const isRoleCheck = fieldParts[1] === 'role' || fieldParts[1] === 'roles';
-
-    switch (c.operator) {
-      case 'eq':
-        return `  if (${valueAccessor} !== ${JSON.stringify(c.value)}) return false;`;
-      case 'neq':
-        return `  if (${valueAccessor} === ${JSON.stringify(c.value)}) return false;`;
-      case 'in': {
-        const vals = Array.isArray(c.value) ? c.value : [c.value];
-        if (isRoleCheck) {
-          return `  if (!actor.roles.some(r => ${JSON.stringify(vals)}.includes(r))) return false;`;
-        }
-        return `  if (!${JSON.stringify(vals)}.includes(${valueAccessor} as string)) return false;`;
-      }
-      case 'not_in': {
-        const vals = Array.isArray(c.value) ? c.value : [c.value];
-        return `  if (${JSON.stringify(vals)}.includes(${valueAccessor} as string)) return false;`;
-      }
-      case 'exists':
-        return `  if (${valueAccessor} === undefined || ${valueAccessor} === null) return false;`;
-      case 'has_role': {
-        const role = Array.isArray(c.value) ? c.value[0] : c.value;
-        return `  if (!actor.roles.includes(${JSON.stringify(role)})) return false;`;
-      }
-      case 'is_owner':
-        return `  // is_owner check — compare actor.id with resource owner\n  if (actor.id !== (actor.attributes.resourceOwnerId as string)) return false;`;
-      default:
-        return `  // Unknown operator: ${c.operator}`;
-    }
-  }).join('\n');
-
-  const effectReturn = policy.effect === 'allow' ? 'true' : 'false';
+  const constName = policySpecConstName(policy.name);
 
   return `// ============================================================
-// SCAFFOLD: policy:${policy.name}
+// SCAFFOLD: policy:${tsLineCommentText(policy.name)}
 // Edit Zone: editable — generated once, safe to modify
 // Source: system/policies.yaml
+// The policy itself is read from the generated policy table: edit the YAML,
+// not this file, to change who is allowed.
 // ============================================================
 
-import type { ActorContext } from '@sysmara/core';
+import type { ActorContext, PolicyEvaluationContext, PolicySpec } from '@sysmara/core';
+import { policyPermits } from '@sysmara/core';
+import { policySpec } from '../generated/wiring/policies.js';
 
 /**
- * ${policy.description}
+ * ${tsCommentText(policy.description)}
  *
- * Actor: ${policy.actor}
- * Effect: ${policy.effect}
- * Capabilities: ${policy.capabilities.join(', ')}
+ * As currently declared in the specs (a deny-all policy once it is removed from them).
  */
-export function enforce${pascal}(actor: ActorContext): boolean {
-${conditionChecks || '  // No conditions — check actor identity'}
-  return ${effectReturn};
+export const ${constName}: PolicySpec = policySpec(${tsStringLiteral(policy.name)});
+
+/**
+ * Whether ${tsCommentText(policy.name)} lets the actor through on its own: an allow policy
+ * when every condition holds, a deny policy unless every condition holds.
+ */
+export function enforce${pascal}(actor: ActorContext, context: PolicyEvaluationContext = {}): boolean {
+  return policyPermits(${constName}, actor, context);
 }
 `;
 }
@@ -427,6 +286,12 @@ export function generateInvariantImpl(invariant: InvariantSpec): string {
   const name = invariant.name.toLowerCase();
   const rule = invariant.rule.toLowerCase();
   let checkLogic: string;
+  // Every spec string is escaped: names and descriptions may contain quotes or comment terminators
+  const violation = `    return {
+      invariant: ${tsStringLiteral(invariant.name)},
+      message: ${tsStringLiteral(invariant.description)},
+      severity: ${tsStringLiteral(invariant.severity)},
+    };`;
 
   if (name.includes('unique') || rule.includes('unique') || rule.includes('no two')) {
     // Uniqueness — can't validate in isolation, return null (DB constraint handles it)
@@ -440,13 +305,9 @@ export function generateInvariantImpl(invariant: InvariantSpec): string {
       .replace('_must_not_be_empty', '')
       .replace('_not_empty', '')
       .replace(invariant.entity + '_', '');
-    checkLogic = `  const value = (entity as Record<string, unknown>).${fieldGuess};
+    checkLogic = `  const value = ${tsPropertyAccess('(entity as Record<string, unknown>)', fieldGuess)};
   if (value === undefined || value === null || value === '') {
-    return {
-      invariant: '${invariant.name}',
-      message: '${invariant.description}',
-      severity: '${invariant.severity}',
-    };
+${violation}
   }
   return null;`;
   } else if (rule.includes('must be') && rule.includes('member')) {
@@ -455,36 +316,34 @@ export function generateInvariantImpl(invariant: InvariantSpec): string {
   return null;`;
   } else if (rule.includes('positive') || rule.includes('greater than')) {
     const fieldGuess = name.replace(invariant.entity + '_', '').replace('_must_be_positive', '');
-    checkLogic = `  const value = (entity as Record<string, unknown>).${fieldGuess || 'amount'} as number;
+    checkLogic = `  const value = ${tsPropertyAccess('(entity as Record<string, unknown>)', fieldGuess || 'amount')} as number;
   if (typeof value === 'number' && value <= 0) {
-    return {
-      invariant: '${invariant.name}',
-      message: '${invariant.description}',
-      severity: '${invariant.severity}',
-    };
+${violation}
   }
   return null;`;
   } else {
     // Generic fallback — validate based on rule text
-    checkLogic = `  // Rule: "${invariant.rule}"
+    checkLogic = `  // Rule: "${tsLineCommentText(invariant.rule)}"
   // Auto-implementation not available for this rule pattern.
   // Implement your validation logic here.
   return null;`;
   }
 
   return `// ============================================================
-// SCAFFOLD: invariant:${invariant.name}
+// SCAFFOLD: invariant:${tsLineCommentText(invariant.name)}
 // Edit Zone: editable — generated once, safe to modify
 // Source: system/invariants.yaml
+// Checked by name before writes: app/generated/invariants-index.ts registers
+// validate${pascal}, and handlers call checkInvariants(wiring.invariants, record).
 // ============================================================
 
-import type { ${entityPascal} } from '../entities/${invariant.entity}.js';
+import type { ${entityPascal} } from ${tsStringLiteral(`../entities/${invariant.entity}.js`)};
 
 /**
- * ${invariant.description}
+ * ${tsCommentText(invariant.description)}
  *
- * Entity: ${invariant.entity}
- * Rule: ${invariant.rule}
+ * Entity: ${tsCommentText(invariant.entity)}
+ * Rule: ${tsCommentText(invariant.rule)}
  * Severity: ${invariant.severity}
  * Enforcement: ${invariant.enforcement}
  */
@@ -495,7 +354,7 @@ export interface InvariantViolation {
 }
 
 /**
- * Validates the ${invariant.name} invariant.
+ * Validates the ${tsCommentText(invariant.name)} invariant.
  * Returns null if valid, or a violation describing the breach.
  */
 export function validate${pascal}(entity: ${entityPascal}): InvariantViolation | null {
@@ -504,61 +363,131 @@ ${checkLogic}
 `;
 }
 
+/** Code that reads a required string `id` from a service method's input (400 otherwise). */
+/** Checks `changes` applied to the stored record against the invariants (loads it only when there are some). */
+function serviceStoredCheck(w: string): string {
+  return `    if (${w}.invariants.length > 0) checkInvariants(${w}.invariants, { ...(await repo.findById(id)), ...changes });`;
+}
+
+const SERVICE_ID_CODE = `    const id = (input as Record<string, unknown> | null | undefined)?.id;
+    if (typeof id !== 'string' || id === '') {
+      throw new ValidationError('Missing required field: id', { field: 'id' });
+    }`;
+
 /**
  * Generates a service class with real method implementations using ORM.
+ *
+ * Methods apply the same wiring as the capability handlers — declared inputs
+ * only, type-checked, required inputs and create defaults — read from each
+ * capability's generated wiring, so spec edits reach services on the next
+ * build too. Services are a trusted, programmatic layer: they enforce no
+ * policies (call the capability handlers, or `enforcePolicies`, for that).
  */
 export function generateServiceImpl(
   mod: ModuleSpec,
   specs: SystemSpecs,
+  index: ScaffoldIndex = indexScaffold(specs),
 ): string {
   const pascal = toPascalCase(mod.name);
-  const capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
+  const capabilityMap = index.capabilities;
+  const imports = new Set<string>(['SysmaraORM']);
+  const wiringImports: string[] = [];
+  let checksInvariants = false;
 
   const methodImpls = mod.capabilities
     .map((capName) => {
       const cap = capabilityMap.get(capName);
       const camel = toCamelCase(capName);
-      const desc = cap ? cap.description : capName;
-      const op = inferOperation(capName);
-      const primaryEntity = cap?.entities[0] ?? 'unknown';
+      const needs = (...names: string[]): void => {
+        for (const name of names) imports.add(name);
+      };
+      if (cap === undefined) {
+        // A module listing an undeclared capability has no wiring (diagnostics report the dangling name)
+        needs('NotImplementedError');
+        return `
+  /**
+   * ${tsCommentText(capName)} (not declared in the specs)
+   */
+  async ${camel}(input: unknown): Promise<unknown> {
+    void input;
+    throw new NotImplementedError(${tsStringLiteral(capName)});
+  }`;
+      }
+      const w = `${camel}Wiring`;
+      wiringImports.push(`import { wiring as ${w} } from ${tsStringLiteral(wiringImportPath(capName))};`);
+      const op = resolveCapability(cap, specs, index.entities).operation;
+      const repo = (entity: 'entity' | 'linkEntity'): string =>
+        `    const repo = this.orm.repository<Record<string, unknown>>(${w}.${entity}, ${w}.capability);`;
 
       let body: string;
       switch (op) {
         case 'create':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.create(input as Partial<Record<string, unknown>>);`;
+          needs('pickWritableInput', 'validateRequiredInputs');
+          checksInvariants = true;
+          body = `    validateRequiredInputs(${w}.requiredInputs, input);
+    const data = { ...${w}.createDefaults, ...pickWritableInput(input, ${w}.createPlan) };
+    checkInvariants(${w}.invariants, data);
+${repo('entity')}
+    return repo.create(data);`;
           break;
         case 'read':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.findById((input as Record<string, string>).id);`;
+          needs('ValidationError');
+          body = `${SERVICE_ID_CODE}\n${repo('entity')}\n    return repo.findById(id);`;
           break;
         case 'list':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.findMany(input as Partial<Record<string, unknown>>);`;
+          needs('pickWritableInput');
+          body = `${repo('entity')}
+    // Only the capability's declared inputs filter (type-checked, as in the list handler)
+    const { entity, filterable, types } = ${w}.listPlan;
+    return repo.findMany(pickWritableInput(input, { entity, writable: filterable, known: filterable, types }));`;
           break;
         case 'update':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    const { id, ...data } = input as Record<string, unknown>;\n    return repo.update(id as string, data);`;
+          needs('ValidationError', 'pickWritableInput');
+          checksInvariants = true;
+          body = `${SERVICE_ID_CODE}
+    const { id: _id, ...data } = input as Record<string, unknown>;
+${repo('entity')}
+    const changes = pickWritableInput(data, ${w}.updatePlan);
+${serviceStoredCheck(w)}
+    return repo.update(id, changes);`;
           break;
         case 'delete':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
+        case 'dissociate':
+          needs('ValidationError');
+          body = `${SERVICE_ID_CODE}\n${repo(op === 'delete' ? 'entity' : 'linkEntity')}\n    return repo.delete(id);`;
           break;
-        case 'status_transition': {
-          const targetStatus = inferTargetStatus(capName);
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    const id = (input as Record<string, string>).id;\n    return repo.update(id, { status: '${targetStatus}' });`;
+        case 'transition':
+          needs('ValidationError', 'transitionUpdate');
+          checksInvariants = true;
+          body = `${SERVICE_ID_CODE}
+${repo('entity')}
+    const changes = transitionUpdate(${w});
+${serviceStoredCheck(w)}
+    return repo.update(id, changes);`;
           break;
-        }
-        case 'associate': {
-          const assocEntity = cap?.entities[1] ?? primaryEntity;
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${assocEntity}', '${capName}');\n    return repo.create(input as Partial<Record<string, unknown>>);`;
+        case 'associate':
+          // Same rule as the handler, on the link entity; the owner key comes from input.<owner>_id
+          needs('pickAssociationInput');
+          checksInvariants = true;
+          body = `    const plan = ${w}.associationPlan;
+    const ownerId = plan.ownerKey === null ? undefined : (input as Record<string, unknown> | null | undefined)?.[plan.ownerKey];
+    const params: Record<string, string> = typeof ownerId === 'string' ? { [plan.idParam]: ownerId } : {};
+    const data = pickAssociationInput({ body: input, params }, plan);
+    checkInvariants(${w}.invariants, data);
+${repo('linkEntity')}
+    return repo.create(data);`;
           break;
-        }
-        case 'dissociate': {
-          const assocEntity = cap?.entities[1] ?? primaryEntity;
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${assocEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
+        case 'custom':
+          needs('NotImplementedError');
+          body = `    // TODO: implement ${tsCommentText(capName)} (a custom capability has no generic behaviour)
+    void input;
+    throw new NotImplementedError(${w}.capability);`;
           break;
-        }
       }
 
       return `
   /**
-   * ${desc}
+   * ${tsCommentText(cap.description)}
    */
   async ${camel}(input: unknown): Promise<unknown> {
 ${body}
@@ -566,20 +495,25 @@ ${body}
     })
     .join('\n');
 
+  // SysmaraORM first, then the runtime helpers in code-point order (locale-independent output)
+  const helpers = [...imports].filter((name) => name !== 'SysmaraORM').sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const valueImports = ['SysmaraORM', ...helpers];
+
   return `// ============================================================
-// SCAFFOLD: service:${mod.name}
+// SCAFFOLD: service:${tsLineCommentText(mod.name)}
 // Edit Zone: editable — generated once, safe to modify
 // Source: system/modules.yaml
+// Spec data is read from the generated wiring of each capability.
 // ============================================================
 
-import { SysmaraORM } from '@sysmara/core';
-
+import { ${valueImports.join(', ')} } from '@sysmara/core';
+${checksInvariants ? "import { checkInvariants } from '../generated/invariants-index.js';\n" : ''}${wiringImports.map((line) => `${line}\n`).join('')}
 /**
- * Service layer for the ${mod.name} module.
- * ${mod.description}
+ * Service layer for the ${tsCommentText(mod.name)} module.
+ * ${tsCommentText(mod.description)}
  *
  * Capabilities:
-${mod.capabilities.map((c) => ` *   - ${c}`).join('\n')}
+${mod.capabilities.map((c) => ` *   - ${tsCommentText(c)}`).join('\n')}
  */
 export class ${pascal}Service {
   private orm: SysmaraORM;

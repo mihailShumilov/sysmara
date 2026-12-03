@@ -1,6 +1,8 @@
-import { analyzeImpact } from '../../src/impact/analyzer.js';
+import { analyzeImpact, createImpactAnalyzer } from '../../src/impact/analyzer.js';
 import { buildSystemGraph } from '../../src/graph/builder.js';
-import type { SystemSpecs, RouteSpec } from '../../src/types/index.js';
+import type { SystemSpecs, RouteSpec, SystemGraph, GraphNode, GraphEdge } from '../../src/types/index.js';
+import { must } from '../helpers/assert.js';
+import { scalingRatio, LINEAR_SCALING_BOUND } from '../helpers/scaling.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -106,12 +108,12 @@ describe('analyzeImpact', () => {
     const result = analyzeImpact(graph, 'entity:User');
 
     expect(result).not.toBeNull();
-    expect(result!.target).toBe('entity:User');
-    expect(result!.targetType).toBe('entity');
-    expect(result!.affectedCapabilities).toContain('create-user');
-    expect(result!.affectedCapabilities).toContain('create-order');
-    expect(result!.affectedModules).toContain('auth');
-    expect(result!.affectedInvariants).toContain('email-unique');
+    expect(result?.target).toBe('entity:User');
+    expect(result?.targetType).toBe('entity');
+    expect(result?.affectedCapabilities).toContain('create-user');
+    expect(result?.affectedCapabilities).toContain('create-order');
+    expect(result?.affectedModules).toContain('auth');
+    expect(result?.affectedInvariants).toContain('email-unique');
   });
 
   it('should include connected entities and policies for capability impact', () => {
@@ -120,9 +122,9 @@ describe('analyzeImpact', () => {
     const result = analyzeImpact(graph, 'capability:create-user');
 
     expect(result).not.toBeNull();
-    expect(result!.target).toBe('capability:create-user');
-    expect(result!.targetType).toBe('capability');
-    expect(result!.affectedPolicies).toContain('admin-only');
+    expect(result?.target).toBe('capability:create-user');
+    expect(result?.targetType).toBe('capability');
+    expect(result?.affectedPolicies).toContain('admin-only');
   });
 
   it('should have deterministic ordering in impact surface', () => {
@@ -134,14 +136,14 @@ describe('analyzeImpact', () => {
 
     expect(result1).not.toBeNull();
     expect(result2).not.toBeNull();
-    expect(result1!.affectedCapabilities).toEqual(result2!.affectedCapabilities);
-    expect(result1!.affectedModules).toEqual(result2!.affectedModules);
-    expect(result1!.generatedArtifacts).toEqual(result2!.generatedArtifacts);
+    expect(must(result1).affectedCapabilities).toEqual(must(result2).affectedCapabilities);
+    expect(must(result1).affectedModules).toEqual(must(result2).affectedModules);
+    expect(must(result1).generatedArtifacts).toEqual(must(result2).generatedArtifacts);
 
     // Verify sorted
-    const caps = result1!.affectedCapabilities;
+    const caps = must(result1).affectedCapabilities;
     for (let i = 1; i < caps.length; i++) {
-      expect(caps[i]! >= caps[i - 1]!).toBe(true);
+      expect(must(caps[i]) >= must(caps[i - 1])).toBe(true);
     }
   });
 
@@ -152,10 +154,10 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // The target itself plus affected nodes generate artifacts
-    expect(result!.generatedArtifacts).toContain('generated/entity/User.ts');
+    expect(result?.generatedArtifacts).toContain('generated/entity/User.ts');
 
     // All artifacts follow the pattern generated/<type>/<name>.ts
-    for (const artifact of result!.generatedArtifacts) {
+    for (const artifact of must(result).generatedArtifacts) {
       expect(artifact).toMatch(/^generated\/\w+\/.+\.ts$/);
     }
   });
@@ -167,10 +169,10 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // User entity is used by create-user and create-order
-    expect(result!.affectedTests).toContain('tests/capabilities/create-user.test.ts');
-    expect(result!.affectedTests).toContain('tests/capabilities/create-order.test.ts');
+    expect(result?.affectedTests).toContain('tests/capabilities/create-user.test.ts');
+    expect(result?.affectedTests).toContain('tests/capabilities/create-order.test.ts');
 
-    for (const test of result!.affectedTests) {
+    for (const test of must(result).affectedTests) {
       expect(test).toMatch(/^tests\/capabilities\/.+\.test\.ts$/);
     }
   });
@@ -181,7 +183,7 @@ describe('analyzeImpact', () => {
     const result = analyzeImpact(graph, 'capability:create-user');
 
     expect(result).not.toBeNull();
-    expect(result!.affectedTests).toContain('tests/capabilities/create-user.test.ts');
+    expect(result?.affectedTests).toContain('tests/capabilities/create-user.test.ts');
   });
 
   it('should include affected files reachable via module owns edges', () => {
@@ -191,8 +193,8 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // User entity belongs_to auth module, which owns file nodes for create-user
-    expect(result!.affectedFiles.length).toBeGreaterThan(0);
-    expect(result!.affectedFiles).toContain('app/generated/routes/create-user.ts');
+    expect(result?.affectedFiles.length).toBeGreaterThan(0);
+    expect(result?.affectedFiles).toContain('app/generated/routes/create-user.ts');
   });
 
   it('should not include file nodes in generatedArtifacts', () => {
@@ -202,9 +204,63 @@ describe('analyzeImpact', () => {
 
     expect(result).not.toBeNull();
     // generatedArtifacts should only contain non-file node paths
-    for (const artifact of result!.generatedArtifacts) {
+    for (const artifact of must(result).generatedArtifacts) {
       expect(artifact).toMatch(/^generated\/\w+\/.+\.ts$/);
       expect(artifact).not.toContain('file');
     }
+  });
+});
+
+describe('analyzeImpact on hand-built graphs', () => {
+  const graphOf = (nodes: GraphNode[], edges: GraphEdge[]): SystemGraph => ({ version: '0.1.0', generatedAt: '', nodes, edges });
+
+  it('resolves a repeated target id to its first node and traversed ids to their last', () => {
+    const graph = graphOf(
+      [
+        { id: 'entity:e', type: 'entity', name: 'first', metadata: {} },
+        { id: 'capability:c', type: 'capability', name: 'c-first', metadata: {} },
+        { id: 'entity:e', type: 'entity', name: 'second', metadata: {} },
+        { id: 'capability:c', type: 'capability', name: 'c-last', metadata: {} },
+      ],
+      [{ source: 'capability:c', target: 'entity:e', type: 'uses_entity' }],
+    );
+    const impact = analyzeImpact(graph, 'entity:e');
+    expect(impact?.affectedCapabilities).toEqual(['c-last']);
+    expect(impact?.generatedArtifacts).toEqual(['generated/capability/c-last.ts', 'generated/entity/first.ts']);
+  });
+
+  it('stops at depth 3', () => {
+    const ids = ['entity:e0', 'capability:c1', 'policy:p2', 'invariant:i3', 'module:m4'];
+    const nodes = ids.map((id) => {
+      const [type, name] = id.split(':') as [GraphNode['type'], string];
+      return { id, type, name, metadata: {} };
+    });
+    const edges = ids.slice(1).map((id, i) => ({ source: ids[i] as string, target: id, type: 'uses_entity' as const }));
+    const impact = analyzeImpact(graphOf(nodes, edges), 'entity:e0');
+    expect([...(impact?.affectedCapabilities ?? []), ...(impact?.affectedPolicies ?? []), ...(impact?.affectedInvariants ?? [])])
+      .toEqual(['c1', 'p2', 'i3']);
+    expect(impact?.affectedModules).toEqual([]);
+  });
+
+  it('traverses a very wide neighbourhood in linear time', () => {
+    // Regression guard: dequeuing with Array.shift() made this quadratic. Compare
+    // t(4n) with t(n) rather than an absolute time (see tests/helpers/scaling).
+    const hubGraph = (n: number): SystemGraph => {
+      const nodes: GraphNode[] = [{ id: 'entity:hub', type: 'entity', name: 'hub', metadata: {} }];
+      const edges: GraphEdge[] = [];
+      for (let i = 0; i < n; i++) {
+        nodes.push({ id: `capability:c${i}`, type: 'capability', name: `c${i}`, metadata: {} });
+        edges.push({ source: `capability:c${i}`, target: 'entity:hub', type: 'uses_entity' });
+      }
+      return graphOf(nodes, edges);
+    };
+    expect(analyzeImpact(hubGraph(1000), 'entity:hub')?.affectedCapabilities).toHaveLength(1000);
+    // Index the graph outside the timed part: the guard is about the traversal,
+    // and timing large Map builds as well made it sensitive to GC under load.
+    const ratio = scalingRatio((n) => {
+      const analyze = createImpactAnalyzer(hubGraph(n));
+      return () => analyze('entity:hub');
+    }, 20_000, 10); // milliseconds per run: more runs per size cost little and steady the best time
+    expect(ratio).toBeLessThan(LINEAR_SCALING_BOUND);
   });
 });

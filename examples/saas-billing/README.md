@@ -30,30 +30,38 @@ Modules have explicit dependency declarations. `billing` depends on both `users`
 
 ## Capabilities
 
-| Capability | Module | Description | Key Invariants |
-|---|---|---|---|
-| `create_user` | users | Register a new user account | `email_must_be_unique` |
-| `get_user` | users | Retrieve a user by ID | -- |
-| `create_workspace` | workspaces | Create a new workspace | `workspace_must_have_owner`, `workspace_name_not_empty` |
-| `get_workspace` | workspaces | Retrieve a workspace by ID | -- |
-| `transfer_workspace_owner` | workspaces | Transfer workspace ownership | `workspace_must_have_owner` |
-| `list_workspace_members` | workspaces | List workspace members | -- |
-| `add_workspace_member` | workspaces | Add a user to a workspace | `workspace_must_have_owner` |
-| `create_subscription` | billing | Create a subscription for a workspace | `subscription_must_have_workspace`, `no_duplicate_active_subscription` |
-| `cancel_subscription` | billing | Cancel an active subscription | `subscription_must_have_workspace` |
-| `upgrade_subscription` | billing | Upgrade to a higher-tier plan | `no_duplicate_active_subscription` |
-| `downgrade_subscription` | billing | Downgrade to a lower-tier plan | `cannot_downgrade_with_unpaid_invoices` |
-| `generate_invoice` | billing | Generate an invoice for a billing period | `invoice_amount_must_be_positive`, `invoice_must_have_subscription` |
-| `void_invoice` | billing | Void an existing invoice | `invoice_must_have_subscription` |
-| `get_invoice` | billing | Retrieve an invoice by ID | -- |
+Routes are what `sysmara start` and the generated `app/server.ts` serve. They are resolved from each capability's name: names that match no verb rule are `custom` (`POST /<name-with-dashes>`), and `list_workspace_members` / `add_workspace_member` declare an explicit `operation` and `route`.
+
+| Capability | Module | Route | Description | Key Invariants |
+|---|---|---|---|---|
+| `create_user` | users | `POST /users` | Register a new user account | `email_must_be_unique` |
+| `get_user` | users | `GET /users/:id` | Retrieve a user by ID | -- |
+| `create_workspace` | workspaces | `POST /workspaces` | Create a new workspace | `workspace_must_have_owner`, `workspace_name_not_empty` |
+| `get_workspace` | workspaces | `GET /workspaces/:id` | Retrieve a workspace by ID | -- |
+| `delete_workspace` | workspaces | `DELETE /workspaces/:id` | Delete a workspace (compensation for a failed onboarding) | -- |
+| `transfer_workspace_owner` | workspaces | `POST /workspaces/:id/transfer-owner` | Transfer workspace ownership | `workspace_must_have_owner` |
+| `validate_new_owner` | workspaces | `POST /workspaces/:id/validate-new-owner` | Check the proposed owner exists and is a member | `workspace_must_have_owner` |
+| `list_workspace_members` | workspaces | `GET /workspaces/:id/members` | List workspace members | -- |
+| `add_workspace_member` | workspaces | `POST /workspaces/:id/members` | Add a user to a workspace | `workspace_must_have_owner` |
+| `notify_workspace_welcome` | workspaces | `POST /notify-workspace-welcome` | Welcome notification for a new workspace | -- |
+| `notify_ownership_transferred` | workspaces | `POST /notify-ownership-transferred` | Tell a user that ownership moved to or from them | -- |
+| `create_subscription` | billing | `POST /subscriptions` | Create a subscription for a workspace | `subscription_must_have_workspace`, `no_duplicate_active_subscription` |
+| `cancel_subscription` | billing | `PATCH /subscriptions/:id/cancel` | Cancel an active subscription (status → `cancelled`) | `subscription_must_have_workspace` |
+| `upgrade_subscription` | billing | `POST /upgrade-subscription` | Upgrade to a higher-tier plan | `no_duplicate_active_subscription` |
+| `downgrade_subscription` | billing | `POST /downgrade-subscription` | Downgrade to a lower-tier plan | `cannot_downgrade_with_unpaid_invoices` |
+| `generate_invoice` | billing | `POST /generate-invoice` | Generate an invoice for a billing period | `invoice_amount_must_be_positive`, `invoice_must_have_subscription` |
+| `void_invoice` | billing | `PATCH /invoices/:id/void` | Void an existing invoice | `invoice_must_have_subscription` |
+| `get_invoice` | billing | `GET /invoices/:id` | Retrieve an invoice by ID | -- |
+| `notify_invoice_issued` | billing | `POST /notify-invoice-issued` | Email a newly issued invoice to the workspace owner | `invoice_must_have_subscription` |
+| `process_payment` | billing | `POST /process-payment` | Charge the payment method for an issued invoice | `invoice_amount_must_be_positive`, `invoice_must_have_subscription` |
 
 ## Modules
 
 | Module | Entities | Capabilities | Dependencies |
 |---|---|---|---|
 | `users` | user | create_user, get_user | -- |
-| `workspaces` | workspace | create_workspace, get_workspace, transfer_workspace_owner, list_workspace_members, add_workspace_member | users |
-| `billing` | subscription, invoice | create_subscription, cancel_subscription, upgrade_subscription, downgrade_subscription, generate_invoice, void_invoice, get_invoice | users, workspaces |
+| `workspaces` | workspace | create_workspace, get_workspace, delete_workspace, transfer_workspace_owner, validate_new_owner, list_workspace_members, add_workspace_member, notify_workspace_welcome, notify_ownership_transferred | users |
+| `billing` | subscription, invoice | create_subscription, cancel_subscription, upgrade_subscription, downgrade_subscription, generate_invoice, void_invoice, get_invoice, notify_invoice_issued, process_payment | users, workspaces |
 
 ## Key Invariants
 
@@ -71,21 +79,33 @@ Modules have explicit dependency declarations. `billing` depends on both `users`
 
 | Policy | Effect | Description |
 |---|---|---|
-| `admin_full_access` | allow | System admins bypass all restrictions (priority 100) |
-| `billing_admin_manage_subscriptions` | allow | Billing admins can manage subscriptions and invoices globally (priority 90) |
-| `owner_can_transfer_workspace` | allow | Only workspace owners can transfer ownership (priority 85) |
-| `workspace_owner_manage` | allow | Owners manage their own workspace and billing (priority 80) |
-| `member_read_only` | allow | Members can only read workspace data (priority 50) |
+| `admin_full_access` | allow | Actors with the `admin` role can invoke every capability |
+| `billing_admin_manage_subscriptions` | allow | Billing admins manage subscriptions and invoices globally |
+| `owner_can_transfer_workspace` | allow | Only the workspace owner can transfer ownership (`is_owner` on `resource.owner_id`) |
+| `workspace_owner_manage` | allow | Owners manage their own workspace's members and ownership (`is_owner` on `resource.owner_id`) |
+| `member_read_only` | allow | Members and billing admins can read users, workspaces, invoices and member lists |
 
-Policies are evaluated by priority. A user with the `admin` role matches `admin_full_access` (priority 100) and is granted access before any lower-priority policy is checked.
+There are no priorities. `sysmara start` and generated handlers enforce policies with the same runtime: a matching `deny` policy forbids the request, otherwise at least one of the capability's `allow` policies must match. A capability without policies is open, and undefined policies or unknown operators fail closed. An `admin` therefore reaches every capability through `admin_full_access`, and a `member` reaches only the read capabilities through `member_read_only`.
+
+**Note on the ownership policies:** `resource.*` conditions are evaluated against the record a capability targets, and that record is loaded before policies run. It is the row of the capability's **first** entity, identified by `:id`, so every workspace capability that checks ownership has a `/workspaces/:id/...` route and compares `caller.id` with the workspace's own `owner_id`. Related records are not loaded, so a path such as `resource.workspace.owner_id` would always be absent (diagnostic AX702 warns about it). That is why owners get no billing access through `workspace_owner_manage`: subscriptions and invoices do not carry the owner's id. Billing is managed by `admin` and `billing_admin`. To give owners billing access, store the owner's id on those entities, or load the workspace in the handler and call `enforcePolicies` with it as `resource`.
 
 ## Flows
 
-**Workspace Onboarding** -- Triggered after `create_workspace` succeeds. Automatically provisions a free subscription and sends a welcome notification. If subscription creation fails, the workspace creation is rolled back.
+Flow steps run capabilities. When a step with `onFailure: compensate` fails, the `compensation` of every step that already completed runs in reverse order. The failing step's own compensation does not run, because it did not complete.
 
-**Billing Cycle** -- Scheduled at the end of each billing period. Generates an invoice, emails it to the workspace owner, and initiates payment processing. Invoice generation retries up to 3 times on failure. Failed payments mark the subscription as past_due.
+**Workspace Onboarding** (`workspace_onboarding`, triggered by `create_workspace`):
 
-**Ownership Transfer** -- Triggered when `transfer_workspace_owner` is invoked. Validates the new owner exists and is a workspace member, performs the transfer, and notifies both the previous and new owner.
+| Step | Action | On failure | Compensation |
+|---|---|---|---|
+| `create_workspace` | `create_workspace` | abort | `delete_workspace` |
+| `create_default_subscription` | `create_subscription` | compensate | `cancel_subscription` |
+| `send_welcome_notification` | `notify_workspace_welcome` | skip | -- |
+
+If the subscription cannot be created, `delete_workspace` rolls back the workspace. `cancel_subscription` would only run if a later compensating step failed.
+
+**Billing Cycle** (`billing_cycle`, triggered by `generate_invoice`): `generate_invoice` (retried up to 3 times with backoff) → `send_invoice_email` (`notify_invoice_issued`, skipped on failure) → `process_payment` (aborts the flow on failure).
+
+**Ownership Transfer** (`ownership_transfer`, triggered by `transfer_workspace_owner`): `validate_new_owner` → `transfer_ownership` (`transfer_workspace_owner`) → `notify_previous_owner` and `notify_new_owner` (both run `notify_ownership_transferred`; failures are skipped).
 
 ## Running the Example
 
@@ -148,15 +168,15 @@ Invariants Checked:
   - workspace_must_have_owner (ENFORCED)
 
 Policies Evaluated:
-  - owner_can_transfer_workspace (priority 85)
-  - admin_full_access (priority 100)
+  - owner_can_transfer_workspace (allow)
+  - admin_full_access (allow)
 
 Flow Triggered:
   - ownership_transfer
-    Step 1: validate_new_owner (validation)
-    Step 2: transfer_ownership (capability)
-    Step 3: notify_previous_owner (side_effect)
-    Step 4: notify_new_owner (side_effect)
+    Step 1: validate_new_owner (validate_new_owner)
+    Step 2: transfer_ownership (transfer_workspace_owner)
+    Step 3: notify_previous_owner (notify_ownership_transferred)
+    Step 4: notify_new_owner (notify_ownership_transferred)
 
 Module Impact:
   - workspaces (direct -- contains the capability)

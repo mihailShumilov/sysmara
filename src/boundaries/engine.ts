@@ -13,6 +13,7 @@ import type {
   EntitySpec,
   Diagnostic,
 } from '../types/index.js';
+import { findModuleCycles } from '../shared/cycles.js';
 
 /**
  * Validates module-level boundary rules and returns diagnostics for any violations.
@@ -202,50 +203,6 @@ export function validateCapabilityBoundaries(
  * ```
  */
 export function detectModuleCycles(modules: ModuleSpec[]): string[][] {
-  const cycles: string[][] = [];
-  const moduleNames = new Set(modules.map((m) => m.name));
-  const adjacency = new Map<string, string[]>();
-
-  for (const mod of modules) {
-    adjacency.set(
-      mod.name,
-      mod.allowedDependencies.filter((d) => moduleNames.has(d) && d !== mod.name),
-    );
-  }
-
-  const visited = new Set<string>();
-  const inStack = new Set<string>();
-  const stack: string[] = [];
-
-  function dfs(node: string): void {
-    if (visited.has(node)) {
-      return;
-    }
-
-    visited.add(node);
-    inStack.add(node);
-    stack.push(node);
-
-    const neighbors = adjacency.get(node) ?? [];
-    for (const neighbor of neighbors) {
-      if (!visited.has(neighbor)) {
-        dfs(neighbor);
-      } else if (inStack.has(neighbor)) {
-        const cycleStart = stack.indexOf(neighbor);
-        const cycle = [...stack.slice(cycleStart), neighbor];
-        cycles.push(cycle);
-      }
-    }
-
-    stack.pop();
-    inStack.delete(node);
-  }
-
-  for (const mod of modules) {
-    if (!visited.has(mod.name)) {
-      dfs(mod.name);
-    }
-  }
-
-  return cycles;
+  // Unlike the validators, a module listing itself is not reported as a cycle here.
+  return findModuleCycles(modules, { selfDependencies: false });
 }

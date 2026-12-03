@@ -412,3 +412,90 @@ capabilities:
       - workspace_member_policy
     invariants:
       - comment_body_required
+
+  - name: send_task_notification
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    description: Notify the task assignee (or the workspace) that a task was created or assigned
+    module: tasks
+    entities:
+      - task
+      - workspace_member
+    input:
+      - name: task_id
+        type: uuid
+        required: true
+        description: ID of the created or assigned task
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the notification was dispatched
+    policies:
+      - workspace_member_policy
+    invariants: []
+
+  - name: send_welcome
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    description: Send a welcome message to the members of a newly created workspace
+    module: workspaces
+    entities:
+      - workspace
+      - workspace_member
+    input:
+      - name: workspace_id
+        type: uuid
+        required: true
+        description: ID of the new workspace
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the welcome message was dispatched
+    policies:
+      - authenticated_access
+    invariants: []
+
+  - name: delete_workspace
+    description: Delete a workspace and its memberships (rolls back a failed onboarding)
+    module: workspaces
+    entities:
+      - workspace
+      - workspace_member
+    input:
+      - name: workspace_id
+        type: uuid
+        required: true
+        description: ID of the workspace to delete
+    output:
+      - name: deleted
+        type: boolean
+        required: true
+        description: Whether the workspace was deleted
+    policies:
+      - workspace_admin_policy
+    invariants: []
+
+  - name: remove_member
+    description: Remove a member (or revoke a pending invitation) from a workspace
+    module: workspaces
+    entities:
+      - workspace_member
+    input:
+      - name: workspace_id
+        type: uuid
+        required: true
+        description: ID of the workspace
+      - name: user_id
+        type: uuid
+        required: true
+        description: ID of the user to remove
+    output:
+      - name: removed
+        type: boolean
+        required: true
+        description: Whether the membership was removed
+    policies:
+      - workspace_admin_policy
+    invariants: []

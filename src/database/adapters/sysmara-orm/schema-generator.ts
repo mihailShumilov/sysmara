@@ -8,6 +8,7 @@
 
 import type { SystemSpecs, EntitySpec, EntityField, FieldConstraint } from '../../../types/index.js';
 import type { DatabaseProvider } from '../../adapter.js';
+import { isUnique, referencedEntity } from '../../field-helpers.js';
 
 // ── Field-name and description heuristics ────────────────────
 
@@ -223,6 +224,72 @@ function getTypeMapper(provider: DatabaseProvider): (field: EntityField) => stri
 }
 
 /**
+ * Maps a SysMARA field to the column type used by `provider`.
+ *
+ * @param field - The entity field to map
+ * @param provider - The target database provider
+ * @returns The SQL column type (e.g. `VARCHAR(255)`, `INTEGER`, `TEXT`)
+ */
+export function mapColumnType(field: EntityField, provider: DatabaseProvider): string {
+  return getTypeMapper(provider)(field);
+}
+
+/**
+ * Maps a field to its column type, making foreign keys match the column they
+ * reference: an `<entity>_id` field naming a declared entity gets the type of
+ * that entity's `id` column (e.g. `UUID` on PostgreSQL, `CHAR(36)` on MySQL),
+ * whatever its declared type — otherwise PostgreSQL rejects the FOREIGN KEY
+ * (`VARCHAR` cannot reference `UUID`). Other fields use {@link mapColumnType}.
+ *
+ * @param field - The entity field to map
+ * @param allEntities - All entities (to resolve `<entity>_id` references)
+ * @param provider - The target database provider
+ * @returns The SQL column type
+ */
+export function columnTypeFor(
+  field: EntityField,
+  allEntities: readonly EntitySpec[],
+  provider: DatabaseProvider,
+): string {
+  if (field.name === 'id') return mapColumnType(field, provider);
+  const ref = referencedEntity(field, new Set(allEntities.map((e) => e.name)));
+  if (ref === undefined) return mapColumnType(field, provider);
+  const refId = allEntities.find((e) => e.name === ref)?.fields.find((f) => f.name === 'id') ?? {
+    name: 'id',
+    type: 'string',
+    required: true,
+  };
+  return mapColumnType(refId, provider);
+}
+
+/**
+ * Quotes a value as a SQL string literal for `provider`. Single quotes are
+ * doubled everywhere; MySQL also treats backslash as an escape character in
+ * string literals, so backslashes are doubled there too.
+ *
+ * @param value - The raw value
+ * @param provider - The target database provider
+ * @returns The quoted literal, e.g. `'O''Brien'`
+ */
+export function sqlStringLiteral(value: string, provider: DatabaseProvider): string {
+  const escapedBackslashes = provider === 'mysql' ? value.replace(/\\/g, '\\\\') : value;
+  return `'${escapedBackslashes.replace(/'/g, "''")}'`;
+}
+
+/**
+ * Coerces a constraint bound to a finite number, or undefined if it is not one.
+ *
+ * @param value - The raw constraint value
+ * @returns The number, or undefined
+ */
+function sqlNumber(value: FieldConstraint['value']): number | undefined {
+  if (Array.isArray(value)) return undefined;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
  * Generates SQL CHECK constraint expressions from field constraints.
  *
  * @param tableName - The table name for naming the constraint
@@ -238,51 +305,33 @@ function generateCheckConstraints(
   provider: DatabaseProvider,
 ): string[] {
   const clauses: string[] = [];
+  const lengthFn = provider === 'sqlite' ? 'LENGTH' : 'CHAR_LENGTH';
   for (const c of constraints) {
     switch (c.type) {
       case 'min':
-        clauses.push(
-          `  CONSTRAINT chk_${tableName}_${fieldName}_min CHECK ("${fieldName}" >= ${c.value})`,
-        );
-        break;
       case 'max':
-        clauses.push(
-          `  CONSTRAINT chk_${tableName}_${fieldName}_max CHECK ("${fieldName}" <= ${c.value})`,
-        );
-        break;
       case 'minLength':
-        if (provider === 'sqlite') {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_minlen CHECK (LENGTH("${fieldName}") >= ${c.value})`,
-          );
-        } else {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_minlen CHECK (CHAR_LENGTH("${fieldName}") >= ${c.value})`,
-          );
-        }
+      case 'maxLength': {
+        // Interpolated unquoted, so only finite numbers are accepted
+        const bound = sqlNumber(c.value);
+        if (bound === undefined) break;
+        const suffix = { min: 'min', max: 'max', minLength: 'minlen', maxLength: 'maxlen' }[c.type];
+        const op = c.type === 'min' || c.type === 'minLength' ? '>=' : '<=';
+        const subject = c.type === 'min' || c.type === 'max' ? `"${fieldName}"` : `${lengthFn}("${fieldName}")`;
+        clauses.push(`  CONSTRAINT chk_${tableName}_${fieldName}_${suffix} CHECK (${subject} ${op} ${bound})`);
         break;
-      case 'maxLength':
-        if (provider === 'sqlite') {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_maxlen CHECK (LENGTH("${fieldName}") <= ${c.value})`,
-          );
-        } else {
-          clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_maxlen CHECK (CHAR_LENGTH("${fieldName}") <= ${c.value})`,
-          );
-        }
-        break;
+      }
       case 'pattern':
-        if (provider === 'postgresql') {
+        if (provider === 'postgresql' && typeof c.value === 'string') {
           clauses.push(
-            `  CONSTRAINT chk_${tableName}_${fieldName}_pattern CHECK ("${fieldName}" ~ '${c.value}')`,
+            `  CONSTRAINT chk_${tableName}_${fieldName}_pattern CHECK ("${fieldName}" ~ ${sqlStringLiteral(c.value, provider)})`,
           );
         }
         // MySQL and SQLite don't have native regex CHECK — skip
         break;
       case 'enum':
         if (Array.isArray(c.value)) {
-          const values = c.value.map((v) => `'${v}'`).join(', ');
+          const values = c.value.map((v) => sqlStringLiteral(v, provider)).join(', ');
           clauses.push(
             `  CONSTRAINT chk_${tableName}_${fieldName}_enum CHECK ("${fieldName}" IN (${values}))`,
           );
@@ -317,7 +366,7 @@ function uuidDefault(provider: DatabaseProvider): string {
  * @param provider - The target database provider
  * @returns SQL default expression string
  */
-function timestampDefault(provider: DatabaseProvider): string {
+export function timestampDefault(provider: DatabaseProvider): string {
   switch (provider) {
     case 'postgresql':
       return 'NOW()';
@@ -336,7 +385,7 @@ function timestampDefault(provider: DatabaseProvider): string {
  * @param provider - The target database provider
  * @returns The SQL CREATE TABLE statement
  */
-function generateCreateTable(
+export function generateCreateTable(
   entity: EntitySpec,
   allEntities: EntitySpec[],
   provider: DatabaseProvider,
@@ -349,7 +398,8 @@ function generateCreateTable(
   const foreignKeys: string[] = [];
 
   for (const field of entity.fields) {
-    const colType = mapType(field);
+    // Foreign keys take the referenced id column's type so the constraint is valid
+    const colType = referencedEntity(field, entityNames) === undefined ? mapType(field) : columnTypeFor(field, allEntities, provider);
     const parts: string[] = [`  "${field.name}" ${colType}`];
 
     if (field.name === 'id') {
@@ -366,14 +416,13 @@ function generateCreateTable(
         parts.push('NOT NULL');
       }
 
-      const isUnique = field.constraints?.some((c) => c.type === 'unique') ?? false;
-      if (isUnique) {
+      if (isUnique(field)) {
         parts.push('UNIQUE');
       }
 
       // Foreign key detection: field named <entity>_id where <entity> exists
-      const refName = field.name.replace(/_id$/, '');
-      if (field.name.endsWith('_id') && entityNames.has(refName)) {
+      const refName = referencedEntity(field, entityNames);
+      if (refName) {
         foreignKeys.push(
           `  CONSTRAINT fk_${tableName}_${refName} FOREIGN KEY ("${field.name}") REFERENCES "${refName}" ("id")`,
         );
@@ -408,7 +457,6 @@ export function generateSchema(specs: SystemSpecs, provider: DatabaseProvider): 
     '-- ============================================================',
     '-- GENERATED BY SYSMARA ORM',
     `-- Provider: ${provider}`,
-    `-- Generated at: ${new Date().toISOString()}`,
     `-- Entities: ${specs.entities.map((e) => e.name).join(', ')}`,
     '-- DO NOT EDIT — this file will be regenerated',
     '-- ============================================================',

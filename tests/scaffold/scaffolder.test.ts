@@ -7,6 +7,8 @@ import {
   generateServiceStub,
 } from '../../src/scaffold/generators.js';
 import type { SystemSpecs } from '../../src/types/index.js';
+import { readScaffoldStamp } from '../../src/shared/scaffold-stamp.js';
+import { readPackageVersion } from '../../src/shared/package-version.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -53,6 +55,27 @@ describe('scaffoldSpecs', () => {
     expect(paths).toContain('services/auth.ts');
   });
 
+  it.each([true, false])('stamps every file with the given version (implement: %s)', (implement) => {
+    const specs = makeSpecs({
+      entities: [{ name: 'user', description: 'A user', fields: [{ name: 'id', type: 'string', required: true }], module: 'auth' }],
+      capabilities: [{ name: 'create_user', description: 'c', module: 'auth', entities: ['user'], input: [], output: [], policies: ['p'], invariants: ['i'] }],
+      policies: [{ name: 'p', description: 'p', actor: 'a', capabilities: [], conditions: [], effect: 'allow' }],
+      invariants: [{ name: 'i', description: 'i', entity: 'user', rule: 'r', severity: 'error', enforcement: 'runtime' }],
+      modules: [{ name: 'auth', description: 'a', entities: ['user'], capabilities: ['create_user'], allowedDependencies: [], forbiddenDependencies: [] }],
+    });
+    const { files } = scaffoldSpecs(specs, { implement, version: '9.8.7' });
+    expect(files).toHaveLength(5);
+    for (const file of files) {
+      expect(readScaffoldStamp(file.content), file.path).toBe('9.8.7');
+      // inside the banner, right after the Edit Zone line
+      expect(file.content, file.path).toMatch(/^\/\/ Edit Zone: editable[^\n]*\n\/\/ Scaffolded-By: @sysmara\/core@9\.8\.7$/m);
+    }
+    // default: the installed package version
+    for (const file of scaffoldSpecs(specs, { implement }).files) {
+      expect(readScaffoldStamp(file.content), file.path).toBe(readPackageVersion());
+    }
+  });
+
   it('returns empty files array for empty specs', () => {
     const result = scaffoldSpecs(makeSpecs());
     expect(result.files).toHaveLength(0);
@@ -66,7 +89,7 @@ describe('scaffoldSpecs', () => {
     });
 
     const result = scaffoldSpecs(specs);
-    expect(result.files[0]!.source).toBe('entity:task');
+    expect(result.files[0]?.source).toBe('entity:task');
   });
 });
 

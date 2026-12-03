@@ -6,6 +6,23 @@
  */
 
 import type { HandlerContext } from '../types/index.js';
+import { BadRequestError } from './errors.js';
+import { normalizeRoutePath } from '../model/capability-semantics.js';
+
+/**
+ * Percent-decodes one URL component (a path parameter, query key or value).
+ *
+ * @param value - The raw component.
+ * @returns The decoded text.
+ * @throws BadRequestError (HTTP 400) when the component is not valid percent-encoding (e.g. `%E0%A4%A`).
+ */
+export function decodeUrlComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new BadRequestError('Malformed URL: invalid percent-encoding');
+  }
+}
 
 /**
  * An async function that handles a matched HTTP request.
@@ -77,13 +94,31 @@ function routeSpecificity(route: Route): number {
   return route.paramNames.length;
 }
 
+/** Routes registered for a single HTTP method. */
+interface MethodBucket {
+  /** Static routes keyed by their exact path; the first registration wins. */
+  statics: Map<string, Route>;
+  /** Parameterized routes in registration order. */
+  dynamic: Route[];
+  /** `dynamic` stably sorted by specificity, or `null` when it must be rebuilt. */
+  sortedDynamic: Route[] | null;
+}
+
 /**
  * HTTP router that matches incoming requests against registered route patterns.
  * Supports parameterized path segments (`:param`) and sorts routes so that
  * static paths are matched before dynamic ones for deterministic resolution.
+ *
+ * Routes are bucketed per method. Static paths resolve through an exact-path
+ * map; parameterized routes are tried in specificity order (fewer parameters
+ * first, then registration order), sorted lazily once after changes.
  */
 export class Router {
+  /** All routes in registration order. */
   private routes: Route[] = [];
+  /** `routes` stably sorted by specificity, or `null` when it must be rebuilt. */
+  private sortedRoutes: Route[] | null = [];
+  private buckets = new Map<string, MethodBucket>();
 
   /**
    * Registers a new route in the router.
@@ -94,7 +129,9 @@ export class Router {
    * @param handler - Async handler function invoked when the route matches.
    */
   add(method: string, path: string, capability: string, handler: Handler): void {
-    const { pattern, paramNames } = parsePath(path);
+    // A trailing slash is ignored, on routes and requests alike (the routeKey rule).
+    const normalized = normalizeRoutePath(path);
+    const { pattern, paramNames } = parsePath(normalized);
     const route: Route = {
       method: method.toUpperCase(),
       path,
@@ -104,27 +141,44 @@ export class Router {
       handler,
     };
     this.routes.push(route);
-    this.sortRoutes();
+    this.sortedRoutes = null;
+
+    let bucket = this.buckets.get(route.method);
+    if (!bucket) {
+      bucket = { statics: new Map(), dynamic: [], sortedDynamic: [] };
+      this.buckets.set(route.method, bucket);
+    }
+    if (paramNames.length === 0) {
+      // A static pattern matches exactly its own path text, so an exact-path
+      // lookup is equivalent to the regex. Earlier registrations take precedence.
+      if (!bucket.statics.has(normalized)) bucket.statics.set(normalized, route);
+    } else {
+      bucket.dynamic.push(route);
+      bucket.sortedDynamic = null;
+    }
   }
 
   /**
    * Finds the first route matching the given HTTP method and URL path.
-   * Query strings are stripped before matching. Path parameters are extracted and URI-decoded.
+   * Query strings and trailing slashes are stripped before matching. Path parameters are extracted and URI-decoded.
    *
+   * @throws BadRequestError (HTTP 400) when a matched path parameter is not valid percent-encoding.
    * @param method - HTTP method (case-insensitive).
    * @param url - Request URL path, optionally including a query string.
    * @returns The matched route and extracted path parameters, or `null` if no route matches.
    */
   match(method: string, url: string): { route: Route; params: Record<string, string> } | null {
-    const upperMethod = method.toUpperCase();
-    // Strip query string for matching
-    const pathPart = url.split('?')[0] ?? url;
+    const bucket = this.buckets.get(method.toUpperCase());
+    if (!bucket) return null;
 
-    for (const route of this.routes) {
-      if (route.method !== upperMethod) {
-        continue;
-      }
+    // Strip query string and trailing slashes for matching
+    const pathPart = normalizeRoutePath(url.split('?')[0] ?? url);
 
+    const staticRoute = bucket.statics.get(pathPart);
+    if (staticRoute) return { route: staticRoute, params: {} };
+
+    bucket.sortedDynamic ??= sortBySpecificity(bucket.dynamic);
+    for (const route of bucket.sortedDynamic) {
       const m = route.pattern.exec(pathPart);
       if (m) {
         const params: Record<string, string> = {};
@@ -132,7 +186,7 @@ export class Router {
           const name = route.paramNames[i];
           const value = m[i + 1];
           if (name !== undefined && value !== undefined) {
-            params[name] = decodeURIComponent(value);
+            params[name] = decodeUrlComponent(value);
           }
         }
         return { route, params };
@@ -143,15 +197,18 @@ export class Router {
   }
 
   /**
-   * Returns a shallow copy of all registered routes.
+   * Returns a shallow copy of all registered routes, static routes first, then
+   * by parameter count, then in registration order.
    *
    * @returns An array of all registered {@link Route} entries.
    */
   getRoutes(): Route[] {
-    return [...this.routes];
+    this.sortedRoutes ??= sortBySpecificity(this.routes);
+    return [...this.sortedRoutes];
   }
+}
 
-  private sortRoutes(): void {
-    this.routes.sort((a, b) => routeSpecificity(a) - routeSpecificity(b));
-  }
+/** Returns a copy of `routes` stably sorted by {@link routeSpecificity}. */
+function sortBySpecificity(routes: readonly Route[]): Route[] {
+  return [...routes].sort((a, b) => routeSpecificity(a) - routeSpecificity(b));
 }

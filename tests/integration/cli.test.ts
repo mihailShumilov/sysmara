@@ -8,6 +8,7 @@ import { loadConfig } from '../../src/runtime/config.js';
 import { parseSpecDirectory, crossValidate } from '../../src/spec/index.js';
 import { buildSystemGraph, buildSystemMap } from '../../src/graph/index.js';
 import { compileCapabilities } from '../../src/compiler/index.js';
+import { must } from '../helpers/assert.js';
 
 describe('CLI commands', () => {
   let tmpDir: string;
@@ -35,6 +36,17 @@ describe('CLI commands', () => {
       expect(files).toContain('invariants.yaml');
       expect(files).toContain('modules.yaml');
       expect(files).toContain('flows.yaml');
+    });
+
+    it('writes a package.json depending on the running @sysmara/core version', async () => {
+      await commandInit(tmpDir);
+      const ownPkg = JSON.parse(
+        await readFile(new URL('../../package.json', import.meta.url), 'utf-8'),
+      ) as { version: string };
+      const pkg = JSON.parse(await readFile(join(tmpDir, 'package.json'), 'utf-8')) as {
+        dependencies: Record<string, string>;
+      };
+      expect(pkg.dependencies['@sysmara/core']).toBe(`^${ownPkg.version}`);
     });
 
     it('creates sysmara.config.yaml', async () => {
@@ -66,7 +78,7 @@ describe('CLI commands', () => {
       const specDir = join(tmpDir, 'system');
       const result = await parseSpecDirectory(specDir);
       expect(result.specs).not.toBeNull();
-      const crossErrors = crossValidate(result.specs!).filter((d) => d.severity === 'error');
+      const crossErrors = crossValidate(must(result.specs)).filter((d) => d.severity === 'error');
       // The init template may have non-critical warnings but should be valid
       expect(crossErrors.length).toBeLessThanOrEqual(2);
     });
@@ -76,7 +88,7 @@ describe('CLI commands', () => {
       const specDir = join(tmpDir, 'system');
       const result = await parseSpecDirectory(specDir);
       expect(result.specs).not.toBeNull();
-      const graph = buildSystemGraph(result.specs!);
+      const graph = buildSystemGraph(must(result.specs));
       expect(graph.nodes.length).toBeGreaterThan(0);
       expect(graph.edges.length).toBeGreaterThan(0);
     });
@@ -86,7 +98,7 @@ describe('CLI commands', () => {
       const specDir = join(tmpDir, 'system');
       const result = await parseSpecDirectory(specDir);
       expect(result.specs).not.toBeNull();
-      const output = compileCapabilities(result.specs!);
+      const output = compileCapabilities(must(result.specs));
       expect(output.files.length).toBeGreaterThan(0);
     });
   });
@@ -167,9 +179,9 @@ describe('CLI commands', () => {
       const specDir = join(tmpDir, 'system');
       const result = await parseSpecDirectory(specDir);
       expect(result.specs).not.toBeNull();
-      expect(result.specs!.entities.some((e) => e.name === 'order')).toBe(true);
-      expect(result.specs!.capabilities.some((c) => c.name === 'create_order')).toBe(true);
-      expect(result.specs!.modules.some((m) => m.name === 'orders')).toBe(true);
+      expect(result.specs?.entities.some((e) => e.name === 'order')).toBe(true);
+      expect(result.specs?.capabilities.some((c) => c.name === 'create_order')).toBe(true);
+      expect(result.specs?.modules.some((m) => m.name === 'orders')).toBe(true);
     });
   });
 
@@ -180,8 +192,8 @@ describe('CLI commands', () => {
       const result = await parseSpecDirectory(specDir);
       expect(result.specs).not.toBeNull();
 
-      const graph1 = buildSystemGraph(result.specs!);
-      const graph2 = buildSystemGraph(result.specs!);
+      const graph1 = buildSystemGraph(must(result.specs));
+      const graph2 = buildSystemGraph(must(result.specs));
 
       expect(JSON.stringify(graph1.nodes)).toBe(JSON.stringify(graph2.nodes));
       expect(JSON.stringify(graph1.edges)).toBe(JSON.stringify(graph2.edges));
@@ -193,8 +205,8 @@ describe('CLI commands', () => {
       const result = await parseSpecDirectory(specDir);
       expect(result.specs).not.toBeNull();
 
-      const map1 = buildSystemMap(result.specs!);
-      const map2 = buildSystemMap(result.specs!);
+      const map1 = buildSystemMap(must(result.specs));
+      const map2 = buildSystemMap(must(result.specs));
 
       // Compare everything except generatedAt (timestamp is non-deterministic)
       const normalize = (m: typeof map1) => JSON.stringify({ ...m, generatedAt: '' });

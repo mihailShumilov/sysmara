@@ -28,6 +28,9 @@ modules:
       - approve_step
       - reject_step
       - escalate_request
+      - assign_reviewers
+      - advance_approval_request
+      - notify_reviewers
     allowedDependencies:
       - identity
     forbiddenDependencies: []
@@ -40,6 +43,7 @@ modules:
     entities:
       - audit_log
     capabilities:
+      - record_audit_entry
       - get_audit_log
       - list_audit_logs
     allowedDependencies:
@@ -58,6 +62,7 @@ modules:
       - export_protected_data
       - modify_system_config
       - trigger_deployment
+      - notify_export_ready
     allowedDependencies:
       - identity
       - approvals

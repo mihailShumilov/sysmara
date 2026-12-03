@@ -34,6 +34,8 @@ policies:
       - submit_for_review
       - tag_post
       - untag_post
+      - notify_editor_review
+      - notify_new_post
     conditions:
       - field: actor.role
         operator: in
@@ -88,6 +90,7 @@ policies:
     capabilities:
       - approve_comment
       - reject_comment
+      - notify_comment_approved
     conditions:
       - field: actor.role
         operator: in

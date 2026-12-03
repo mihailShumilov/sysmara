@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { changePlanSchema, capabilityChangeSchema, affectedItemSchema, riskLevelSchema } from '../../src/plan/schema.js';
+import { omit } from '../helpers/assert.js';
 
 describe('riskLevelSchema', () => {
   it('accepts valid risk levels', () => {
@@ -117,7 +118,7 @@ describe('changePlanSchema', () => {
   });
 
   it('rejects missing required fields', () => {
-    const { title: _, ...noTitle } = validPlan;
+    const noTitle = omit(validPlan, 'title');
     expect(() => changePlanSchema.parse(noTitle)).toThrow();
   });
 

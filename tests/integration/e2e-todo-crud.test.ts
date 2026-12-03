@@ -190,7 +190,7 @@ function inferOperation(name: string): 'create' | 'read' | 'list' | 'update' | '
 
 function createHandler(cap: CapabilitySpec, orm: SysmaraORM) {
   const op = inferOperation(cap.name);
-  const entity = cap.entities[0]!;
+  const entity = cap.entities[0] ?? '';
 
   return async (ctx: HandlerContext): Promise<unknown> => {
     const repo = orm.repository<Record<string, unknown>>(entity, cap.name);
@@ -200,17 +200,17 @@ function createHandler(cap: CapabilitySpec, orm: SysmaraORM) {
         return repo.create({ ...input, status: input.status ?? 'pending' });
       }
       case 'read': {
-        const result = await repo.findById(ctx.params.id!);
+        const result = await repo.findById(ctx.params.id ?? '');
         if (!result) return { error: { code: 'NOT_FOUND', message: 'todo not found' } };
         return result;
       }
       case 'list':
         return { items: await repo.findMany(), count: (await repo.findMany()).length };
       case 'update': {
-        return repo.update(ctx.params.id!, (ctx.body ?? {}) as Record<string, unknown>);
+        return repo.update(ctx.params.id ?? '', (ctx.body ?? {}) as Record<string, unknown>);
       }
       case 'delete': {
-        await repo.delete(ctx.params.id!);
+        await repo.delete(ctx.params.id ?? '');
         return { success: true, deleted: ctx.params.id };
       }
     }
@@ -257,8 +257,8 @@ describe('E2E: TODO service from one prompt', () => {
 
     // 2. Parse specs
     const result = await parseSpecDirectory(specDir);
-    expect(result.specs).toBeTruthy();
-    const specs = result.specs!;
+    const specs = result.specs;
+    if (!specs) throw new Error(`specs failed to parse: ${JSON.stringify(result.diagnostics)}`);
     expect(specs.entities).toHaveLength(1);
     expect(specs.capabilities).toHaveLength(5);
 
@@ -282,8 +282,8 @@ describe('E2E: TODO service from one prompt', () => {
 
     await server.start();
     const addr = server.getAddress();
-    expect(addr).toBeTruthy();
-    baseUrl = `http://127.0.0.1:${addr!.port}`;
+    if (!addr) throw new Error('server not listening');
+    baseUrl = `http://127.0.0.1:${addr.port}`;
   });
 
   afterAll(async () => {
@@ -332,7 +332,8 @@ describe('E2E: TODO service from one prompt', () => {
     expect(todo.title).toBe('Buy groceries');
     expect(todo.description).toBe('Milk, eggs, bread');
     expect(todo.status).toBe('pending');
-    expect(todo.id).toBeDefined();
+    // SysmaraRepository.create generates string ids itself (same on every provider)
+    expect(todo.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     createdId = todo.id as string;
   });
 
@@ -362,7 +363,7 @@ describe('E2E: TODO service from one prompt', () => {
 
     expect(status).toBe(200); // Handler returns error in body, not 404
     const result = body as Record<string, unknown>;
-    expect(result.error).toBeDefined();
+    expect(result.error).toEqual({ code: 'NOT_FOUND', message: 'todo not found' });
   });
 
   // ─── LIST ──────────────────────────────────────────────────────
@@ -372,7 +373,6 @@ describe('E2E: TODO service from one prompt', () => {
 
     expect(status).toBe(200);
     const result = body as { items: unknown[]; count: number };
-    expect(result.items).toBeDefined();
     expect(result.items.length).toBe(2);
     expect(result.count).toBe(2);
   });
@@ -427,7 +427,7 @@ describe('E2E: TODO service from one prompt', () => {
 
     expect(status).toBe(200);
     const result = body as Record<string, unknown>;
-    expect(result.error).toBeDefined();
+    expect(result.error).toEqual({ code: 'NOT_FOUND', message: 'todo not found' });
   });
 
   // ─── Error cases ───────────────────────────────────────────────

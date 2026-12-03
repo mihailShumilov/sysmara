@@ -7,17 +7,19 @@
  * migration notes, and test coverage information.
  */
 
+import { compareCodePoints } from '../shared/code-point-order.js';
 import { createHash } from 'node:crypto';
 import type {
   ChangePlan,
   CapabilityChange,
   AffectedItem,
   SystemSpecs,
+  CapabilitySpec,
   SystemGraph,
   ImpactSurface,
   RiskLevel,
 } from '../types/index.js';
-import { analyzeImpact } from '../impact/analyzer.js';
+import { createImpactAnalyzer } from '../impact/analyzer.js';
 
 /**
  * Describes a request to generate a change plan, including the title,
@@ -132,7 +134,7 @@ function collectAffectedItems(
     }
   }
 
-  return items.sort((a, b) => a.name.localeCompare(b.name));
+  return items.sort((a, b) => compareCodePoints(a.name, b.name));
 }
 
 /**
@@ -179,14 +181,16 @@ export function generateChangePlan(
     }),
   );
 
-  // Gather impact analysis for each referenced capability
+  // Gather impact analysis for each referenced capability. Index the graph
+  // once instead of rebuilding adjacency lists for every target.
   const impacts: ImpactSurface[] = [];
   const targetNames = new Set<string>();
+  const analyze = createImpactAnalyzer(graph);
 
   for (const change of capabilityChanges) {
     targetNames.add(change.capability);
     const capTarget = `capability:${change.capability}`;
-    const impact = analyzeImpact(graph, capTarget, specs);
+    const impact = analyze(capTarget);
     if (impact) {
       impacts.push(impact);
     }
@@ -194,7 +198,7 @@ export function generateChangePlan(
     // Also analyze new entities
     for (const entity of change.newEntities ?? []) {
       const entityTarget = `entity:${entity}`;
-      const entityImpact = analyzeImpact(graph, entityTarget, specs);
+      const entityImpact = analyze(entityTarget);
       if (entityImpact) {
         impacts.push(entityImpact);
       }
@@ -214,9 +218,15 @@ export function generateChangePlan(
       });
     }
   }
+  // Capability lookup by name; the first spec with a name wins, as with Array.find.
+  const capabilityByName = new Map<string, CapabilitySpec>();
+  for (const cap of specs.capabilities) {
+    if (!capabilityByName.has(cap.name)) capabilityByName.set(cap.name, cap);
+  }
+
   // Add entities referenced by capabilities
   for (const change of capabilityChanges) {
-    const cap = specs.capabilities.find((c) => c.name === change.capability);
+    const cap = capabilityByName.get(change.capability);
     if (cap) {
       for (const ent of cap.entities) {
         if (!entitySeen.has(ent)) {
@@ -240,7 +250,7 @@ export function generateChangePlan(
       }
     }
   }
-  affectedEntities.sort((a, b) => a.name.localeCompare(b.name));
+  affectedEntities.sort((a, b) => compareCodePoints(a.name, b.name));
 
   const affectedModules = collectAffectedItems(impacts, 'affectedModules', targetNames);
   const affectedPolicies = collectAffectedItems(impacts, 'affectedPolicies', targetNames);
@@ -248,9 +258,11 @@ export function generateChangePlan(
   const affectedRoutes = collectAffectedItems(impacts, 'affectedRoutes', targetNames);
 
   // Also add modules from capabilities directly
+  const moduleNames = new Set(affectedModules.map((m) => m.name));
   for (const change of capabilityChanges) {
-    const cap = specs.capabilities.find((c) => c.name === change.capability);
-    if (cap && !affectedModules.some((m) => m.name === cap.module)) {
+    const cap = capabilityByName.get(change.capability);
+    if (cap && !moduleNames.has(cap.module)) {
+      moduleNames.add(cap.module);
       affectedModules.push({
         name: cap.module,
         impact: 'direct',
@@ -258,7 +270,7 @@ export function generateChangePlan(
       });
     }
   }
-  affectedModules.sort((a, b) => a.name.localeCompare(b.name));
+  affectedModules.sort((a, b) => compareCodePoints(a.name, b.name));
 
   // Collect test paths
   const testsLikelyAffected = [

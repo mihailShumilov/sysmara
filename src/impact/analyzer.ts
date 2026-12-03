@@ -41,10 +41,31 @@ export function analyzeImpact(
   target: string,
   _specs?: SystemSpecs
 ): ImpactSurface | null {
-  const targetNode = graph.nodes.find((n) => n.id === target);
-  if (!targetNode) {
-    return null;
+  return createImpactAnalyzer(graph)(target);
+}
+
+/**
+ * Indexes a graph once and returns a function that runs {@link analyzeImpact}
+ * for any target against that index. Use it when analyzing many targets of the
+ * same, unchanging graph; results are identical to calling `analyzeImpact`.
+ *
+ * @param graph - The system dependency graph to index.
+ * @returns A function mapping a target node id to its impact surface, or `null`
+ *   if the target node is not in the graph.
+ */
+export function createImpactAnalyzer(graph: SystemGraph): (target: string) => ImpactSurface | null {
+  // Traversed nodes resolve to the last node with a given id. The target
+  // resolves to the first one; that only differs if ids repeat.
+  const nodeMap = new Map<string, GraphNode>();
+  let hasDuplicateIds = false;
+  for (const node of graph.nodes) {
+    const size = nodeMap.size;
+    nodeMap.set(node.id, node);
+    if (nodeMap.size === size) hasDuplicateIds = true;
   }
+  const findTarget = hasDuplicateIds
+    ? (id: string) => graph.nodes.find((n) => n.id === id)
+    : (id: string) => nodeMap.get(id);
 
   // Build adjacency lists (both directions)
   const outgoing = new Map<string, GraphEdge[]>();
@@ -66,24 +87,36 @@ export function analyzeImpact(
     }
   }
 
+  return (target: string) => analyzeIndexed(findTarget(target), target, nodeMap, outgoing, incoming);
+}
+
+/** BFS impact analysis over prebuilt node and adjacency indexes. */
+function analyzeIndexed(
+  targetNode: GraphNode | undefined,
+  target: string,
+  nodeMap: ReadonlyMap<string, GraphNode>,
+  outgoing: ReadonlyMap<string, GraphEdge[]>,
+  incoming: ReadonlyMap<string, GraphEdge[]>,
+): ImpactSurface | null {
+  if (!targetNode) {
+    return null;
+  }
+
   // BFS traversal with max depth 3
   const visited = new Set<string>();
   const affectedNodes: GraphNode[] = [];
-  const nodeMap = new Map<string, GraphNode>();
-  for (const node of graph.nodes) {
-    nodeMap.set(node.id, node);
-  }
 
   interface QueueEntry {
     nodeId: string;
     depth: number;
   }
 
+  // Dequeue with a read cursor: Array.shift() is O(n) per call.
   const queue: QueueEntry[] = [{ nodeId: target, depth: 0 }];
   visited.add(target);
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head] as QueueEntry;
 
     if (current.nodeId !== target) {
       const node = nodeMap.get(current.nodeId);

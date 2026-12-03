@@ -48,6 +48,13 @@ describe('generateDockerfile', () => {
     expect(result.content).toContain('USER sysmara');
     expect(result.content).toContain('EXPOSE 3000');
   });
+
+  it('compiles the app and runs the built server entry', () => {
+    const { content } = generateDockerfile();
+    expect(content).toContain('RUN npx sysmara build && npx tsc -p tsconfig.json');
+    expect(content).toContain('CMD ["node", "dist/app/server.js"]');
+    expect(content).not.toContain('"app/server.js"');
+  });
 });
 
 describe('generateDockerignore', () => {

@@ -12,7 +12,12 @@ import {
   flowStepSchema,
   safeEditZoneSpecSchema,
   glossaryTermSchema,
+  graphNodeSchema,
+  handlerContextSchema,
 } from '../../src/spec/schemas.js';
+import { specErrorMap } from '../../src/spec/zod-messages.js';
+import { z } from 'zod';
+import { must, omit } from '../helpers/assert.js';
 
 // ── Helpers ──
 
@@ -206,32 +211,33 @@ describe('entitySpecSchema', () => {
   });
 
   it('accepts entity with field constraints', () => {
-    const entity = validEntity();
-    entity.fields[0]!.constraints = [{ type: 'minLength', value: 1 }];
+    const base = validEntity();
+    const [first, ...rest] = base.fields;
+    const entity = { ...base, fields: [{ ...must(first), constraints: [{ type: 'minLength', value: 1 }] }, ...rest] };
     const result = entitySpecSchema.safeParse(entity);
     expect(result.success).toBe(true);
   });
 
   it('rejects missing name', () => {
-    const { name: _, ...noName } = validEntity();
+    const noName = omit(validEntity(), 'name');
     const result = entitySpecSchema.safeParse(noName);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing description', () => {
-    const { description: _, ...noDesc } = validEntity();
+    const noDesc = omit(validEntity(), 'description');
     const result = entitySpecSchema.safeParse(noDesc);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing fields', () => {
-    const { fields: _, ...noFields } = validEntity();
+    const noFields = omit(validEntity(), 'fields');
     const result = entitySpecSchema.safeParse(noFields);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing module', () => {
-    const { module: _, ...noModule } = validEntity();
+    const noModule = omit(validEntity(), 'module');
     const result = entitySpecSchema.safeParse(noModule);
     expect(result.success).toBe(false);
   });
@@ -299,6 +305,37 @@ describe('capabilityFieldSchema', () => {
 // ── capabilitySpecSchema ──
 
 describe('capabilitySpecSchema', () => {
+  it('accepts optional explicit operation, route and transition', () => {
+    const cap = {
+      ...validCapability(),
+      operation: 'transition',
+      route: { method: 'POST', path: '/users/:id/promote' },
+      transition: { field: 'role', to: 'admin' },
+    };
+    const result = capabilitySpecSchema.safeParse(cap);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.operation).toBe('transition');
+      expect(result.data.route).toEqual({ method: 'POST', path: '/users/:id/promote' });
+      expect(result.data.transition).toEqual({ field: 'role', to: 'admin' });
+    }
+  });
+
+  it('rejects an unknown operation', () => {
+    const result = capabilitySpecSchema.safeParse({ ...validCapability(), operation: 'upsert' });
+    expect(result.success).toBe(false);
+  });
+
+  it('rejects a route with an unsupported method or a relative path', () => {
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), route: { method: 'HEAD', path: '/x' } }).success).toBe(false);
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), route: { method: 'GET', path: 'users' } }).success).toBe(false);
+  });
+
+  it('rejects a transition with an empty field or target', () => {
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), transition: { field: '', to: 'x' } }).success).toBe(false);
+    expect(capabilitySpecSchema.safeParse({ ...validCapability(), transition: { field: 'status' } }).success).toBe(false);
+  });
+
   it('accepts a valid capability', () => {
     const result = capabilitySpecSchema.safeParse(validCapability());
     expect(result.success).toBe(true);
@@ -319,37 +356,37 @@ describe('capabilitySpecSchema', () => {
   });
 
   it('rejects missing name', () => {
-    const { name: _, ...noCap } = validCapability();
+    const noCap = omit(validCapability(), 'name');
     const result = capabilitySpecSchema.safeParse(noCap);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing entities', () => {
-    const { entities: _, ...noEntities } = validCapability();
+    const noEntities = omit(validCapability(), 'entities');
     const result = capabilitySpecSchema.safeParse(noEntities);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing input', () => {
-    const { input: _, ...noInput } = validCapability();
+    const noInput = omit(validCapability(), 'input');
     const result = capabilitySpecSchema.safeParse(noInput);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing output', () => {
-    const { output: _, ...noOutput } = validCapability();
+    const noOutput = omit(validCapability(), 'output');
     const result = capabilitySpecSchema.safeParse(noOutput);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing policies', () => {
-    const { policies: _, ...noPolicies } = validCapability();
+    const noPolicies = omit(validCapability(), 'policies');
     const result = capabilitySpecSchema.safeParse(noPolicies);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing invariants', () => {
-    const { invariants: _, ...noInvariants } = validCapability();
+    const noInvariants = omit(validCapability(), 'invariants');
     const result = capabilitySpecSchema.safeParse(noInvariants);
     expect(result.success).toBe(false);
   });
@@ -433,19 +470,19 @@ describe('policySpecSchema', () => {
   });
 
   it('rejects missing actor', () => {
-    const { actor: _, ...noActor } = validPolicy();
+    const noActor = omit(validPolicy(), 'actor');
     const result = policySpecSchema.safeParse(noActor);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing capabilities', () => {
-    const { capabilities: _, ...noCaps } = validPolicy();
+    const noCaps = omit(validPolicy(), 'capabilities');
     const result = policySpecSchema.safeParse(noCaps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing conditions', () => {
-    const { conditions: _, ...noConds } = validPolicy();
+    const noConds = omit(validPolicy(), 'conditions');
     const result = policySpecSchema.safeParse(noConds);
     expect(result.success).toBe(false);
   });
@@ -493,13 +530,13 @@ describe('invariantSpecSchema', () => {
   });
 
   it('rejects missing entity', () => {
-    const { entity: _, ...noEntity } = validInvariant();
+    const noEntity = omit(validInvariant(), 'entity');
     const result = invariantSpecSchema.safeParse(noEntity);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing rule', () => {
-    const { rule: _, ...noRule } = validInvariant();
+    const noRule = omit(validInvariant(), 'rule');
     const result = invariantSpecSchema.safeParse(noRule);
     expect(result.success).toBe(false);
   });
@@ -526,25 +563,25 @@ describe('moduleSpecSchema', () => {
   });
 
   it('rejects missing entities', () => {
-    const { entities: _, ...noEntities } = validModule();
+    const noEntities = omit(validModule(), 'entities');
     const result = moduleSpecSchema.safeParse(noEntities);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing capabilities', () => {
-    const { capabilities: _, ...noCaps } = validModule();
+    const noCaps = omit(validModule(), 'capabilities');
     const result = moduleSpecSchema.safeParse(noCaps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing allowedDependencies', () => {
-    const { allowedDependencies: _, ...noDeps } = validModule();
+    const noDeps = omit(validModule(), 'allowedDependencies');
     const result = moduleSpecSchema.safeParse(noDeps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing forbiddenDependencies', () => {
-    const { forbiddenDependencies: _, ...noForbidden } = validModule();
+    const noForbidden = omit(validModule(), 'forbiddenDependencies');
     const result = moduleSpecSchema.safeParse(noForbidden);
     expect(result.success).toBe(false);
   });
@@ -607,19 +644,19 @@ describe('flowSpecSchema', () => {
   });
 
   it('rejects missing trigger', () => {
-    const { trigger: _, ...noTrigger } = validFlow();
+    const noTrigger = omit(validFlow(), 'trigger');
     const result = flowSpecSchema.safeParse(noTrigger);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing steps', () => {
-    const { steps: _, ...noSteps } = validFlow();
+    const noSteps = omit(validFlow(), 'steps');
     const result = flowSpecSchema.safeParse(noSteps);
     expect(result.success).toBe(false);
   });
 
   it('rejects missing module', () => {
-    const { module: _, ...noModule } = validFlow();
+    const noModule = omit(validFlow(), 'module');
     const result = flowSpecSchema.safeParse(noModule);
     expect(result.success).toBe(false);
   });
@@ -705,5 +742,48 @@ describe('glossaryTermSchema', () => {
       definition: 'test',
     });
     expect(result.success).toBe(false);
+  });
+});
+
+// ── Zod 4 behaviour preserved by the shared schemas ──
+
+describe('zod 4 migration — preserved schema behaviour', () => {
+  it('handlerContextSchema still accepts a missing body', () => {
+    const result = handlerContextSchema.safeParse({
+      params: {},
+      query: {},
+      actor: { id: 'u1', roles: [], attributes: {} },
+      capability: 'c',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('record schemas validate values and keep string keys', () => {
+    expect(graphNodeSchema.safeParse({ id: 'a', type: 'entity', name: 'n', metadata: { x: 1 } }).success).toBe(true);
+    expect(graphNodeSchema.safeParse({ id: 'a', type: 'entity', name: 'n', metadata: [] }).success).toBe(false);
+    expect(handlerContextSchema.shape.params.safeParse({ id: 1 }).success).toBe(false);
+  });
+
+  it('object schemas still strip unknown keys instead of rejecting them', () => {
+    const result = entitySpecSchema.safeParse({ ...validEntity(), extra: true });
+    expect(result.success).toBe(true);
+    expect(result.data).not.toHaveProperty('extra');
+  });
+});
+
+// ── Security regression: GHSA-mrhx-c7xc-m3w5 ──
+
+describe('GHSA-mrhx-c7xc-m3w5 — oversized constrained collections', () => {
+  it('rejects an oversized constrained array with a single size issue, without validating every element', () => {
+    const bounded = z.array(entitySpecSchema).max(10);
+    const oversized = Array.from({ length: 200_000 }, () => ({ name: 1 }));
+
+    // One issue (not one per element) shows zod stopped at the size check; no wall-clock bound.
+    const result = bounded.safeParse(oversized, { error: specErrorMap });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toHaveLength(1);
+    expect(result.error?.issues[0]?.code).toBe('too_big');
+    expect(result.error?.issues[0]?.message).toBe('Array must contain at most 10 element(s)');
   });
 });

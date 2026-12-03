@@ -5,9 +5,11 @@
  * Docker environment, and environment files.
  */
 
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { success } from '../format.js';
+import { ensureDir, writeTextFile } from '../shared.js';
+import { parseSpecDirectory } from '../../spec/index.js';
+import { scaffoldSpecs } from '../../scaffold/index.js';
 import type { DatabaseProvider } from '../../database/adapter.js';
 import {
   generateDockerCompose,
@@ -28,16 +30,13 @@ import {
 export interface InitOptions {
   db: DatabaseProvider;
   orm: 'sysmara-orm' | 'prisma' | 'drizzle' | 'typeorm';
+  /**
+   * Scaffold TODO stubs instead of working handlers (`--no-implement`): the
+   * stubs for the starter specs are written to app/ right away (a later
+   * `sysmara build` never overwrites them) and the npm build scripts run
+   * `sysmara build --no-implement`.
+   */
   noImplement?: boolean;
-}
-
-async function ensureDir(dirPath: string): Promise<void> {
-  await fs.mkdir(dirPath, { recursive: true });
-}
-
-async function writeFile(filePath: string, content: string): Promise<void> {
-  await ensureDir(path.dirname(filePath));
-  await fs.writeFile(filePath, content, 'utf-8');
 }
 
 /**
@@ -51,6 +50,7 @@ export async function commandInit(
   options: InitOptions = { db: 'postgresql', orm: 'sysmara-orm' },
 ): Promise<void> {
   const { db, orm } = options;
+  const implement = options.noImplement !== true;
   console.log('Initializing SysMARA project...\n');
   console.log(`  Database: ${db}`);
   console.log(`  ORM:      ${orm}\n`);
@@ -202,8 +202,8 @@ export async function commandInit(
       - name: create_account
         action: create_user
         onFailure: abort
-      - name: send_welcome_email
-        action: send_welcome_email
+      - name: load_user
+        action: get_user
         onFailure: skip
 `;
 
@@ -256,7 +256,7 @@ export async function commandInit(
   ];
 
   for (const [filePath, content] of specFiles) {
-    await writeFile(path.join(cwd, filePath), content);
+    await writeTextFile(path.join(cwd, filePath), content);
     console.log(`  created ${filePath}`);
   }
 
@@ -278,50 +278,62 @@ database:
   connectionString: "${connStr}"
 `;
 
-  await writeFile(path.join(cwd, 'sysmara.config.yaml'), configYaml);
+  await writeTextFile(path.join(cwd, 'sysmara.config.yaml'), configYaml);
   console.log('  created sysmara.config.yaml');
+
+  // --no-implement: write TODO stubs now, so the default-implement `sysmara build` keeps them
+  if (!implement) {
+    const parsed = await parseSpecDirectory(path.join(cwd, 'system'));
+    if (parsed.specs) {
+      for (const file of scaffoldSpecs(parsed.specs, { implement: false }).files) {
+        const rel = `app/${file.path}`;
+        await writeTextFile(path.join(cwd, rel), file.content);
+        console.log(`  created ${rel}`);
+      }
+    }
+  }
 
   // 4. Generate environment files
   const envExample = generateEnvExample(db);
-  await writeFile(path.join(cwd, envExample.path), envExample.content);
+  await writeTextFile(path.join(cwd, envExample.path), envExample.content);
   console.log(`  created ${envExample.path}`);
 
   const envLocal = generateEnvLocal(db);
-  await writeFile(path.join(cwd, envLocal.path), envLocal.content);
+  await writeTextFile(path.join(cwd, envLocal.path), envLocal.content);
   console.log(`  created ${envLocal.path}`);
 
   // 5. Generate Docker files
   const compose = generateDockerCompose(db);
-  await writeFile(path.join(cwd, compose.path), compose.content);
+  await writeTextFile(path.join(cwd, compose.path), compose.content);
   console.log(`  created ${compose.path}`);
 
   const dockerfile = generateDockerfile();
-  await writeFile(path.join(cwd, dockerfile.path), dockerfile.content);
+  await writeTextFile(path.join(cwd, dockerfile.path), dockerfile.content);
   console.log(`  created ${dockerfile.path}`);
 
   const dockerignore = generateDockerignore();
-  await writeFile(path.join(cwd, dockerignore.path), dockerignore.content);
+  await writeTextFile(path.join(cwd, dockerignore.path), dockerignore.content);
   console.log(`  created ${dockerignore.path}`);
 
   // 6. Generate .gitignore
   const gitignore = generateGitignore(db);
-  await writeFile(path.join(cwd, gitignore.path), gitignore.content);
+  await writeTextFile(path.join(cwd, gitignore.path), gitignore.content);
   console.log(`  created ${gitignore.path}`);
 
   // 7. Generate package.json with npm scripts
   const projectName = path.basename(cwd);
-  const packageJson = generatePackageJson(projectName, db);
-  await writeFile(path.join(cwd, packageJson.path), packageJson.content);
+  const packageJson = generatePackageJson(projectName, db, undefined, { implement });
+  await writeTextFile(path.join(cwd, packageJson.path), packageJson.content);
   console.log(`  created ${packageJson.path}`);
 
   // 8. Generate README.md
   const readme = generateReadme(projectName, db, orm);
-  await writeFile(path.join(cwd, readme.path), readme.content);
+  await writeTextFile(path.join(cwd, readme.path), readme.content);
   console.log(`  created ${readme.path}`);
 
   // 9. Generate tsconfig.json
   const tsconfig = generateTsconfig();
-  await writeFile(path.join(cwd, tsconfig.path), tsconfig.content);
+  await writeTextFile(path.join(cwd, tsconfig.path), tsconfig.content);
   console.log(`  created ${tsconfig.path}`);
 
   // 10. Print next steps
@@ -332,7 +344,11 @@ database:
   if (db !== 'sqlite') {
     console.log('  docker compose up -d  — Start local database');
   }
-  console.log('  sysmara build         — Validate specs, compile, scaffold, generate schema');
+  if (implement) {
+    console.log('  sysmara build         — Validate specs, compile, scaffold, generate schema');
+  } else {
+    console.log('  sysmara build --no-implement — Validate specs, compile, scaffold TODO stubs, generate schema');
+  }
   console.log('  sysmara start         — Start the server with auto-wired routes');
   console.log('  sysmara validate      — Validate all specs');
   console.log('  sysmara doctor        — Run comprehensive health check');

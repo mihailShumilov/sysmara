@@ -27,6 +27,12 @@ import type {
 import { evaluateCondition } from './condition-evaluator.js';
 import { FlowExecutionLog } from './execution-log.js';
 
+/** A step that finished successfully, kept for saga compensation. */
+interface CompletedStep {
+  step: FlowSpec['steps'][number];
+  record: StepExecutionRecord;
+}
+
 /**
  * A pluggable capability handler function.
  * Allows testing without a real database by providing in-memory handlers.
@@ -168,12 +174,11 @@ export class FlowExecutor {
     };
 
     const stepRecords: StepExecutionRecord[] = [];
-    const completedSteps: Array<{ stepIndex: number; record: StepExecutionRecord }> = [];
+    const completedSteps: CompletedStep[] = [];
     let flowStatus: FlowStatus = 'running';
     let flowError: FlowError | undefined;
 
-    for (let i = 0; i < flow.steps.length; i++) {
-      const step = flow.steps[i]!;
+    for (const step of flow.steps) {
 
       // Check condition before running
       if (step.condition) {
@@ -224,7 +229,7 @@ export class FlowExecutor {
 
       const stepStart = Date.now();
       const stepInput: Record<string, unknown> = { ...context.input, ...context.stepOutputs };
-      let stepRecord: StepExecutionRecord = {
+      const stepRecord: StepExecutionRecord = {
         stepName: step.name,
         action: step.action,
         status: 'running',
@@ -297,7 +302,7 @@ export class FlowExecutor {
       stepRecords.push(stepRecord);
 
       if (success) {
-        completedSteps.push({ stepIndex: i, record: stepRecord });
+        completedSteps.push({ step, record: stepRecord });
         continue;
       }
 
@@ -317,7 +322,6 @@ export class FlowExecutor {
           flowStatus = 'compensating';
           flowError = lastError;
           const compensationRecords = await this.runCompensation(
-            flow,
             completedSteps,
             context,
           );
@@ -395,7 +399,9 @@ export class FlowExecutor {
         );
       }
 
-      if (step.onFailure === 'compensate' && step.compensation) {
+      // runCompensation() runs the compensation of every completed step, not
+      // just steps whose own onFailure is "compensate" — validate them all.
+      if (step.compensation) {
         capabilitiesRequired.push(step.compensation);
         if (!this.capabilityMap.has(step.compensation)) {
           errors.push(
@@ -404,11 +410,10 @@ export class FlowExecutor {
         }
       }
 
-      if (step.onFailure === 'compensate' && !step.compensation) {
-        warnings.push(
-          `Step "${step.name}" has onFailure:"compensate" but no compensation capability defined`,
-        );
-      }
+      // No compensation is required on a step with onFailure "compensate":
+      // that strategy undoes the steps that completed *before* the failing
+      // one, and the failing step's own compensation never runs (it did not
+      // complete). A step's compensation is only used when a later step fails.
     }
 
     // Check trigger capability exists
@@ -448,19 +453,19 @@ export class FlowExecutor {
   /**
    * Runs saga compensation for all previously completed steps in reverse order.
    * For each completed step that has a compensation capability, invokes the
-   * compensation handler.
+   * compensation handler. The failing step is not in `completedSteps`, so its
+   * own compensation is never run; completed steps are compensated regardless
+   * of their own `onFailure` strategy.
    */
   private async runCompensation(
-    flow: FlowSpec,
-    completedSteps: Array<{ stepIndex: number; record: StepExecutionRecord }>,
+    completedSteps: CompletedStep[],
     context: FlowContext,
   ): Promise<StepExecutionRecord[]> {
     const compensationRecords: StepExecutionRecord[] = [];
 
     // Process in reverse order
-    for (let i = completedSteps.length - 1; i >= 0; i--) {
-      const { stepIndex } = completedSteps[i]!;
-      const step = flow.steps[stepIndex]!;
+    for (const completed of [...completedSteps].reverse()) {
+      const { step } = completed;
 
       if (!step.compensation) {
         continue;
@@ -469,7 +474,7 @@ export class FlowExecutor {
       const compStart = Date.now();
       const compInput: Record<string, unknown> = {
         ...context.input,
-        originalOutput: completedSteps[i]!.record.output,
+        originalOutput: completed.record.output,
       };
 
       const compRecord: StepExecutionRecord = {
@@ -488,7 +493,7 @@ export class FlowExecutor {
         compRecord.output = output;
         compRecord.status = 'compensated';
         // Mark original step as compensated too
-        completedSteps[i]!.record.compensationRun = true;
+        completed.record.compensationRun = true;
       } catch (err) {
         const error = err instanceof Error ? err : new Error(String(err));
         compRecord.status = 'failed';

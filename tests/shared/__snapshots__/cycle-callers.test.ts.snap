@@ -1,0 +1,349 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`module cycle detectors (characterization) > scenario duplicateModuleName 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: a → b → a",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: a, b, a",
+    },
+  ],
+  "boundaries": [
+    [
+      "a",
+      "b",
+      "a",
+    ],
+  ],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: a -> b -> a",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: a -> b -> a",
+      "path": "modules.a.allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the circular dependency between modules: a, b, a",
+    },
+  ],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario laterRoot 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: c → d → e → c",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: c, d, e, c",
+    },
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: d → e → d",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: d, e, d",
+    },
+  ],
+  "boundaries": [
+    [
+      "c",
+      "d",
+      "e",
+      "c",
+    ],
+    [
+      "d",
+      "e",
+      "d",
+    ],
+  ],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: c -> d -> e -> c",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:c",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: d -> e -> d",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:d",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: c -> d -> e -> c",
+      "path": "modules.c.allowedDependencies",
+      "severity": "error",
+      "source": "module:c",
+      "suggestion": "Break the circular dependency between modules: c, d, e, c",
+    },
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: d -> e -> d",
+      "path": "modules.d.allowedDependencies",
+      "severity": "error",
+      "source": "module:d",
+      "suggestion": "Break the circular dependency between modules: d, e, d",
+    },
+  ],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario none 1`] = `
+{
+  "ax302": [],
+  "boundaries": [],
+  "validator": [],
+  "zone": [],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario overlapping 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: users → workspaces → users",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: users, workspaces, users",
+    },
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: users → billing → users",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: users, billing, users",
+    },
+  ],
+  "boundaries": [
+    [
+      "users",
+      "workspaces",
+      "users",
+    ],
+    [
+      "users",
+      "billing",
+      "users",
+    ],
+  ],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: users -> workspaces -> users",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:users",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: users -> billing -> users",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:users",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: users -> workspaces -> users",
+      "path": "modules.users.allowedDependencies",
+      "severity": "error",
+      "source": "module:users",
+      "suggestion": "Break the circular dependency between modules: users, workspaces, users",
+    },
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: users -> billing -> users",
+      "path": "modules.users.allowedDependencies",
+      "severity": "error",
+      "source": "module:users",
+      "suggestion": "Break the circular dependency between modules: users, billing, users",
+    },
+  ],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario self 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: a → a",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: a, a",
+    },
+  ],
+  "boundaries": [],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: a -> a",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: a -> a",
+      "path": "modules.a.allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the circular dependency between modules: a, a",
+    },
+  ],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario three 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: a → b → c → a",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: a, b, c, a",
+    },
+  ],
+  "boundaries": [
+    [
+      "a",
+      "b",
+      "c",
+      "a",
+    ],
+  ],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: a -> b -> c -> a",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: a -> b -> c -> a",
+      "path": "modules.a.allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the circular dependency between modules: a, b, c, a",
+    },
+  ],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario two 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: a → b → a",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: a, b, a",
+    },
+  ],
+  "boundaries": [
+    [
+      "a",
+      "b",
+      "a",
+    ],
+  ],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: a -> b -> a",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: a -> b -> a",
+      "path": "modules.a.allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the circular dependency between modules: a, b, a",
+    },
+  ],
+}
+`;
+
+exports[`module cycle detectors (characterization) > scenario unknownAndDuplicateDeps 1`] = `
+{
+  "ax302": [
+    {
+      "code": "AX302",
+      "message": "Circular module dependency detected: a → b → a",
+      "severity": "error",
+      "source": "modules",
+      "suggestion": "Break the circular dependency between modules: a, b, a",
+    },
+  ],
+  "boundaries": [
+    [
+      "a",
+      "b",
+      "a",
+    ],
+  ],
+  "validator": [
+    {
+      "code": "MODULE_DEPENDENCY_CYCLE",
+      "message": "Module dependency cycle detected: a -> b -> a",
+      "path": "allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the cycle by removing one of the dependencies",
+    },
+  ],
+  "zone": [
+    {
+      "code": "BOUNDARY_CIRCULAR_DEP",
+      "message": "Circular module dependency detected: a -> b -> a",
+      "path": "modules.a.allowedDependencies",
+      "severity": "error",
+      "source": "module:a",
+      "suggestion": "Break the circular dependency between modules: a, b, a",
+    },
+  ],
+}
+`;

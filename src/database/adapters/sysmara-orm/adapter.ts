@@ -5,35 +5,13 @@
  * into the unified adapter contract used by the framework's database layer.
  */
 
-import type { DatabaseAdapter } from '../../adapter.js';
+import type { DatabaseAdapter, DatabaseProvider } from '../../adapter.js';
 import type { GeneratedFile } from '../../../compiler/capability-compiler.js';
 import type { SystemSpecs, CapabilitySpec } from '../../../types/index.js';
 import { generateSchema } from './schema-generator.js';
 import { MigrationEngine } from './migration-engine.js';
-
-/**
- * Converts a snake_case or kebab-case name to PascalCase.
- *
- * @param name - The input name
- * @returns PascalCase string
- */
-function toPascalCase(name: string): string {
-  return name
-    .split(/[-_]/)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join('');
-}
-
-/**
- * Converts a snake_case or kebab-case name to camelCase.
- *
- * @param name - The input name
- * @returns camelCase string
- */
-function toCamelCase(name: string): string {
-  const pascal = toPascalCase(name);
-  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
-}
+import { toPascalCase, toCamelCase } from '../../../shared/naming.js';
+import { buildTimestamp, migrationTimestamp } from '../../../shared/build-time.js';
 
 /**
  * Maps a SysMARA field type to a TypeScript type string.
@@ -92,7 +70,9 @@ function generateRepositorySource(capability: CapabilitySpec, allSpecs: SystemSp
     const fields = entity.fields.map((f) => {
       const tsType = mapTsType(f.type);
       const optional = !f.required ? '?' : '';
-      return `  ${toCamelCase(f.name)}${optional}: ${tsType};`;
+      // Keys match the column names: SysmaraRepository validates data keys against them
+      const key = /^[A-Za-z_$][\w$]*$/.test(f.name) ? f.name : JSON.stringify(f.name);
+      return `  ${key}${optional}: ${tsType};`;
     });
 
     interfaces.push(`/** Entity interface for "${entityName}". */\nexport interface ${ifaceName} {\n${fields.join('\n')}\n}`);
@@ -117,8 +97,7 @@ function generateRepositorySource(capability: CapabilitySpec, allSpecs: SystemSp
 // DO NOT EDIT — this file will be regenerated
 // ============================================================
 
-import type { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
-import type { SysmaraRepository } from '../../src/database/adapters/sysmara-orm/repository.js';
+import type { SysmaraORM, SysmaraRepository } from '@sysmara/core';
 
 ${interfaces.join('\n\n')}
 
@@ -149,12 +128,11 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
    * including constraints, foreign keys, and provider-specific types.
    *
    * @param specs - The complete system specifications
+   * @param provider - Target database provider (defaults to `postgresql`)
    * @returns An array of generated schema files
    */
-  generateSchema(specs: SystemSpecs): GeneratedFile[] {
-    // Default to postgresql — the adapter config isn't threaded through
-    // the DatabaseAdapter interface, matching the pattern of other adapters
-    const sqlContent = generateSchema(specs, 'postgresql');
+  generateSchema(specs: SystemSpecs, provider: DatabaseProvider = 'postgresql'): GeneratedFile[] {
+    const sqlContent = generateSchema(specs, provider);
 
     return [
       {
@@ -173,14 +151,15 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
    *
    * @param prev - The previous system specifications
    * @param next - The updated system specifications
+   * @param provider - Target database provider (defaults to `postgresql`)
    * @returns An array of generated migration files
    */
-  generateMigration(prev: SystemSpecs, next: SystemSpecs): GeneratedFile[] {
-    const engine = new MigrationEngine('postgresql');
+  generateMigration(prev: SystemSpecs, next: SystemSpecs, provider: DatabaseProvider = 'postgresql'): GeneratedFile[] {
+    const engine = new MigrationEngine(provider);
     const plan = engine.diff(prev, next);
     const sql = engine.generateSQL(plan);
     const impact = engine.analyzeImpact(plan, next);
-    const timestamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const timestamp = migrationTimestamp();
 
     return [
       {
@@ -201,7 +180,8 @@ export const sysmaraOrmAdapter: DatabaseAdapter = {
               requiresReview: plan.requiresReview,
             },
             impact,
-            generatedAt: new Date().toISOString(),
+            // SOURCE_DATE_EPOCH when set (ADR-014); the file name keeps the wall clock
+            generatedAt: buildTimestamp(),
           },
           null,
           2,

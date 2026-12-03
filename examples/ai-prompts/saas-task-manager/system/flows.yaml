@@ -23,10 +23,11 @@ flows:
       - name: create_workspace
         action: create_workspace
         onFailure: abort
+        compensation: delete_workspace
       - name: invite_member
         action: invite_member
         onFailure: compensate
-        compensation: create_workspace
+        compensation: remove_member
       - name: send_welcome
         action: send_welcome
         onFailure: skip

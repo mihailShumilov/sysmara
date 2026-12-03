@@ -5,6 +5,8 @@
  */
 
 import type { SystemSpecs } from '../types/index.js';
+import { readPackageVersion } from '../shared/package-version.js';
+import { stampScaffold } from '../shared/scaffold-stamp.js';
 import {
   generateEntityStub,
   generateCapabilityStub,
@@ -18,6 +20,7 @@ import {
   generatePolicyImpl,
   generateInvariantImpl,
   generateServiceImpl,
+  indexScaffold,
 } from './generators-impl.js';
 
 /**
@@ -46,14 +49,19 @@ export interface ScaffoldOutput {
  * Options for scaffold generation.
  *
  * @property implement - When true, generate working implementations instead of TODO stubs.
+ * @property version - The `@sysmara/core` version recorded in each file's
+ *   `// Scaffolded-By:` stamp (defaults to the installed package's version).
  */
 export interface ScaffoldOptions {
   implement?: boolean;
+  version?: string;
 }
 
 /**
  * Generates starter TypeScript implementation files for all entities, capabilities,
  * policies, invariants, and module services defined in the system specs.
+ * Every file carries a `// Scaffolded-By: @sysmara/core@<version>` stamp
+ * (see shared/scaffold-stamp), checked by `sysmara doctor` (AX505).
  *
  * @param specs - The parsed system specifications.
  * @param options - Generation options. When `implement` is true, generates real logic.
@@ -64,10 +72,10 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
   const impl = options.implement ?? false;
 
   const genEntity = impl ? generateEntityImpl : generateEntityStub;
-  const genCapability = impl ? generateCapabilityImpl : generateCapabilityStub;
   const genPolicy = impl ? generatePolicyImpl : generatePolicyStub;
   const genInvariant = impl ? generateInvariantImpl : generateInvariantStub;
-  const genService = impl ? generateServiceImpl : generateServiceStub;
+  // One set of name indexes for the whole run keeps scaffolding linear in the spec size.
+  const index = indexScaffold(specs);
 
   for (const entity of specs.entities) {
     files.push({
@@ -80,7 +88,7 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
   for (const capability of specs.capabilities) {
     files.push({
       path: `capabilities/${capability.name}.ts`,
-      content: genCapability(capability, specs),
+      content: impl ? generateCapabilityImpl(capability, specs, index) : generateCapabilityStub(capability, specs),
       source: `capability:${capability.name}`,
     });
   }
@@ -104,10 +112,11 @@ export function scaffoldSpecs(specs: SystemSpecs, options: ScaffoldOptions = {})
   for (const mod of specs.modules) {
     files.push({
       path: `services/${mod.name}.ts`,
-      content: genService(mod, specs),
+      content: impl ? generateServiceImpl(mod, specs, index) : generateServiceStub(mod, specs, index.capabilities),
       source: `module:${mod.name}`,
     });
   }
 
-  return { files };
+  const version = options.version ?? readPackageVersion();
+  return { files: files.map((file) => ({ ...file, content: stampScaffold(file.content, version) })) };
 }

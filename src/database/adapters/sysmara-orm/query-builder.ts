@@ -9,9 +9,47 @@
  */
 
 import type { CapabilitySpec, EntitySpec, SystemSpecs } from '../../../types/index.js';
+import { ValidationError } from '../../../runtime/errors.js';
 
 /** The type of SQL operation to build. */
 export type QueryOperation = 'select' | 'insert' | 'update' | 'delete';
+
+/** A validated SQL sort direction. */
+export type OrderDirection = 'ASC' | 'DESC';
+
+/**
+ * Normalizes an untrusted sort direction (e.g. from `?order_dir=`) to a
+ * SQL keyword. Only `asc`/`desc` (case-insensitive) are accepted, so the value
+ * is safe to interpolate into an `ORDER BY` clause.
+ *
+ * @param value - The raw direction value
+ * @returns `'ASC'` or `'DESC'`
+ * @throws ValidationError (HTTP 400) for any other value
+ */
+export function normalizeOrderDirection(value: unknown): OrderDirection {
+  if (typeof value === 'string') {
+    const upper = value.toUpperCase();
+    if (upper === 'ASC' || upper === 'DESC') {
+      return upper;
+    }
+  }
+  throw new ValidationError('Invalid order direction: expected "asc" or "desc"', {
+    field: 'order_dir',
+  });
+}
+
+/**
+ * Ensures a pagination value is a non-negative safe integer.
+ *
+ * @param name - The option name, used in the error message
+ * @param value - The value to check
+ * @throws ValidationError (HTTP 400) if the value is not a non-negative integer
+ */
+function validatePaginationValue(name: 'limit' | 'offset', value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new ValidationError(`Invalid ${name}: must be a non-negative integer`, { field: name });
+  }
+}
 
 /**
  * A built SQL query with its parameterized template and metadata.
@@ -51,31 +89,36 @@ function validateEntityAccess(capability: CapabilitySpec, entityName: string): v
 /**
  * Validates that all fields in a data object are defined on the target entity.
  *
+ * Field names usually come from the request (query filters, `order_by`,
+ * body keys), so an unknown name is the client's mistake: it is reported as a
+ * ValidationError (HTTP 400) whose `details.fields` lists the offending names.
+ *
  * @param entity - The entity spec to validate against
  * @param fields - The field names to check
- * @throws Error if any field is not declared on the entity
+ * @throws ValidationError (HTTP 400, `details: { entity, fields }`) if any field is not declared on the entity
  */
 function validateFieldAccess(entity: EntitySpec, fields: string[]): void {
   const entityFields = new Set(entity.fields.map((f) => f.name));
   const invalid = fields.filter((f) => !entityFields.has(f));
   if (invalid.length > 0) {
-    throw new Error(
+    throw new ValidationError(
       `Fields [${invalid.join(', ')}] are not defined on entity "${entity.name}". ` +
         `Valid fields: [${[...entityFields].join(', ')}]`,
+      { entity: entity.name, fields: invalid },
     );
   }
 }
 
 /**
- * Resolves an entity spec by name from the system specs.
+ * Resolves an entity spec by name from an entity index.
  *
- * @param specs - The complete system specifications
+ * @param entities - Entity specs by name
  * @param entityName - The entity name to resolve
  * @returns The resolved EntitySpec
  * @throws Error if the entity is not found in the specs
  */
-function resolveEntity(specs: SystemSpecs, entityName: string): EntitySpec {
-  const entity = specs.entities.find((e) => e.name === entityName);
+function resolveEntity(entities: ReadonlyMap<string, EntitySpec>, entityName: string): EntitySpec {
+  const entity = entities.get(entityName);
   if (!entity) {
     throw new Error(`Entity "${entityName}" not found in system specs.`);
   }
@@ -94,7 +137,25 @@ export class CapabilityQueryBuilder {
    *
    * @param specs - The complete system specifications for entity resolution
    */
-  constructor(private specs: SystemSpecs) {}
+  constructor(specs: SystemSpecs) {
+    for (const entity of specs.entities) {
+      // The first declaration wins, as a linear search would
+      if (!this.entities.has(entity.name)) this.entities.set(entity.name, entity);
+    }
+  }
+
+  /** Entity specs by name, indexed once so per-request lookups are O(1). */
+  private readonly entities = new Map<string, EntitySpec>();
+
+  /**
+   * The spec of an entity.
+   *
+   * @param entityName - The entity name
+   * @returns The entity spec, or `undefined` when the specs do not declare it
+   */
+  entitySpec(entityName: string): EntitySpec | undefined {
+    return this.entities.get(entityName);
+  }
 
   /**
    * Builds a SELECT query scoped to a capability's declared entities.
@@ -103,6 +164,8 @@ export class CapabilityQueryBuilder {
    * @param entityName - The entity to query
    * @param options - Optional filters and field selection
    * @returns The built query with parameterized SQL
+   * @throws ValidationError if `orderDir` is not asc/desc or `limit`/`offset`
+   *   is not a non-negative integer
    */
   select(
     capability: CapabilitySpec,
@@ -113,11 +176,12 @@ export class CapabilityQueryBuilder {
       limit?: number;
       offset?: number;
       orderBy?: string;
-      orderDir?: 'ASC' | 'DESC';
+      /** Sort direction; validated case-insensitively at runtime. */
+      orderDir?: OrderDirection | Lowercase<OrderDirection>;
     } = {},
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
 
     const selectedFields = options.fields ?? entity.fields.map((f) => f.name);
     if (options.fields) {
@@ -138,17 +202,22 @@ export class CapabilityQueryBuilder {
       parts.push(`WHERE ${conditions.join(' AND ')}`);
     }
 
+    const orderDir: OrderDirection =
+      options.orderDir === undefined ? 'ASC' : normalizeOrderDirection(options.orderDir);
+
     if (options.orderBy) {
       validateFieldAccess(entity, [options.orderBy]);
-      parts.push(`ORDER BY "${options.orderBy}" ${options.orderDir ?? 'ASC'}`);
+      parts.push(`ORDER BY "${options.orderBy}" ${orderDir}`);
     }
 
     if (options.limit !== undefined) {
+      validatePaginationValue('limit', options.limit);
       parts.push(`LIMIT $${paramIdx++}`);
       params.push(options.limit);
     }
 
     if (options.offset !== undefined) {
+      validatePaginationValue('offset', options.offset);
       parts.push(`OFFSET $${paramIdx++}`);
       params.push(options.offset);
     }
@@ -173,7 +242,7 @@ export class CapabilityQueryBuilder {
    */
   selectById(capability: CapabilitySpec, entityName: string, id: string): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
     const fields = entity.fields.map((f) => f.name);
     const columns = fields.map((f) => `"${f}"`).join(', ');
 
@@ -201,7 +270,7 @@ export class CapabilityQueryBuilder {
     data: Record<string, unknown>,
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
     const fields = Object.keys(data);
     validateFieldAccess(entity, fields);
 
@@ -227,6 +296,7 @@ export class CapabilityQueryBuilder {
    * @param id - The row ID to update
    * @param data - The column-value pairs to set
    * @returns The built query with parameterized SQL
+   * @throws ValidationError (HTTP 400) if `data` has no fields to set
    */
   update(
     capability: CapabilitySpec,
@@ -235,8 +305,13 @@ export class CapabilityQueryBuilder {
     data: Record<string, unknown>,
   ): BuiltQuery {
     validateEntityAccess(capability, entityName);
-    const entity = resolveEntity(this.specs, entityName);
+    const entity = resolveEntity(this.entities, entityName);
     const fields = Object.keys(data);
+    if (fields.length === 0) {
+      throw new ValidationError(`Update of "${entityName}" requires at least one field to set`, {
+        entity: entityName,
+      });
+    }
     validateFieldAccess(entity, fields);
 
     let paramIdx = 1;

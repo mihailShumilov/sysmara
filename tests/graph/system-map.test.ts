@@ -1,5 +1,6 @@
 import { buildSystemMap } from '../../src/graph/system-map.js';
 import type { SystemSpecs } from '../../src/types/index.js';
+import { must } from '../helpers/assert.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -16,6 +17,17 @@ function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
 }
 
 describe('buildSystemMap', () => {
+  it('orders modules and capabilities by code point, independent of locale', () => {
+    const mod = (name: string) => ({ name, description: name, entities: [], capabilities: [], allowedDependencies: [], forbiddenDependencies: [] });
+    const cap = (name: string) => ({ name, description: name, module: 'beta', entities: [], input: [], output: [], policies: [], invariants: [] });
+    const map = buildSystemMap(makeSpecs({
+      modules: [mod('beta'), mod('Zeta'), mod('alpha')],
+      capabilities: [cap('item_y'), cap('item_k'), cap('Item_z'), cap('item_i')],
+    }));
+    expect(map.modules.map((m) => m.name)).toEqual(['Zeta', 'alpha', 'beta']);
+    expect(map.capabilities.map((c) => c.name)).toEqual(['Item_z', 'item_i', 'item_k', 'item_y']);
+  });
+
   it('should produce empty map from empty specs', () => {
     const map = buildSystemMap(makeSpecs());
     expect(map.modules).toEqual([]);
@@ -58,7 +70,7 @@ describe('buildSystemMap', () => {
 
     const map = buildSystemMap(specs);
     expect(map.modules).toHaveLength(1);
-    const authModule = map.modules[0]!;
+    const authModule = must(map.modules[0]);
     expect(authModule.name).toBe('auth');
     expect(authModule.entities).toEqual(['Role', 'User']); // sorted
     expect(authModule.capabilities).toEqual(['create-user']);
@@ -115,7 +127,7 @@ describe('buildSystemMap', () => {
 
     const map = buildSystemMap(specs);
     expect(map.capabilities).toHaveLength(1);
-    const cap = map.capabilities[0]!;
+    const cap = must(map.capabilities[0]);
     expect(cap.name).toBe('create-user');
     expect(cap.module).toBe('auth');
     expect(cap.entities).toEqual(['User']);
@@ -195,7 +207,7 @@ describe('buildSystemMap', () => {
     ];
 
     const map = buildSystemMap(specs, routes);
-    const cap = map.capabilities[0]!;
+    const cap = must(map.capabilities[0]);
     expect(cap.routes).toEqual(['POST /users']);
   });
 });

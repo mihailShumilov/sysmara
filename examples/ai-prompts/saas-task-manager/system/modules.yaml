@@ -21,6 +21,9 @@ modules:
       - get_workspace
       - list_workspaces
       - invite_member
+      - send_welcome
+      - delete_workspace
+      - remove_member
     allowedDependencies:
       - auth
     forbiddenDependencies: []
@@ -39,6 +42,7 @@ modules:
       - assign_task
       - complete_task
       - add_comment
+      - send_task_notification
     allowedDependencies:
       - workspaces
       - auth

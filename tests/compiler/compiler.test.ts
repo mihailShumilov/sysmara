@@ -1,3 +1,4 @@
+import { describe, it, expect } from 'vitest';
 import { compileCapabilities } from '../../src/compiler/capability-compiler.js';
 import type { SystemSpecs } from '../../src/types/index.js';
 
@@ -33,7 +34,8 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    expect(result.files).toHaveLength(3);
+    // route, test scaffold and metadata, then the wiring: per capability, policies, index, handlers, invariants
+    expect(result.files).toHaveLength(8);
 
     const paths = result.files.map((f) => f.path);
     expect(paths).toContain('routes/create-user.ts');
@@ -65,9 +67,10 @@ describe('compileCapabilities', () => {
 
     const result = compileCapabilities(specs);
     const routeFile = result.files.find((f) => f.path.endsWith('create-user.ts') && f.path.startsWith('routes/'));
-    expect(routeFile).toBeDefined();
+    expect(routeFile?.path).toBe('routes/create-user.ts');
+    expect(routeFile?.zone).toBe('generated');
 
-    const content = routeFile!.content;
+    const content = routeFile?.content ?? '';
     expect(content).toContain('capability:create-user');
     expect(content).toContain('Creates a new user account');
     expect(content).toContain('Module: auth');
@@ -99,9 +102,10 @@ describe('compileCapabilities', () => {
 
     const result = compileCapabilities(specs);
     const testFile = result.files.find((f) => f.path.endsWith('.test.ts'));
-    expect(testFile).toBeDefined();
+    expect(testFile?.path).toBe('tests/create-user.test.ts');
+    expect(testFile?.zone).toBe('editable');
 
-    const content = testFile!.content;
+    const content = testFile?.content ?? '';
     expect(content).toContain("describe('create-user'");
     expect(content).toContain("should enforce policy: admin-only");
     expect(content).toContain("should enforce policy: rate-limit");
@@ -149,9 +153,9 @@ describe('compileCapabilities', () => {
 
     const result = compileCapabilities(specs);
     const metadataFile = result.files.find((f) => f.path.endsWith('.json'));
-    expect(metadataFile).toBeDefined();
+    expect(metadataFile?.path).toBe('metadata/create-user.json');
 
-    const metadata = JSON.parse(metadataFile!.content);
+    const metadata = JSON.parse(metadataFile?.content ?? '{}');
     expect(metadata.name).toBe('create-user');
     expect(metadata.module).toBe('auth');
     expect(metadata.entities).toHaveLength(1);
@@ -183,24 +187,33 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    expect(result.manifest.files).toHaveLength(3);
-    expect(result.manifest.generatedAt).toBeDefined();
+    expect(result.manifest.files).toHaveLength(8);
+    expect(new Date(result.manifest.generatedAt).toISOString()).toBe(result.manifest.generatedAt);
+    expect(result.manifest.files.map((f) => f.path)).toEqual([
+      'routes/create-user.ts',
+      'tests/create-user.test.ts',
+      'metadata/create-user.json',
+      'wiring/capabilities/create-user.ts',
+      'wiring/policies.ts',
+      'wiring/index.ts',
+      'handlers-index.ts',
+      'invariants-index.ts',
+    ]);
 
     for (const entry of result.manifest.files) {
-      expect(entry.path).toBeDefined();
-      expect(entry.source).toBe('capability:create-user');
+      expect(entry.source).toMatch(/^(capability:create-user|wiring:(policies|index|handlers|invariants))$/);
       expect(entry.checksum).toMatch(/^[a-f0-9]{64}$/); // SHA-256 hex
       expect(typeof entry.regenerable).toBe('boolean');
     }
 
     // Route handler is generated zone (regenerable), test scaffold is editable (not regenerable)
     const routeEntry = result.manifest.files.find((f) => f.path.startsWith('routes/'));
-    expect(routeEntry!.zone).toBe('generated');
-    expect(routeEntry!.regenerable).toBe(true);
+    expect(routeEntry?.zone).toBe('generated');
+    expect(routeEntry?.regenerable).toBe(true);
 
     const testEntry = result.manifest.files.find((f) => f.path.startsWith('tests/'));
-    expect(testEntry!.zone).toBe('editable');
-    expect(testEntry!.regenerable).toBe(false);
+    expect(testEntry?.zone).toBe('editable');
+    expect(testEntry?.regenerable).toBe(false);
   });
 
   it('should produce multiple file sets for multiple capabilities', () => {
@@ -230,9 +243,9 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    // 3 files per capability * 2 capabilities = 6
-    expect(result.files).toHaveLength(6);
-    expect(result.manifest.files).toHaveLength(6);
+    // 4 files per capability * 2 capabilities + 4 shared wiring files = 12
+    expect(result.files).toHaveLength(12);
+    expect(result.manifest.files).toHaveLength(12);
 
     const routeFiles = result.files.filter((f) => f.path.startsWith('routes/'));
     expect(routeFiles).toHaveLength(2);
@@ -256,8 +269,8 @@ describe('compileCapabilities', () => {
 
     const result = compileCapabilities(specs);
     const routeFile = result.files.find((f) => f.path.startsWith('routes/'));
-    expect(routeFile!.content).toContain('CreateUserAccountInput');
-    expect(routeFile!.content).toContain('CreateUserAccountOutput');
+    expect(routeFile?.content).toContain('export interface CreateUserAccountInput {');
+    expect(routeFile?.content).toContain('export interface CreateUserAccountOutput {');
   });
 
   it('should report diagnostics for undefined entity references', () => {
@@ -277,7 +290,6 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    expect(result.diagnostics.length).toBeGreaterThan(0);
-    expect(result.diagnostics[0]!.code).toBe('CAP_UNDEFINED_ENTITY');
+    expect(result.diagnostics.map((d) => [d.code, d.severity])).toEqual([['CAP_UNDEFINED_ENTITY', 'error']]);
   });
 });

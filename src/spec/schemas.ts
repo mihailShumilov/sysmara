@@ -47,6 +47,31 @@ export const capabilityFieldSchema = z.object({
   description: z.string().optional(),
 });
 
+/** Zod schema for {@link CapabilityOperation} values. */
+export const capabilityOperationSchema = z.enum([
+  'create',
+  'read',
+  'list',
+  'update',
+  'delete',
+  'transition',
+  'associate',
+  'dissociate',
+  'custom',
+]);
+
+/** Zod schema for an explicit capability {@link CapabilityRoute}. */
+export const capabilityRouteSchema = z.object({
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']),
+  path: z.string().regex(/^\//, 'Route path must start with "/"'),
+});
+
+/** Zod schema for an explicit capability {@link CapabilityTransition}. */
+export const capabilityTransitionSchema = z.object({
+  field: z.string().min(1),
+  to: z.string().min(1),
+});
+
 /** Zod schema for validating {@link CapabilitySpec} objects. */
 export const capabilitySpecSchema = z.object({
   name: z.string(),
@@ -59,6 +84,9 @@ export const capabilitySpecSchema = z.object({
   invariants: z.array(z.string()),
   sideEffects: z.array(z.string()).optional(),
   idempotent: z.boolean().optional(),
+  operation: capabilityOperationSchema.optional(),
+  route: capabilityRouteSchema.optional(),
+  transition: capabilityTransitionSchema.optional(),
 });
 
 // ── Policy ──
@@ -197,7 +225,7 @@ export const graphNodeSchema = z.object({
   id: z.string(),
   type: graphNodeTypeSchema,
   name: z.string(),
-  metadata: z.record(z.unknown()),
+  metadata: z.record(z.string(), z.unknown()),
 });
 
 /** Zod schema for validating {@link GraphEdgeType} values. */
@@ -219,7 +247,7 @@ export const graphEdgeSchema = z.object({
   source: z.string(),
   target: z.string(),
   type: graphEdgeTypeSchema,
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Zod schema for validating {@link SystemGraph} objects. */
@@ -289,16 +317,25 @@ export const routeSpecSchema = z.object({
 export const actorContextSchema = z.object({
   id: z.string(),
   roles: z.array(z.string()),
-  attributes: z.record(z.unknown()),
+  attributes: z.record(z.string(), z.unknown()),
 });
 
 /** Zod schema for validating {@link HandlerContext} objects. */
 export const handlerContextSchema = z.object({
-  params: z.record(z.string()),
-  query: z.record(z.string()),
-  body: z.unknown(),
+  params: z.record(z.string(), z.string()),
+  query: z.record(z.string(), z.string()),
+  body: z.unknown().optional(),
   actor: actorContextSchema,
   capability: z.string(),
+  request: z.object({ method: z.string(), path: z.string() }).optional(),
+});
+
+/** Zod schema for validating {@link DatabaseConfig} objects (the `database` config section). */
+export const databaseConfigSchema = z.object({
+  adapter: z.enum(['prisma', 'drizzle', 'typeorm', 'sysmara-orm']),
+  provider: z.enum(['postgresql', 'mysql', 'sqlite']),
+  outputDir: z.string().optional(),
+  connectionString: z.string().optional(),
 });
 
 /** Zod schema for validating {@link SysmaraConfig} objects. */
@@ -312,6 +349,7 @@ export const sysmaraConfigSchema = z.object({
   port: z.number(),
   host: z.string(),
   logLevel: z.enum(['debug', 'info', 'warn', 'error']),
+  database: databaseConfigSchema.optional(),
 });
 
 // ── Generated Manifest ──

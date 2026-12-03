@@ -8,10 +8,9 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { SysmaraConfig } from '../../types/index.js';
-import { parseSpecDirectory } from '../../spec/index.js';
 import { getAdapter, listAdapters } from '../../database/index.js';
-import type { AdapterName } from '../../database/index.js';
 import { header, success, error, info, bullet, section } from '../format.js';
+import { parseSpecsOrExit, printJson } from '../shared.js';
 
 /**
  * Resolves where generated database files should be written.
@@ -48,6 +47,24 @@ async function writeGeneratedFile(rootDir: string, relPath: string, content: str
 }
 
 /**
+ * Writes the files an adapter generated under `outputDir` (created only when
+ * there is something to write).
+ *
+ * @param outputDir - Absolute directory the adapter's relative paths resolve against
+ * @param files - The adapter output
+ * @returns The absolute paths written, in order
+ */
+async function writeAdapterFiles(outputDir: string, files: ReadonlyArray<{ path: string; content: string }>): Promise<string[]> {
+  if (files.length === 0) return [];
+  await fs.mkdir(outputDir, { recursive: true });
+  const written: string[] = [];
+  for (const file of files) {
+    written.push(await writeGeneratedFile(outputDir, file.path, file.content));
+  }
+  return written;
+}
+
+/**
  * Handles `sysmara db generate` — generates database schema files
  * using the configured adapter.
  *
@@ -67,7 +84,7 @@ export async function commandDbGenerate(
     process.exit(1);
   }
 
-  const adapter = getAdapter(dbConfig.adapter as AdapterName);
+  const adapter = getAdapter(dbConfig.adapter);
   if (!adapter) {
     const available = listAdapters();
     console.error(error(`Database adapter "${dbConfig.adapter}" is not registered.`));
@@ -79,35 +96,23 @@ export async function commandDbGenerate(
     process.exit(1);
   }
 
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
-  const files = adapter.generateSchema(result.specs);
+  const specs = await parseSpecsOrExit(cwd, config);
+  const files = adapter.generateSchema(specs, dbConfig.provider);
 
   // Materialise generated schema to disk under database.outputDir (preferred)
   // or generatedDir as a fallback. This is what users expect from a
   // command named `db generate` — JSON-mode previously returned the content
   // but no files were ever written.
   const outputDir = resolveDbOutputDir(cwd, config);
-  const writtenPaths: string[] = [];
-  if (files.length > 0) {
-    await fs.mkdir(outputDir, { recursive: true });
-    for (const file of files) {
-      const written = await writeGeneratedFile(outputDir, file.path, file.content);
-      writtenPaths.push(written);
-    }
-  }
+  const writtenPaths = await writeAdapterFiles(outputDir, files);
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       adapter: adapter.name,
       outputDir,
       written: writtenPaths,
       files,
-    }, null, 2));
+    });
     return;
   }
 
@@ -145,19 +150,13 @@ export async function commandDbMigrate(
     process.exit(1);
   }
 
-  const adapter = getAdapter(dbConfig.adapter as AdapterName);
+  const adapter = getAdapter(dbConfig.adapter);
   if (!adapter) {
     console.error(error(`Database adapter "${dbConfig.adapter}" is not registered.`));
     process.exit(1);
   }
 
-  const specDir = path.resolve(cwd, config.specDir);
-  const result = await parseSpecDirectory(specDir);
-  if (!result.specs) {
-    console.error(error('Failed to parse specs. Run "sysmara validate" for details.'));
-    process.exit(1);
-  }
-  const specs = result.specs;
+  const specs = await parseSpecsOrExit(cwd, config);
 
   // Phase 1: generate migration from empty specs to current
   const emptySpecs = {
@@ -171,25 +170,18 @@ export async function commandDbMigrate(
     glossary: [],
   };
 
-  const files = adapter.generateMigration(emptySpecs, specs);
+  const files = adapter.generateMigration(emptySpecs, specs, dbConfig.provider);
 
   const outputDir = resolveDbOutputDir(cwd, config);
-  const writtenPaths: string[] = [];
-  if (files.length > 0) {
-    await fs.mkdir(outputDir, { recursive: true });
-    for (const file of files) {
-      const written = await writeGeneratedFile(outputDir, file.path, file.content);
-      writtenPaths.push(written);
-    }
-  }
+  const writtenPaths = await writeAdapterFiles(outputDir, files);
 
   if (jsonMode) {
-    console.log(JSON.stringify({
+    printJson({
       adapter: adapter.name,
       outputDir,
       written: writtenPaths,
       files,
-    }, null, 2));
+    });
     return;
   }
 
@@ -232,7 +224,7 @@ export async function commandDbStatus(
   };
 
   if (jsonMode) {
-    console.log(JSON.stringify(status, null, 2));
+    printJson(status);
     return;
   }
 
@@ -247,7 +239,7 @@ export async function commandDbStatus(
       console.log(info(`Output Dir: ${dbConfig.outputDir}`));
     }
 
-    const adapter = getAdapter(dbConfig.adapter as AdapterName);
+    const adapter = getAdapter(dbConfig.adapter);
     if (adapter) {
       console.log(success(`Adapter "${dbConfig.adapter}" is registered and ready.`));
     } else {

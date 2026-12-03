@@ -356,6 +356,8 @@ capabilities:
       - Restores inventory
 
   - name: process_payment
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Process payment for an order
     module: orders
     entities:
@@ -413,6 +415,8 @@ capabilities:
       - stock_must_be_positive
 
   - name: check_stock
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
     description: Check current stock availability for a product
     module: inventory
     entities:
@@ -496,3 +500,48 @@ capabilities:
       - customer_owner_policy
     invariants: []
     idempotent: true
+
+  - name: send_order_confirmation
+    # Hand-written handler: no generic behaviour (sysmara start answers 501 until it is implemented)
+    operation: custom
+    description: Email the customer an order confirmation with items, totals and payment status
+    module: orders
+    entities:
+      - order
+      - customer
+    input:
+      - name: order_id
+        type: uuid
+        required: true
+        description: ID of the confirmed order
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the confirmation email was dispatched
+    policies:
+      - buyer_policy
+    invariants: []
+
+  - name: send_cancellation_notification
+    description: Email the customer that their order was cancelled and any payment refunded
+    module: orders
+    # :id is the cancelled order; it is loaded before policies run, so
+    # order_owner_policy can compare the actor with its customer_id. The
+    # route parameter is the only order id, so the body takes no input.
+    operation: custom
+    route:
+      method: POST
+      path: /orders/:id/cancellation-notification
+    entities:
+      - order
+      - customer
+    input: []
+    output:
+      - name: sent
+        type: boolean
+        required: true
+        description: Whether the cancellation email was dispatched
+    policies:
+      - order_owner_policy
+    invariants: []

@@ -1,4 +1,5 @@
-import { toPascalCase, toCamelCase, mapFieldType } from '../../src/scaffold/type-utils.js';
+import { mapFieldType, renderFieldLines } from '../../src/scaffold/type-utils.js';
+import { toPascalCase, toCamelCase } from '../../src/shared/naming.js';
 
 describe('toPascalCase', () => {
   it('converts hyphen-delimited strings', () => {
@@ -76,5 +77,22 @@ describe('mapFieldType', () => {
     expect(mapFieldType('String')).toBe('string');
     expect(mapFieldType('NUMBER')).toBe('number');
     expect(mapFieldType('Boolean')).toBe('boolean');
+  });
+});
+
+describe('renderFieldLines', () => {
+  it('renders properties with optional markers, mapped types and descriptions', () => {
+    expect(renderFieldLines([
+      { name: 'id', type: 'string', required: true, description: 'Primary key' },
+      { name: 'due-date', type: 'date', required: false },
+    ])).toBe('  /** Primary key */\n  id: string;\n  "due-date"?: Date;');
+  });
+
+  it('applies the indent to every line', () => {
+    expect(renderFieldLines([{ name: 'n', type: 'integer', required: true, description: 'd' }], '    ')).toBe('    /** d */\n    n: number;');
+  });
+
+  it('escapes comment terminators in descriptions', () => {
+    expect(renderFieldLines([{ name: 'x', type: 'string', required: true, description: 'a */ b' }])).toBe('  /** a *\\/ b */\n  x: string;');
   });
 });

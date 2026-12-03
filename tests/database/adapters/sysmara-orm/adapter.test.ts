@@ -1,0 +1,220 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  sysmaraOrmAdapter,
+  createSysmaraOrmAdapter,
+} from '../../../../src/database/adapters/sysmara-orm/adapter.js';
+import type { CapabilitySpec, SystemSpecs } from '../../../../src/types/index.js';
+
+function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
+  return {
+    entities: [
+      {
+        name: 'user',
+        description: 'A user',
+        module: 'auth',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'email', type: 'string', required: true },
+          { name: 'login_count', type: 'integer', required: false },
+          { name: 'created_at', type: 'datetime', required: true },
+        ],
+      },
+    ],
+    capabilities: [],
+    policies: [],
+    invariants: [],
+    modules: [],
+    flows: [],
+    safeEditZones: [],
+    glossary: [],
+    ...overrides,
+  };
+}
+
+function makeCapability(overrides: Partial<CapabilitySpec> = {}): CapabilitySpec {
+  return {
+    name: 'create_user',
+    description: 'Creates a user',
+    module: 'auth',
+    entities: ['user'],
+    input: [],
+    output: [],
+    policies: [],
+    invariants: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-01-02T03:04:05.000Z'));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('sysmaraOrmAdapter.generateSchema', () => {
+  it('emits sysmara-orm/schema.sql as a generated file', () => {
+    const files = sysmaraOrmAdapter.generateSchema(makeSpecs());
+    expect(files.map((f) => [f.path, f.source, f.zone])).toEqual([
+      ['sysmara-orm/schema.sql', 'database:sysmara-orm', 'generated'],
+    ]);
+  });
+
+  it('always targets postgresql regardless of the configured provider', () => {
+    const content = sysmaraOrmAdapter.generateSchema(makeSpecs())[0]?.content ?? '';
+    expect(content).toContain('-- Provider: postgresql');
+    expect(content).toContain('CREATE EXTENSION IF NOT EXISTS "pgcrypto";');
+  });
+});
+
+describe('sysmaraOrmAdapter.generateMigration', () => {
+  it('emits a timestamped SQL migration and a JSON plan', () => {
+    const files = sysmaraOrmAdapter.generateMigration(makeSpecs({ entities: [] }), makeSpecs());
+    expect(files.map((f) => f.path)).toEqual([
+      'sysmara-orm/migrations/20260102030405_migration.sql',
+      'sysmara-orm/migrations/20260102030405_migration.plan.json',
+    ]);
+    expect(files[0]?.content).toContain('-- Step 1: Create new table "user" with fields: id, email, login_count, created_at');
+  });
+
+  it('records the plan steps, risk and generation time in the JSON plan', () => {
+    const files = sysmaraOrmAdapter.generateMigration(makeSpecs({ entities: [] }), makeSpecs());
+    const plan = JSON.parse(files[1]?.content ?? '{}') as {
+      plan: { steps: Array<{ action: string; entity: string }>; riskLevel: string; requiresReview: boolean };
+      generatedAt: string;
+    };
+    expect(plan.plan.steps.map((s) => [s.action, s.entity])).toEqual([['create_table', 'user']]);
+    expect(plan.plan.riskLevel).toBe('low');
+    expect(plan.plan.requiresReview).toBe(false);
+    expect(plan.generatedAt).toBe('2026-01-02T03:04:05.000Z');
+  });
+
+  it('records SOURCE_DATE_EPOCH as the plan generation time; the file name keeps the wall clock', () => {
+    vi.stubEnv('SOURCE_DATE_EPOCH', '1700000000');
+    try {
+      const files = sysmaraOrmAdapter.generateMigration(makeSpecs({ entities: [] }), makeSpecs());
+      expect(files[1]?.path).toBe('sysmara-orm/migrations/20260102030405_migration.plan.json');
+      expect((JSON.parse(files[1]?.content ?? '{}') as { generatedAt: string }).generatedAt).toBe('2023-11-14T22:13:20.000Z');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('sysmaraOrmAdapter.generateRepository', () => {
+  it('emits an empty repository class because it has no entity specs to resolve', () => {
+    const files = sysmaraOrmAdapter.generateRepository(makeCapability());
+    expect(files.map((f) => [f.path, f.source])).toEqual([
+      ['generated/repositories/create_user.repository.ts', 'capability:create_user'],
+    ]);
+    expect(files[0]?.content).toContain('export class CreateUserRepository {\n\n}');
+    expect(files[0]?.content).not.toContain('export interface');
+  });
+});
+
+describe('createSysmaraOrmAdapter', () => {
+  it('keeps the shared schema generator', () => {
+    const adapter = createSysmaraOrmAdapter(makeSpecs());
+    expect(adapter.name).toBe('sysmara-orm');
+    expect(adapter.generateSchema).toBe(sysmaraOrmAdapter.generateSchema);
+  });
+
+  it('emits typed entity interfaces and a scoped repository factory', () => {
+    const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
+    expect(content).toMatchInlineSnapshot(`
+      "// ============================================================
+      // GENERATED BY SYSMARA ORM
+      // Source: capability:create_user
+      // Edit Zone: generated
+      // DO NOT EDIT — this file will be regenerated
+      // ============================================================
+
+      import type { SysmaraORM, SysmaraRepository } from '@sysmara/core';
+
+      /** Entity interface for "user". */
+      export interface User {
+        id: string;
+        email: string;
+        login_count?: number;
+        created_at: Date;
+      }
+
+      /**
+       * Repository factory for the "create_user" capability.
+       * Provides typed data-access methods for: user.
+       */
+      export class CreateUserRepository {
+
+        /**
+         * Returns a SysmaraRepository for the "user" entity,
+         * scoped to the "create_user" capability.
+         *
+         * @param orm - The SysmaraORM instance
+         * @returns A typed SysmaraRepository<User>
+         */
+        static userRepository(orm: SysmaraORM): SysmaraRepository<User> {
+          return orm.repository<User>('user', 'create_user');
+        }
+      }
+      "
+    `);
+  });
+
+  it('skips capability entities that are not declared in the specs', () => {
+    const content = createSysmaraOrmAdapter(makeSpecs())
+      .generateRepository(makeCapability({ entities: ['user', 'ghost'] }))[0]?.content ?? '';
+    expect(content).toContain('static userRepository(');
+    expect(content).not.toContain('ghostRepository');
+    expect(content).not.toContain('interface Ghost');
+  });
+
+  it('imports ORM types from the published @sysmara/core package', () => {
+    const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
+    expect(content).toContain("from '@sysmara/core'");
+  });
+
+  it('declares interface fields with the entity column names', () => {
+    const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
+    expect(content).toContain('login_count?: number;');
+  });
+
+  it('quotes column names that are not valid identifiers', () => {
+    const specs = makeSpecs();
+    const user = specs.entities[0];
+    if (!user) throw new Error('fixture has no entity');
+    const odd = { ...specs, entities: [{ ...user, fields: [...user.fields, { name: 'zip-code', type: 'string', required: false }] }] };
+    const content = createSysmaraOrmAdapter(odd).generateRepository(makeCapability())[0]?.content ?? '';
+    expect(content).toContain('"zip-code"?: string;');
+  });
+
+  it('exports every symbol the generated file imports from @sysmara/core', async () => {
+    const content = createSysmaraOrmAdapter(makeSpecs()).generateRepository(makeCapability())[0]?.content ?? '';
+    const names = /import type \{ ([^}]+) \} from '@sysmara\/core'/.exec(content)?.[1]?.split(',').map((n) => n.trim()) ?? [];
+    expect(names).toEqual(['SysmaraORM', 'SysmaraRepository']);
+    const root: Record<string, unknown> = await import('../../../../src/index.js');
+    for (const name of names) expect(root[name], name).toBeDefined();
+  });
+});
+
+describe('provider selection', () => {
+  it('generates the schema for the requested provider and defaults to postgresql', () => {
+    const sqlite = sysmaraOrmAdapter.generateSchema(makeSpecs(), 'sqlite')[0]?.content ?? '';
+    expect(sqlite).toContain('-- Provider: sqlite');
+    expect(sqlite).not.toContain('CREATE EXTENSION');
+    expect(sqlite).toContain('"id" TEXT');
+    expect(sysmaraOrmAdapter.generateSchema(makeSpecs())[0]?.content).toContain('-- Provider: postgresql');
+  });
+
+  it('generates migrations for the requested provider', () => {
+    const files = sysmaraOrmAdapter.generateMigration(makeSpecs(), makeSpecs({ entities: [] }), 'sqlite');
+    expect(files[0]?.content).toContain('-- Provider: sqlite');
+    expect(files[0]?.content).toContain('DROP TABLE IF EXISTS "user";');
+    expect(files[0]?.content).not.toContain('CASCADE');
+  });
+
+  it('createSysmaraOrmAdapter forwards the provider', () => {
+    expect(createSysmaraOrmAdapter(makeSpecs()).generateSchema(makeSpecs(), 'mysql')[0]?.content).toContain('-- Provider: mysql');
+  });
+});
