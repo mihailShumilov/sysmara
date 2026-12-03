@@ -23,6 +23,7 @@ export {
   flowSpecSchema,
   safeEditZoneSpecSchema,
   glossaryTermSchema,
+  specErrorMap,
 } from './spec/index.js';
 
 // Graph — system dependency graph and module map generation

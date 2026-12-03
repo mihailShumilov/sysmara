@@ -12,7 +12,11 @@ import {
   flowStepSchema,
   safeEditZoneSpecSchema,
   glossaryTermSchema,
+  graphNodeSchema,
+  handlerContextSchema,
 } from '../../src/spec/schemas.js';
+import { specErrorMap } from '../../src/spec/zod-messages.js';
+import { z } from 'zod';
 import { must, omit } from '../helpers/assert.js';
 
 // ── Helpers ──
@@ -738,5 +742,50 @@ describe('glossaryTermSchema', () => {
       definition: 'test',
     });
     expect(result.success).toBe(false);
+  });
+});
+
+// ── Zod 4 behaviour preserved by the shared schemas ──
+
+describe('zod 4 migration — preserved schema behaviour', () => {
+  it('handlerContextSchema still accepts a missing body', () => {
+    const result = handlerContextSchema.safeParse({
+      params: {},
+      query: {},
+      actor: { id: 'u1', roles: [], attributes: {} },
+      capability: 'c',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('record schemas validate values and keep string keys', () => {
+    expect(graphNodeSchema.safeParse({ id: 'a', type: 'entity', name: 'n', metadata: { x: 1 } }).success).toBe(true);
+    expect(graphNodeSchema.safeParse({ id: 'a', type: 'entity', name: 'n', metadata: [] }).success).toBe(false);
+    expect(handlerContextSchema.shape.params.safeParse({ id: 1 }).success).toBe(false);
+  });
+
+  it('object schemas still strip unknown keys instead of rejecting them', () => {
+    const result = entitySpecSchema.safeParse({ ...validEntity(), extra: true });
+    expect(result.success).toBe(true);
+    expect(result.data).not.toHaveProperty('extra');
+  });
+});
+
+// ── Security regression: GHSA-mrhx-c7xc-m3w5 ──
+
+describe('GHSA-mrhx-c7xc-m3w5 — oversized constrained collections', () => {
+  it('rejects an oversized constrained array with a single size issue, without validating every element', () => {
+    const bounded = z.array(entitySpecSchema).max(10);
+    const oversized = Array.from({ length: 200_000 }, () => ({ name: 1 }));
+
+    const started = performance.now();
+    const result = bounded.safeParse(oversized, { error: specErrorMap });
+    const elapsedMs = performance.now() - started;
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues).toHaveLength(1);
+    expect(result.error?.issues[0]?.code).toBe('too_big');
+    expect(result.error?.issues[0]?.message).toBe('Array must contain at most 10 element(s)');
+    expect(elapsedMs).toBeLessThan(1000);
   });
 });

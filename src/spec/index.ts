@@ -55,4 +55,6 @@ export {
 
 export { parseSpecDirectory, parseSpecFile } from './parser.js';
 
+export { specErrorMap } from './zod-messages.js';
+
 export { crossValidate } from './validator.js';

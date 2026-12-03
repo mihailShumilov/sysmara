@@ -10,7 +10,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, extname, basename } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import type { ZodSchema, ZodError } from 'zod';
+import type { ZodType } from 'zod';
 import type { Diagnostic, SystemSpecs } from '../types/index.js';
 import {
   entitiesFileSchema,
@@ -30,6 +30,7 @@ import {
   safeEditZoneSpecSchema,
   glossaryTermSchema,
 } from './schemas.js';
+import { specErrorMap, formatIssuePath } from './zod-messages.js';
 
 /**
  * Reads a single YAML file from disk, parses it, and validates the result
@@ -52,7 +53,7 @@ import {
  */
 export async function parseSpecFile<T>(
   filePath: string,
-  schema: ZodSchema<T>,
+  schema: ZodType<T>,
 ): Promise<{ data: T | null; diagnostics: Diagnostic[] }> {
   const loaded = await readYamlFile(filePath);
   if (!loaded.ok) {
@@ -128,19 +129,19 @@ async function readYamlFile(filePath: string): Promise<LoadedYaml> {
 function validateParsed<T>(
   parsed: unknown,
   filePath: string,
-  schema: ZodSchema<T>,
+  schema: ZodType<T>,
 ): { data: T | null; diagnostics: Diagnostic[] } {
-  const result = schema.safeParse(parsed);
+  const result = schema.safeParse(parsed, { error: specErrorMap });
   if (!result.success) {
     const diagnostics: Diagnostic[] = [];
-    for (const issue of (result.error as ZodError).issues) {
+    for (const issue of result.error.issues) {
       diagnostics.push({
         code: 'SPEC_VALIDATION_ERROR',
         severity: 'error',
         message: issue.message,
         source: filePath,
-        path: issue.path.join('.'),
-        suggestion: `Check the value at path "${issue.path.join('.')}"`,
+        path: formatIssuePath(issue.path),
+        suggestion: `Check the value at path "${formatIssuePath(issue.path)}"`,
       });
     }
     return { data: null, diagnostics };
@@ -164,8 +165,8 @@ function isYamlFile(filePath: string): boolean {
 async function loadSpecItems<T>(
   specDir: string,
   specName: string,
-  schema: ZodSchema<T[]>,
-  itemSchema: ZodSchema<T>,
+  schema: ZodType<T[]>,
+  itemSchema: ZodType<T>,
 ): Promise<{ data: T[]; diagnostics: Diagnostic[] }> {
   const diagnostics: Diagnostic[] = [];
   const items: T[] = [];
@@ -194,7 +195,7 @@ async function loadSpecItems<T>(
           const obj = rawParsed as Record<string, unknown>;
           for (const key of wrapperKeys) {
             if (key in obj && Array.isArray(obj[key])) {
-              const unwrapped = schema.safeParse(obj[key]);
+              const unwrapped = schema.safeParse(obj[key], { error: specErrorMap });
               if (unwrapped.success) {
                 items.push(...unwrapped.data);
                 return { data: items, diagnostics };
@@ -206,7 +207,7 @@ async function loadSpecItems<T>(
                   severity: 'error',
                   message: issue.message,
                   source: filePath,
-                  path: `${key}.${issue.path.join('.')}`,
+                  path: `${key}.${formatIssuePath(issue.path)}`,
                 });
               }
               return { data: items, diagnostics };
@@ -275,7 +276,7 @@ async function loadSpecItems<T>(
         }
 
         if (Array.isArray(parsed)) {
-          const arrayResult = schema.safeParse(parsed);
+          const arrayResult = schema.safeParse(parsed, { error: specErrorMap });
           if (arrayResult.success) {
             items.push(...arrayResult.data);
           } else {
@@ -285,12 +286,12 @@ async function loadSpecItems<T>(
                 severity: 'error',
                 message: issue.message,
                 source: entryPath,
-                path: issue.path.join('.'),
+                path: formatIssuePath(issue.path),
               });
             }
           }
         } else {
-          const singleResult = itemSchema.safeParse(parsed);
+          const singleResult = itemSchema.safeParse(parsed, { error: specErrorMap });
           if (singleResult.success) {
             items.push(singleResult.data);
           } else {
@@ -300,7 +301,7 @@ async function loadSpecItems<T>(
                 severity: 'error',
                 message: issue.message,
                 source: entryPath,
-                path: issue.path.join('.'),
+                path: formatIssuePath(issue.path),
               });
             }
           }

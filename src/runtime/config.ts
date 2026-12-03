@@ -10,6 +10,7 @@ import * as path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import type { SysmaraConfig } from '../types/index.js';
 import { sysmaraConfigSchema } from '../spec/schemas.js';
+import { specErrorMap, formatIssuePath } from '../spec/zod-messages.js';
 
 /** Default configuration values applied when no config file or overrides are provided. */
 const DEFAULT_CONFIG: SysmaraConfig = {
@@ -151,10 +152,10 @@ export function resolveConfig(configPath?: string): SysmaraConfig {
     }
   }
 
-  const result = sysmaraConfigSchema.safeParse({ ...DEFAULT_CONFIG, ...fileValues });
+  const result = sysmaraConfigSchema.safeParse({ ...DEFAULT_CONFIG, ...fileValues }, { error: specErrorMap });
   if (!result.success) {
     const issues: ConfigIssue[] = result.error.issues.map((issue) => ({
-      path: issue.path.join('.'),
+      path: formatIssuePath(issue.path),
       message: issue.message,
     }));
     const details = issues.map((i) => `  - ${i.path || '(root)'}: ${i.message}`).join('\n');

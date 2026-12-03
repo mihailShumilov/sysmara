@@ -225,7 +225,7 @@ export const graphNodeSchema = z.object({
   id: z.string(),
   type: graphNodeTypeSchema,
   name: z.string(),
-  metadata: z.record(z.unknown()),
+  metadata: z.record(z.string(), z.unknown()),
 });
 
 /** Zod schema for validating {@link GraphEdgeType} values. */
@@ -247,7 +247,7 @@ export const graphEdgeSchema = z.object({
   source: z.string(),
   target: z.string(),
   type: graphEdgeTypeSchema,
-  metadata: z.record(z.unknown()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
 /** Zod schema for validating {@link SystemGraph} objects. */
@@ -317,14 +317,14 @@ export const routeSpecSchema = z.object({
 export const actorContextSchema = z.object({
   id: z.string(),
   roles: z.array(z.string()),
-  attributes: z.record(z.unknown()),
+  attributes: z.record(z.string(), z.unknown()),
 });
 
 /** Zod schema for validating {@link HandlerContext} objects. */
 export const handlerContextSchema = z.object({
-  params: z.record(z.string()),
-  query: z.record(z.string()),
-  body: z.unknown(),
+  params: z.record(z.string(), z.string()),
+  query: z.record(z.string(), z.string()),
+  body: z.unknown().optional(),
   actor: actorContextSchema,
   capability: z.string(),
   request: z.object({ method: z.string(), path: z.string() }).optional(),
