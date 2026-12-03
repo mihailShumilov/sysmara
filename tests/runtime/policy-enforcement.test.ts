@@ -455,3 +455,57 @@ describe('is_owner subject', () => {
     expect(() => enforcePolicies([owner('actor.attributes.delegate_id')], delegate, { resource: { owner_id: 'bob' } })).not.toThrow();
   });
 });
+
+describe('condition paths and unknown operators', () => {
+  const alice = actor({ id: 'alice', roles: ['member'], attributes: { department: 'ops', org: { id: 'o1' } } });
+
+  it('actor.attributes.* reads the attributes object, including nested paths', () => {
+    expect(matches({ field: 'actor.attributes.department', operator: 'eq', value: 'ops' }, alice)).toBe(true);
+    expect(matches({ field: 'actor.attributes.org.id', operator: 'eq', value: 'o1' }, alice)).toBe(true);
+    expect(matches({ field: 'actor.attributes.missing', operator: 'exists', value: 'false' }, alice)).toBe(true);
+    // actor.<key> is shorthand for actor.attributes.<key>
+    expect(matches({ field: 'actor.org.id', operator: 'eq', value: 'o1' }, alice)).toBe(true);
+  });
+
+  it('a bare field resolves against the actor (id, role, then attributes)', () => {
+    expect(matches({ field: 'department', operator: 'eq', value: 'ops' }, alice)).toBe(true);
+    expect(matches({ field: 'id', operator: 'eq', value: 'alice' }, alice)).toBe(true);
+    expect(matches({ field: 'role', operator: 'eq', value: 'member' }, alice)).toBe(true);
+    expect(matches({ field: 'department', operator: 'eq', value: 'sales' }, alice)).toBe(false);
+  });
+
+  it('action is the capability name; action.<sub> is absent', () => {
+    expect(matches({ field: 'action', operator: 'eq', value: 'get_post' }, alice, { action: 'get_post' })).toBe(true);
+    expect(matches({ field: 'capability', operator: 'eq', value: 'get_post' }, alice, { action: 'get_post' })).toBe(true);
+    expect(matches({ field: 'action.name', operator: 'eq', value: 'get_post' }, alice, { action: 'get_post' })).toBe(false);
+    expect(matches({ field: 'action.name', operator: 'exists', value: 'false' }, alice, { action: 'get_post' })).toBe(true);
+  });
+
+  const unknown = { field: 'actor.id', operator: 'matches_regex', value: '.*' } as unknown as PolicyCondition;
+
+  it('an unknown operator never makes an allow policy match (fail closed)', () => {
+    const allow = makePolicy({ name: 'weird_allow', conditions: [unknown] });
+    expect(policyConditionsMatch(allow, alice)).toBe(false);
+    expect(policyPermits(allow, alice)).toBe(false);
+    expect(() => enforcePolicies([allow], alice)).toThrow('Policy violation: weird_allow');
+  });
+
+  it('an unknown operator makes a deny policy fire (fail closed)', () => {
+    const deny = makePolicy({ name: 'weird_deny', effect: 'deny', conditions: [unknown] });
+    expect(policyPermits(deny, alice)).toBe(false);
+    expect(() => enforcePolicies([deny], alice)).toThrow('Policy violation: weird_deny');
+    // ...even when an allow policy permits the actor
+    expect(() => enforcePolicies([makePolicy({ conditions: [] }), deny], alice)).toThrow(ForbiddenError);
+  });
+
+  it('a deny policy with an unknown operator does not fire when another of its conditions is false', () => {
+    const deny = makePolicy({
+      name: 'weird_deny',
+      effect: 'deny',
+      conditions: [{ field: 'actor.roles', operator: 'has_role', value: 'banned' }, unknown],
+    });
+    expect(policyPermits(deny, alice)).toBe(true);
+    expect(() => enforcePolicies([deny], alice)).not.toThrow();
+    expect(() => enforcePolicies([deny], actor({ roles: ['banned'] }))).toThrow('Policy violation: weird_deny');
+  });
+});

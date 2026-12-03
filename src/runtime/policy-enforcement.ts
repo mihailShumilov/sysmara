@@ -183,7 +183,14 @@ function isPresent(value: unknown): boolean {
 }
 
 /**
- * Evaluates a single condition. Unknown operators never match (fail closed for allow).
+ * The outcome of evaluating a condition or policy: `'unknown'` when it cannot be
+ * evaluated (an operator this runtime does not know). See {@link evaluatePolicy}.
+ */
+type Truth = 'true' | 'false' | 'unknown';
+
+/**
+ * Evaluates a single condition. An unknown operator is `'unknown'`: the
+ * condition cannot be evaluated, so callers fail closed (see {@link evaluatePolicy}).
  *
  * Absent values (see {@link isAbsent}) — on the field side, or a referenced
  * value on the value side — make the condition false for every operator
@@ -191,6 +198,15 @@ function isPresent(value: unknown): boolean {
  * that is not there are false, so a `deny` policy never fires just because
  * the data it inspects was not loaded.
  */
+function evaluateCondition(condition: PolicyCondition, actor: ActorContext, context: PolicyEvaluationContext): Truth {
+  if (!KNOWN_OPERATORS.has(condition.operator)) return 'unknown';
+  return conditionHolds(condition, actor, context) ? 'true' : 'false';
+}
+
+/** The operators {@link conditionHolds} evaluates. */
+const KNOWN_OPERATORS: ReadonlySet<string> = new Set(['eq', 'neq', 'in', 'not_in', 'exists', 'has_role', 'is_owner']);
+
+/** Whether a condition with a known operator holds (see {@link evaluateCondition}). */
 function conditionHolds(condition: PolicyCondition, actor: ActorContext, context: PolicyEvaluationContext): boolean {
   const left = resolveField(condition.field, actor, context);
   switch (condition.operator) {
@@ -236,7 +252,32 @@ function conditionHolds(condition: PolicyCondition, actor: ActorContext, context
 }
 
 /**
+ * Evaluates a policy's conditions as a conjunction in three-valued logic: any
+ * `'false'` condition makes the policy `'false'`; otherwise any `'unknown'`
+ * (unevaluable) condition makes it `'unknown'`; otherwise it is `'true'`.
+ *
+ * Unknown never grants and never lets through: an `allow` policy permits only
+ * when `'true'`, and a `deny` policy forbids unless `'false'` (fail closed).
+ */
+function evaluatePolicy(policy: PolicySpec, actor: ActorContext, context: PolicyEvaluationContext): Truth {
+  let result: Truth = 'true';
+  for (const condition of policy.conditions) {
+    const truth = evaluateCondition(condition, actor, context);
+    if (truth === 'false') return 'false';
+    if (truth === 'unknown') result = 'unknown';
+  }
+  return result;
+}
+
+/** Whether a `deny` policy forbids: it fires unless its conditions are definitely false (fail closed). */
+function denyFires(policy: PolicySpec, actor: ActorContext, context: PolicyEvaluationContext): boolean {
+  return evaluatePolicy(policy, actor, context) !== 'false';
+}
+
+/**
  * Whether every condition of a policy holds for the actor in the given context.
+ * A condition with an unknown operator does not hold (see {@link evaluatePolicy}
+ * for how `deny` policies treat it).
  *
  * @param policy - The policy to evaluate.
  * @param actor - The requesting actor.
@@ -248,25 +289,28 @@ export function policyConditionsMatch(
   actor: ActorContext,
   context: PolicyEvaluationContext = {},
 ): boolean {
-  return policy.conditions.every((condition) => conditionHolds(condition, actor, context));
+  return evaluatePolicy(policy, actor, context) === 'true';
 }
 
 /**
  * Whether a single policy lets the request through on its own:
- * an `allow` policy permits when it matches, a `deny` policy permits unless it matches.
+ * an `allow` policy permits when it matches, a `deny` policy permits unless it
+ * matches. A condition with an unknown operator fails closed both ways: it never
+ * makes an `allow` match, and a `deny` with one fires unless another of its
+ * conditions is false.
  */
 export function policyPermits(
   policy: PolicySpec,
   actor: ActorContext,
   context: PolicyEvaluationContext = {},
 ): boolean {
-  const matches = policyConditionsMatch(policy, actor, context);
-  return policy.effect === 'allow' ? matches : !matches;
+  return policy.effect === 'allow' ? policyConditionsMatch(policy, actor, context) : !denyFires(policy, actor, context);
 }
 
 /**
  * Enforces a capability's policies: any matching `deny` policy forbids, and
- * when `allow` policies are present at least one must match.
+ * when `allow` policies are present at least one must match. Unknown operators
+ * fail closed: they never satisfy an `allow`, and they make a `deny` fire.
  *
  * @param policies - The capability's policies, in declaration order.
  * @param actor - The requesting actor.
@@ -281,7 +325,7 @@ export function enforcePolicies(
   const allows: PolicySpec[] = [];
   for (const policy of policies) {
     if (policy.effect === 'deny') {
-      if (policyConditionsMatch(policy, actor, context)) {
+      if (denyFires(policy, actor, context)) {
         throw new ForbiddenError(`Policy violation: ${policy.name}`);
       }
     } else {
