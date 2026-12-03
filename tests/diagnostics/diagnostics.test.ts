@@ -86,8 +86,8 @@ describe('runDiagnostics', () => {
     const report = runDiagnostics(specs);
     const ax101 = report.diagnostics.filter((d) => d.code === 'AX101');
     expect(ax101).toHaveLength(1);
-    expect(ax101[0]!.severity).toBe('error');
-    expect(ax101[0]!.message).toContain('User');
+    expect(ax101[0]?.severity).toBe('error');
+    expect(ax101[0]?.message).toContain('User');
   });
 
   it('should produce AX201 for capability referencing undefined entity', () => {
@@ -109,9 +109,9 @@ describe('runDiagnostics', () => {
     const report = runDiagnostics(specs);
     const ax201 = report.diagnostics.filter((d) => d.code === 'AX201');
     expect(ax201).toHaveLength(1);
-    expect(ax201[0]!.severity).toBe('error');
-    expect(ax201[0]!.message).toContain('NonExistent');
-    expect(ax201[0]!.message).toContain('create-user');
+    expect(ax201[0]?.severity).toBe('error');
+    expect(ax201[0]?.message).toContain('NonExistent');
+    expect(ax201[0]?.message).toContain('create-user');
   });
 
   describe('AX210 flow step compensation', () => {
@@ -184,8 +184,8 @@ describe('runDiagnostics', () => {
     const report = runDiagnostics(specs);
     const ax302 = report.diagnostics.filter((d) => d.code === 'AX302');
     expect(ax302.length).toBeGreaterThanOrEqual(1);
-    expect(ax302[0]!.severity).toBe('error');
-    expect(ax302[0]!.message).toContain('Circular');
+    expect(ax302[0]?.severity).toBe('error');
+    expect(ax302[0]?.message).toContain('Circular');
   });
 
   it('should produce AX401 for orphan entity not in any module', () => {
@@ -199,8 +199,8 @@ describe('runDiagnostics', () => {
     const report = runDiagnostics(specs);
     const ax401 = report.diagnostics.filter((d) => d.code === 'AX401');
     expect(ax401).toHaveLength(1);
-    expect(ax401[0]!.severity).toBe('warning');
-    expect(ax401[0]!.message).toContain('OrphanEntity');
+    expect(ax401[0]?.severity).toBe('warning');
+    expect(ax401[0]?.message).toContain('OrphanEntity');
   });
 
   it('should produce AX602 for self-referencing module dependency', () => {
@@ -220,8 +220,8 @@ describe('runDiagnostics', () => {
     const report = runDiagnostics(specs);
     const ax602 = report.diagnostics.filter((d) => d.code === 'AX602');
     expect(ax602.length).toBeGreaterThanOrEqual(1);
-    expect(ax602[0]!.severity).toBe('error');
-    expect(ax602[0]!.message).toContain('auth');
+    expect(ax602[0]?.severity).toBe('error');
+    expect(ax602[0]?.message).toContain('auth');
   });
 
   it('reports an allowed/forbidden dependency overlap once, as AX301', () => {

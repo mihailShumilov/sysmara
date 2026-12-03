@@ -1,5 +1,6 @@
 import { buildSystemMap } from '../../src/graph/system-map.js';
 import type { SystemSpecs } from '../../src/types/index.js';
+import { must } from '../helpers/assert.js';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -69,7 +70,7 @@ describe('buildSystemMap', () => {
 
     const map = buildSystemMap(specs);
     expect(map.modules).toHaveLength(1);
-    const authModule = map.modules[0]!;
+    const authModule = must(map.modules[0]);
     expect(authModule.name).toBe('auth');
     expect(authModule.entities).toEqual(['Role', 'User']); // sorted
     expect(authModule.capabilities).toEqual(['create-user']);
@@ -126,7 +127,7 @@ describe('buildSystemMap', () => {
 
     const map = buildSystemMap(specs);
     expect(map.capabilities).toHaveLength(1);
-    const cap = map.capabilities[0]!;
+    const cap = must(map.capabilities[0]);
     expect(cap.name).toBe('create-user');
     expect(cap.module).toBe('auth');
     expect(cap.entities).toEqual(['User']);
@@ -206,7 +207,7 @@ describe('buildSystemMap', () => {
     ];
 
     const map = buildSystemMap(specs, routes);
-    const cap = map.capabilities[0]!;
+    const cap = must(map.capabilities[0]);
     expect(cap.routes).toEqual(['POST /users']);
   });
 });

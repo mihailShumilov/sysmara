@@ -11,8 +11,8 @@ describe('Router', () => {
 
     const result = router.match('GET', '/health');
     expect(result).not.toBeNull();
-    expect(result!.route.capability).toBe('health_check');
-    expect(result!.params).toEqual({});
+    expect(result?.route.capability).toBe('health_check');
+    expect(result?.params).toEqual({});
   });
 
   it('matches a parameterized route', () => {
@@ -21,8 +21,8 @@ describe('Router', () => {
 
     const result = router.match('GET', '/users/123');
     expect(result).not.toBeNull();
-    expect(result!.route.capability).toBe('get_user');
-    expect(result!.params).toEqual({ id: '123' });
+    expect(result?.route.capability).toBe('get_user');
+    expect(result?.params).toEqual({ id: '123' });
   });
 
   it('matches multiple params', () => {
@@ -31,7 +31,7 @@ describe('Router', () => {
 
     const result = router.match('GET', '/users/42/posts/99');
     expect(result).not.toBeNull();
-    expect(result!.params).toEqual({ userId: '42', postId: '99' });
+    expect(result?.params).toEqual({ userId: '42', postId: '99' });
   });
 
   it('returns null for non-matching path', () => {
@@ -56,7 +56,7 @@ describe('Router', () => {
 
     const result = router.match('GET', '/users?page=1&limit=10');
     expect(result).not.toBeNull();
-    expect(result!.route.capability).toBe('list_users');
+    expect(result?.route.capability).toBe('list_users');
   });
 
   it('is case-insensitive for methods', () => {
@@ -83,7 +83,7 @@ describe('Router', () => {
 
     const result = router.match('GET', '/users/me');
     expect(result).not.toBeNull();
-    expect(result!.route.capability).toBe('get_current_user');
+    expect(result?.route.capability).toBe('get_current_user');
   });
 
   describe('precedence and edge cases', () => {

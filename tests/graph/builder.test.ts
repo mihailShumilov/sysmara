@@ -212,8 +212,8 @@ describe('buildSystemGraph', () => {
 
     // Nodes should be sorted by id
     expect(graph1.nodes.map((n) => n.id)).toEqual(graph2.nodes.map((n) => n.id));
-    expect(graph1.nodes[0]!.id).toBe('entity:Apple');
-    expect(graph1.nodes[1]!.id).toBe('entity:Zebra');
+    expect(graph1.nodes[0]?.id).toBe('entity:Apple');
+    expect(graph1.nodes[1]?.id).toBe('entity:Zebra');
 
     // Edges should be sorted by source, then target, then type
     expect(graph1.edges.map((e) => `${e.source}->${e.target}`)).toEqual(

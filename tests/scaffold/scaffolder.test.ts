@@ -66,7 +66,7 @@ describe('scaffoldSpecs', () => {
     });
 
     const result = scaffoldSpecs(specs);
-    expect(result.files[0]!.source).toBe('entity:task');
+    expect(result.files[0]?.source).toBe('entity:task');
   });
 });
 

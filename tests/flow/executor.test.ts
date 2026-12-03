@@ -152,13 +152,13 @@ describe('FlowExecutor', () => {
 
       expect(result.status).toBe('failed');
       expect(result.error).toBeDefined();
-      expect(result.error!.code).toBe('STEP_FAILED');
-      expect(result.error!.message).toBe('Profile creation failed');
-      expect(result.error!.step).toBe('create_profile_step');
+      expect(result.error?.code).toBe('STEP_FAILED');
+      expect(result.error?.message).toBe('Profile creation failed');
+      expect(result.error?.step).toBe('create_profile_step');
       // Should have stopped after step 2 — step 3 never runs
       expect(callCount).toBe(2);
-      expect(result.steps[0]!.status).toBe('completed');
-      expect(result.steps[1]!.status).toBe('failed');
+      expect(result.steps[0]?.status).toBe('completed');
+      expect(result.steps[1]?.status).toBe('failed');
       expect(result.steps).toHaveLength(2);
     });
   });
@@ -178,9 +178,9 @@ describe('FlowExecutor', () => {
 
       // Flow still completes because send_welcome_email has onFailure: skip
       expect(result.status).toBe('completed');
-      expect(result.steps[0]!.status).toBe('completed');
-      expect(result.steps[1]!.status).toBe('completed');
-      expect(result.steps[2]!.status).toBe('skipped');
+      expect(result.steps[0]?.status).toBe('completed');
+      expect(result.steps[1]?.status).toBe('completed');
+      expect(result.steps[2]?.status).toBe('skipped');
       expect(result.summary.stepsSkipped).toBe(1);
     });
   });
@@ -300,7 +300,7 @@ describe('FlowExecutor', () => {
 
       expect(result.status).toBe('completed');
       expect(attempts).toBe(3);
-      expect(result.steps[0]!.retryCount).toBe(2); // 0-indexed attempt where it succeeded
+      expect(result.steps[0]?.retryCount).toBe(2); // 0-indexed attempt where it succeeded
     });
 
     it('should fail after exhausting all retries', async () => {
@@ -318,9 +318,9 @@ describe('FlowExecutor', () => {
       const result = await executor.execute('retry_flow', {});
 
       expect(result.status).toBe('failed');
-      expect(result.steps[0]!.retryCount).toBe(3); // maxRetries + 1 attempts total
+      expect(result.steps[0]?.retryCount).toBe(3); // maxRetries + 1 attempts total
       expect(result.error).toBeDefined();
-      expect(result.error!.message).toBe('Persistent failure');
+      expect(result.error?.message).toBe('Persistent failure');
     });
   });
 
@@ -336,11 +336,11 @@ describe('FlowExecutor', () => {
       // Step 'admin_only_step' should be skipped because role !== "admin"
       const adminStep = result.steps.find((s) => s.stepName === 'admin_only_step');
       expect(adminStep).toBeDefined();
-      expect(adminStep!.status).toBe('skipped');
+      expect(adminStep?.status).toBe('skipped');
 
       // Other steps should complete
-      expect(result.steps.find((s) => s.stepName === 'always_step')!.status).toBe('completed');
-      expect(result.steps.find((s) => s.stepName === 'final_step')!.status).toBe('completed');
+      expect(result.steps.find((s) => s.stepName === 'always_step')?.status).toBe('completed');
+      expect(result.steps.find((s) => s.stepName === 'final_step')?.status).toBe('completed');
     });
 
     it('should execute step when condition is true', async () => {
@@ -377,17 +377,17 @@ describe('FlowExecutor', () => {
       expect(result.status).toBe('completed');
 
       // Step 2 should receive step 1's output in its input via stepOutputs
-      expect(receivedInputs['create_profile']!['create_user_step']).toEqual({
+      expect(receivedInputs['create_profile']?.['create_user_step']).toEqual({
         id: 'user-42',
         email: 'alice@example.com',
       });
 
       // Step 3 should receive both step 1 and 2 outputs
-      expect(receivedInputs['send_welcome_email']!['create_user_step']).toEqual({
+      expect(receivedInputs['send_welcome_email']?.['create_user_step']).toEqual({
         id: 'user-42',
         email: 'alice@example.com',
       });
-      expect(receivedInputs['send_welcome_email']!['create_profile_step']).toEqual({
+      expect(receivedInputs['send_welcome_email']?.['create_profile_step']).toEqual({
         profileId: 'profile-7',
       });
     });
@@ -400,7 +400,7 @@ describe('FlowExecutor', () => {
       const result = await executor.execute('nonexistent_flow', {});
 
       expect(result.status).toBe('failed');
-      expect(result.error!.code).toBe('FLOW_NOT_FOUND');
+      expect(result.error?.code).toBe('FLOW_NOT_FOUND');
     });
   });
 
@@ -531,10 +531,10 @@ describe('FlowExecutionLog', () => {
       expect(summary.totalExecutions).toBe(3);
       expect(summary.successRate).toBeCloseTo(2 / 3);
       expect(summary.averageDurationMs).toBe(200); // (100+200+300)/3
-      expect(summary.mostFrequentFlows[0]!.name).toBe('flow_a');
-      expect(summary.mostFrequentFlows[0]!.count).toBe(2);
+      expect(summary.mostFrequentFlows[0]?.name).toBe('flow_a');
+      expect(summary.mostFrequentFlows[0]?.count).toBe(2);
       expect(summary.recentFailures).toHaveLength(1);
-      expect(summary.recentFailures[0]!.flowName).toBe('flow_b');
+      expect(summary.recentFailures[0]?.flowName).toBe('flow_b');
     });
 
     it('should return empty summary when no executions recorded', () => {
