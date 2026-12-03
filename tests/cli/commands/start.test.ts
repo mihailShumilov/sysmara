@@ -814,6 +814,17 @@ describe('consistent validation between start and generated handlers', () => {
     expect(json.error.message).toBe(gen?.message);
   });
 
+  it('list with limit above the 1000 cap: same 400 in both', async () => {
+    const res = await fetch(`${baseUrl}/posts?limit=1001`, { headers: { 'x-actor-roles': 'editor' } });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: { message: string; details: unknown } };
+    const gen = await generatedFailure('list_posts', { query: { limit: '1001' } });
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toEqual({ field: 'limit', max: 1000 });
+    expect(json.error.details).toEqual(gen?.details);
+    expect(json.error.message).toBe(gen?.message);
+  });
+
   it('list with offset=x: details.field is offset in both', async () => {
     const res = await fetch(`${baseUrl}/posts?offset=x`, { headers: { 'x-actor-roles': 'editor' } });
     const json = (await res.json()) as { error: { details: unknown } };

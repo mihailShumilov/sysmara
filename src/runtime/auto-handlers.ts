@@ -481,10 +481,12 @@ export function requireObjectBody(body: unknown): Record<string, unknown> {
  * @param raw - The raw query string value.
  * @param name - Parameter name, used in the error message.
  * @param fallback - Value to use when the parameter is absent.
+ * @param max - Largest accepted value (none by default).
  * @returns The parsed non-negative integer.
- * @throws ValidationError (HTTP 400) if the value is malformed or negative.
+ * @throws ValidationError (HTTP 400) if the value is malformed or negative (`details: { field }`),
+ *   or above `max` (`details: { field, max }`).
  */
-export function parsePaginationParam(raw: string | undefined, name: string, fallback: number): number {
+export function parsePaginationParam(raw: string | undefined, name: string, fallback: number, max?: number): number {
   if (raw === undefined || raw === '') return fallback;
   if (!/^\d+$/.test(raw)) {
     throw new ValidationError(`Invalid ${name}: must be a non-negative integer`, { field: name });
@@ -492,6 +494,9 @@ export function parsePaginationParam(raw: string | undefined, name: string, fall
   const value = Number(raw);
   if (!Number.isSafeInteger(value)) {
     throw new ValidationError(`Invalid ${name}: must be a non-negative integer`, { field: name });
+  }
+  if (max !== undefined && value > max) {
+    throw new ValidationError(`Invalid ${name}: must be at most ${max}`, { field: name, max });
   }
   return value;
 }
@@ -592,6 +597,9 @@ export interface ListQuery {
 /** Default page size of list capabilities. */
 export const DEFAULT_LIST_LIMIT = 50;
 
+/** Largest page size a list request may ask for (`?limit=`); larger values are a 400. */
+export const DEFAULT_MAX_LIMIT = 1000;
+
 /**
  * Parses the query string of a list request: `limit`, `offset`, `order_by`,
  * `order_dir`, and equality filters (every other key).
@@ -603,14 +611,15 @@ export const DEFAULT_LIST_LIMIT = 50;
  * @param query - The request query parameters.
  * @param plan - The plan from {@link listQueryPlan}.
  * @returns The parsed query.
- * @throws ValidationError (HTTP 400): malformed pagination (`details.field`), an unknown
+ * @throws ValidationError (HTTP 400): malformed pagination (`details.field`), a `limit` above
+ *   {@link DEFAULT_MAX_LIMIT} (`details: { field: 'limit', max }`), an unknown
  *   `order_dir` (`details.field`), filter / `order_by` fields the plan does not allow
  *   (`details: { entity, fields }`), or a filter value that does not fit its column type
  *   (`details: { field, expected }`).
  */
 export function parseListQuery(query: Record<string, string>, plan: ListQueryPlan): ListQuery {
   const { limit: limitRaw, offset: offsetRaw, order_by: orderBy, order_dir: orderDirRaw, ...filterParams } = query;
-  const limit = parsePaginationParam(limitRaw, 'limit', DEFAULT_LIST_LIMIT);
+  const limit = parsePaginationParam(limitRaw, 'limit', DEFAULT_LIST_LIMIT, DEFAULT_MAX_LIMIT);
   const offset = parsePaginationParam(offsetRaw, 'offset', 0);
   const filterable = new Set(plan.filterable);
   const rejected = Object.keys(filterParams).filter((key) => !filterable.has(key));

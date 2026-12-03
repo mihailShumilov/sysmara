@@ -107,6 +107,7 @@ export {
   parseListQuery,
   checkFieldValue,
   DEFAULT_LIST_LIMIT,
+  DEFAULT_MAX_LIMIT,
 } from './runtime/index.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan, ListQuery } from './runtime/index.js';
 

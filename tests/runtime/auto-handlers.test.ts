@@ -14,7 +14,7 @@ import {
   requireObjectBody,
 } from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
-import { checkFieldValue, listQueryPlan, parseListQuery } from '../../src/runtime/auto-handlers.js';
+import { checkFieldValue, listQueryPlan, parseListQuery, DEFAULT_MAX_LIMIT } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
 import { NotFoundError, ValidationError } from '../../src/runtime/errors.js';
@@ -593,4 +593,31 @@ describe('typed writes and list filters', () => {
       }
     },
   );
+});
+
+describe('list page size cap', () => {
+  const plan = { entity: 'todo', filterable: [], sortable: ['id'], types: {} };
+
+  it('is 1000 and exported', () => {
+    expect(DEFAULT_MAX_LIMIT).toBe(1000);
+    expect(root.DEFAULT_MAX_LIMIT).toBe(1000);
+  });
+
+  it('accepts limit up to the cap', () => {
+    expect(parseListQuery({ limit: '1000' }, plan).limit).toBe(1000);
+  });
+
+  it('rejects a larger limit with a 400 naming the field and the cap', () => {
+    expect(() => parseListQuery({ limit: '1001' }, plan)).toThrow(ValidationError);
+    try {
+      parseListQuery({ limit: '1001' }, plan);
+    } catch (err) {
+      expect(err).toMatchObject({ statusCode: 400, details: { field: 'limit', max: 1000 } });
+    }
+  });
+
+  it('parsePaginationParam enforces an explicit maximum', () => {
+    expect(parsePaginationParam('5', 'limit', 50, 10)).toBe(5);
+    expect(() => parsePaginationParam('11', 'limit', 50, 10)).toThrow(ValidationError);
+  });
 });
