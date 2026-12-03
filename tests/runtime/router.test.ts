@@ -134,9 +134,10 @@ describe('Router', () => {
       expect(capOf(router, 'GET', '/a.b')).toBe('dot');
       expect(capOf(router, 'GET', '/axb')).toBeNull();
       expect(capOf(router, 'GET', '/v1/(x)+')).toBe('regexy');
+      // A trailing slash is ignored on routes and requests (the routeKey rule)
       expect(capOf(router, 'GET', '/users/')).toBe('slash');
-      expect(capOf(router, 'GET', '/users')).toBeNull();
-      expect(capOf(router, 'GET', '/a.b/')).toBeNull();
+      expect(capOf(router, 'GET', '/users')).toBe('slash');
+      expect(capOf(router, 'GET', '/a.b/')).toBe('dot');
     });
 
     it('requires a non-empty value for each parameter', () => {
@@ -205,5 +206,26 @@ describe('Router with malformed escapes', () => {
     router.add('GET', '/items/:id', 'get_item', async () => null);
     expect(() => router.match('GET', '/items/%E0%A4%A')).toThrow(BadRequestError);
     expect(router.match('GET', '/items/a%20b')?.params).toEqual({ id: 'a b' });
+  });
+});
+
+describe('Router trailing slashes', () => {
+  it('ignores a trailing slash on both the route and the request (the routeKey rule)', () => {
+    const router = new Router();
+    router.add('GET', '/posts', 'list', dummyHandler);
+    router.add('GET', '/tags/', 'tags', dummyHandler);
+    router.add('GET', '/posts/:id/', 'get', dummyHandler);
+    expect(router.match('GET', '/posts/')?.route.capability).toBe('list');
+    expect(router.match('GET', '/posts')?.route.capability).toBe('list');
+    expect(router.match('GET', '/tags')?.route.capability).toBe('tags');
+    expect(router.match('GET', '/posts/p1')?.params).toEqual({ id: 'p1' });
+    expect(router.match('GET', '/posts/p1/')?.params).toEqual({ id: 'p1' });
+    expect(router.match('GET', '/')).toBeNull();
+  });
+
+  it('keeps the root path', () => {
+    const router = new Router();
+    router.add('GET', '/', 'root', dummyHandler);
+    expect(router.match('GET', '/')?.route.capability).toBe('root');
   });
 });

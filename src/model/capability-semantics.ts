@@ -363,13 +363,21 @@ export function hasTransitionTarget(cap: CapabilitySpec): boolean {
 }
 
 /**
+ * Removes trailing slashes from a route or request path (`/posts/` → `/posts`);
+ * the root path stays `/`. The single trailing-slash rule shared by the
+ * router (runtime/router.ts) and {@link routeKey}.
+ */
+export function normalizeRoutePath(path: string): string {
+  return path.replace(/\/+$/, '') || '/';
+}
+
+/**
  * Normalises a route path for collision detection: path parameters are
  * equivalent regardless of their name (`/posts/:id` ≡ `/posts/:postId`), and
- * a trailing slash is ignored.
+ * a trailing slash is ignored ({@link normalizeRoutePath}, as the router does).
  */
 export function routeKey(route: CapabilityRoute): string {
-  const path = route.path.replace(/:[^/]+/g, ':').replace(/\/+$/, '') || '/';
-  return `${route.method} ${path}`;
+  return `${route.method} ${normalizeRoutePath(route.path.replace(/:[^/]+/g, ':'))}`;
 }
 
 /** Maps a capability operation to the SQL operation it performs. */

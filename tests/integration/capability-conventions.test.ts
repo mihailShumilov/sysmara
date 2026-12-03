@@ -30,6 +30,14 @@ import type {
   SystemSpecs,
 } from '../../src/types/index.js';
 
+// The table deliberately contains capabilities that collide (create_post/add_post/register_post
+// all resolve to POST /posts, AX701), which `sysmara start` refuses to serve. These tests pin
+// the per-module conventions, so start runs here with diagnostics reporting nothing.
+vi.mock('../../src/diagnostics/engine.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/diagnostics/engine.js')>()),
+  runDiagnostics: () => ({ timestamp: '', totalErrors: 0, totalWarnings: 0, totalInfo: 0, diagnostics: [] }),
+}));
+
 /**
  * [capability, server-entry route, start route, start handler repo calls,
  *  implement-mode scaffold operation, SysmaraORM.capability() operation]

@@ -7,6 +7,7 @@
 
 import type { HandlerContext } from '../types/index.js';
 import { BadRequestError } from './errors.js';
+import { normalizeRoutePath } from '../model/capability-semantics.js';
 
 /**
  * Percent-decodes one URL component (a path parameter, query key or value).
@@ -128,7 +129,9 @@ export class Router {
    * @param handler - Async handler function invoked when the route matches.
    */
   add(method: string, path: string, capability: string, handler: Handler): void {
-    const { pattern, paramNames } = parsePath(path);
+    // A trailing slash is ignored, on routes and requests alike (the routeKey rule).
+    const normalized = normalizeRoutePath(path);
+    const { pattern, paramNames } = parsePath(normalized);
     const route: Route = {
       method: method.toUpperCase(),
       path,
@@ -148,7 +151,7 @@ export class Router {
     if (paramNames.length === 0) {
       // A static pattern matches exactly its own path text, so an exact-path
       // lookup is equivalent to the regex. Earlier registrations take precedence.
-      if (!bucket.statics.has(path)) bucket.statics.set(path, route);
+      if (!bucket.statics.has(normalized)) bucket.statics.set(normalized, route);
     } else {
       bucket.dynamic.push(route);
       bucket.sortedDynamic = null;
@@ -157,7 +160,7 @@ export class Router {
 
   /**
    * Finds the first route matching the given HTTP method and URL path.
-   * Query strings are stripped before matching. Path parameters are extracted and URI-decoded.
+   * Query strings and trailing slashes are stripped before matching. Path parameters are extracted and URI-decoded.
    *
    * @throws BadRequestError (HTTP 400) when a matched path parameter is not valid percent-encoding.
    * @param method - HTTP method (case-insensitive).
@@ -168,8 +171,8 @@ export class Router {
     const bucket = this.buckets.get(method.toUpperCase());
     if (!bucket) return null;
 
-    // Strip query string for matching
-    const pathPart = url.split('?')[0] ?? url;
+    // Strip query string and trailing slashes for matching
+    const pathPart = normalizeRoutePath(url.split('?')[0] ?? url);
 
     const staticRoute = bucket.statics.get(pathPart);
     if (staticRoute) return { route: staticRoute, params: {} };

@@ -18,6 +18,7 @@ export {
   sqlOperationOf,
   hasTransitionTarget,
   routeKey,
+  normalizeRoutePath,
 } from './capability-semantics.js';
 export type {
   ResolvedCapability,

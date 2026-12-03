@@ -135,6 +135,7 @@ export {
   sqlOperationOf,
   hasTransitionTarget,
   routeKey,
+  normalizeRoutePath,
 } from './model/index.js';
 export type { ResolvedCapability, CapabilityAssociation, RouteShape, VerbRule } from './model/index.js';
 

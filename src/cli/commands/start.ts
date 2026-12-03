@@ -1,9 +1,10 @@
 /**
  * @module cli/commands/start
  * CLI command that starts the SysMARA application server.
- * Thin shell: parses specs, connects to the database, applies the schema,
- * registers the auto-wired handlers from runtime/auto-handlers.ts (which
- * enforce capability policies) and starts the server.
+ * Thin shell: parses specs, refuses to serve specs whose diagnostics report
+ * errors, connects to the database, applies the schema, registers the
+ * auto-wired handlers from runtime/auto-handlers.ts (which enforce capability
+ * policies) and starts the server.
  */
 
 import type { SysmaraConfig } from '../../types/index.js';
@@ -12,8 +13,9 @@ import { headerActorExtractor, registerCapabilityRoutes } from '../../runtime/au
 import { SysmaraORM } from '../../database/adapters/sysmara-orm/orm.js';
 import { resolveSqliteConnection } from '../../database/adapters/sysmara-orm/driver.js';
 import type { DatabaseAdapterConfig } from '../../database/adapter.js';
-import { header, success, info } from '../format.js';
-import { parseSpecsOrExit } from '../shared.js';
+import { runDiagnostics } from '../../diagnostics/engine.js';
+import { header, success, info, error, warning } from '../format.js';
+import { parseSpecsOrExit, printDiagnosticLines } from '../shared.js';
 import { parsePortFlag } from '../args.js';
 
 /**
@@ -37,6 +39,21 @@ export async function commandStart(
   console.log(info(
     `Found ${specs.entities.length} entities, ${specs.capabilities.length} capabilities`
   ));
+
+  // 1b. Refuse to serve specs with diagnostic errors (e.g. AX701: only one of two
+  // colliding routes would be reachable). Warnings are printed but do not block.
+  const report = runDiagnostics(specs);
+  const errors = report.diagnostics.filter((d) => d.severity === 'error');
+  const warnings = report.diagnostics.filter((d) => d.severity === 'warning');
+  if (errors.length > 0) {
+    console.error(error(`Refusing to start: ${errors.length} diagnostic error(s). Fix them, then run "sysmara start" again:`));
+    printDiagnosticLines(errors.map((d) => ({ severity: d.severity, message: `${d.code} ${d.message}` })), '    ');
+    process.exit(1);
+  }
+  if (warnings.length > 0) {
+    console.log(warning(`${warnings.length} diagnostic warning(s):`));
+    printDiagnosticLines(warnings.map((d) => ({ severity: d.severity, message: `${d.code} ${d.message}` })), '    ');
+  }
 
   // 2. Connect to database
   console.log('\n  Connecting to database...');
