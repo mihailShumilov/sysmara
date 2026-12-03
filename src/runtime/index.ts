@@ -29,8 +29,12 @@ export {
   policyConditionsMatch,
   policiesForCapability,
   policyContextFor,
+  authorizeRecord,
+  authorizeOptionalRecord,
+  targetRecordId,
+  targetsExistingRecord,
 } from './policy-enforcement.js';
-export type { PolicyEvaluationContext } from './policy-enforcement.js';
+export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './policy-enforcement.js';
 
 export { createCapabilityHandler, defaultForField, parsePaginationParam } from './auto-handlers.js';
 

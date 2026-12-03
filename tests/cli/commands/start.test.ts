@@ -27,6 +27,7 @@ function makeSpecs(): SystemSpecs {
           { name: 'id', type: 'string', required: true },
           { name: 'title', type: 'string', required: false },
           { name: 'status', type: 'string', required: false },
+          { name: 'author_id', type: 'string', required: false },
         ],
       },
     ],
@@ -36,6 +37,12 @@ function makeSpecs(): SystemSpecs {
       { ...base, name: 'list_posts', description: 'List', entities: ['post'], policies: ['members_read', 'editors_can_write'] },
       { ...base, name: 'publish_post', description: 'Publish', entities: ['post'], policies: ['editors_can_write', 'banned_blocked'] },
       { ...base, name: 'delete_post', description: 'Delete', entities: ['post'], policies: ['banned_blocked'] },
+      { ...base, name: 'update_post', description: 'Update', entities: ['post'], policies: ['owner_can_edit', 'admins_can_edit', 'locked_frozen'] },
+      { ...base, name: 'archive_post', description: 'Archive', entities: ['post'], policies: ['author_archives'] },
+      {
+        ...base, name: 'view_post', description: 'Read unless hidden', entities: ['post'], policies: ['hidden_posts_invisible'],
+        operation: 'read', route: { method: 'GET', path: '/posts/:id/view' },
+      },
     ],
     policies: [
       {
@@ -62,6 +69,46 @@ function makeSpecs(): SystemSpecs {
         conditions: [{ field: 'actor.roles', operator: 'has_role', value: 'banned' }],
         effect: 'deny',
       },
+      {
+        name: 'owner_can_edit',
+        description: 'Authors edit their own posts',
+        actor: 'author',
+        capabilities: ['update_post'],
+        conditions: [{ field: 'actor.id', operator: 'is_owner', value: 'resource.author_id' }],
+        effect: 'allow',
+      },
+      {
+        name: 'admins_can_edit',
+        description: 'Admins edit any post',
+        actor: 'admin',
+        capabilities: ['update_post'],
+        conditions: [{ field: 'actor.roles', operator: 'has_role', value: 'admin' }],
+        effect: 'allow',
+      },
+      {
+        name: 'locked_frozen',
+        description: 'Locked posts cannot be edited, even by their author or an admin',
+        actor: 'any',
+        capabilities: ['update_post'],
+        conditions: [{ field: 'resource.status', operator: 'eq', value: 'locked' }],
+        effect: 'deny',
+      },
+      {
+        name: 'author_archives',
+        description: 'Only the author archives (bare owner field)',
+        actor: 'author',
+        capabilities: ['archive_post'],
+        conditions: [{ field: 'actor.id', operator: 'is_owner', value: 'author_id' }],
+        effect: 'allow',
+      },
+      {
+        name: 'hidden_posts_invisible',
+        description: 'Hidden posts cannot be read',
+        actor: 'any',
+        capabilities: ['view_post'],
+        conditions: [{ field: 'resource.status', operator: 'eq', value: 'hidden' }],
+        effect: 'deny',
+      },
     ],
     invariants: [],
     modules: [],
@@ -86,10 +133,10 @@ function makeConfig(): SysmaraConfig {
   };
 }
 
-/** [capability, method, path, roles, expected status] */
-type Case = [string, string, string, string, number];
+/** [capability, method, path, roles, expected status, actor id (default u1)] */
+type Case = [string, string, string, string, number, string?];
 
-const CASES: Case[] = [
+const CASES: Case[] = ([
   ['create_post', 'POST', '/posts', 'member', 403],
   ['create_post', 'POST', '/posts', 'editor', 200],
   ['get_post', 'GET', '/posts/p1', '', 200],
@@ -101,7 +148,20 @@ const CASES: Case[] = [
   ['publish_post', 'PATCH', '/posts/p1/publish', 'editor', 200],
   ['delete_post', 'DELETE', '/posts/p1', 'banned', 403],
   ['delete_post', 'DELETE', '/posts/p1', 'member', 200],
-];
+  // resource.* conditions see the loaded record (p1/p4: author u1, draft; p2: author u1, locked; p3: hidden)
+  ['update_post', 'PUT', '/posts/p1', '', 200, 'u1'],
+  ['update_post', 'PUT', '/posts/p1', '', 403, 'u2'],
+  ['update_post', 'PUT', '/posts/p1', 'admin', 200, 'u2'],
+  ['update_post', 'PUT', '/posts/p2', '', 403, 'u1'],
+  ['update_post', 'PUT', '/posts/p2', 'admin', 403, 'u2'],
+  ['update_post', 'PUT', '/posts/ghost', '', 403, 'u2'],
+  ['update_post', 'PUT', '/posts/ghost', 'admin', 404, 'u2'],
+  ['archive_post', 'PATCH', '/posts/p4/archive', '', 200, 'u1'],
+  ['archive_post', 'PATCH', '/posts/p4/archive', '', 403, 'u2'],
+  ['view_post', 'GET', '/posts/p1/view', '', 200],
+  ['view_post', 'GET', '/posts/p3/view', '', 403],
+  ['view_post', 'GET', '/posts/ghost/view', '', 404],
+] satisfies Case[]).map(([name, method, path, roles, status, actorId]): Case => [name, method, path, roles, status, actorId ?? 'u1']);
 
 const specs = makeSpecs();
 let dir: string;
@@ -153,38 +213,56 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** Ensures post p1 exists (some cases delete it). */
+const SEED: Record<string, unknown>[] = [
+  { id: 'p1', title: 'Hello', status: 'draft', author_id: 'u1' },
+  { id: 'p2', title: 'Frozen', status: 'locked', author_id: 'u1' },
+  { id: 'p3', title: 'Secret', status: 'hidden', author_id: 'u1' },
+  { id: 'p4', title: 'Old', status: 'draft', author_id: 'u1' },
+];
+
+/** Ensures the seed posts exist in both apps (some cases delete p1). */
 async function seed(): Promise<void> {
-  const res = await fetch(`${baseUrl}/posts/p1`);
-  if (res.status === 404) {
-    const created = await fetch(`${baseUrl}/posts`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-actor-roles': 'editor' },
-      body: JSON.stringify({ id: 'p1', title: 'Hello', status: 'draft' }),
-    });
-    expect(created.status).toBe(200);
-  }
   const posts = generatedOrm.repository<Record<string, unknown>>('post', 'create_post');
-  if ((await posts.findById('p1')) === null) await posts.create({ id: 'p1', title: 'Hello', status: 'draft' });
+  for (const record of SEED) {
+    const id = String(record.id);
+    const res = await fetch(`${baseUrl}/posts/${id}`);
+    if (res.status === 404) {
+      const created = await fetch(`${baseUrl}/posts`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-actor-roles': 'editor' },
+        body: JSON.stringify(record),
+      });
+      expect(created.status).toBe(200);
+    }
+    if ((await posts.findById(id)) === null) await posts.create({ ...record });
+  }
 }
 
-async function callStart([, method, path, roles]: Case): Promise<number> {
-  const headers: Record<string, string> = { 'x-actor-id': 'u1', 'content-type': 'application/json' };
+/** Request body each method sends (POST creates, PUT edits, PATCH transitions). */
+function bodyFor(method: string): Record<string, unknown> | null {
+  if (method === 'POST') return { title: 'New' };
+  if (method === 'PUT') return { title: 'Edited' };
+  if (method === 'PATCH') return {};
+  return null;
+}
+
+async function callStart([, method, path, roles, , actorId = 'u1']: Case): Promise<number> {
+  const headers: Record<string, string> = { 'x-actor-id': actorId, 'content-type': 'application/json' };
   if (roles) headers['x-actor-roles'] = roles;
-  const body = method === 'POST' ? JSON.stringify({ title: 'New' }) : method === 'PATCH' ? '{}' : undefined;
-  const res = await fetch(`${baseUrl}${path}`, { method, headers, ...(body ? { body } : {}) });
+  const body = bodyFor(method);
+  const res = await fetch(`${baseUrl}${path}`, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) });
   return res.status;
 }
 
-async function callGenerated([name, method, path, roles]: Case): Promise<number> {
+async function callGenerated([name, method, path, roles, , actorId = 'u1']: Case): Promise<number> {
   const handler = generated.get(name);
   if (!handler) throw new Error(`no generated handler for ${name}`);
   const id = /\/posts\/(\w+)/.exec(path)?.[1];
   const ctx: HandlerContext = {
     params: id ? { id } : {},
     query: {},
-    body: method === 'POST' ? { title: 'New' } : method === 'PATCH' ? {} : null,
-    actor: { id: 'u1', roles: roles ? roles.split(',') : [], attributes: {} },
+    body: bodyFor(method),
+    actor: { id: actorId, roles: roles ? roles.split(',') : [], attributes: {} },
     capability: name,
     request: { method, path },
   };
@@ -198,7 +276,7 @@ async function callGenerated([name, method, path, roles]: Case): Promise<number>
 }
 
 describe('sysmara start policy enforcement', () => {
-  it.each(CASES)('%s %s %s as [%s] → %i', async (...testCase) => {
+  it.each(CASES)('%s %s %s as [%s] → %i (actor %s)', async (...testCase) => {
     await seed();
     const res = await callStart(testCase);
     expect(res).toBe(testCase[4]);
@@ -221,7 +299,7 @@ describe('sysmara start policy enforcement', () => {
 });
 
 describe('sysmara start matches the generated implement-mode app', () => {
-  it.each(CASES)('%s %s %s as [%s] authorizes identically', async (...testCase) => {
+  it.each(CASES)('%s %s %s as [%s] (status %i, actor %s) authorizes identically', async (...testCase) => {
     await seed();
     const generatedStatus = await callGenerated(testCase);
     await seed();

@@ -70,11 +70,15 @@ export {
   policyConditionsMatch,
   policiesForCapability,
   policyContextFor,
+  authorizeRecord,
+  authorizeOptionalRecord,
+  targetRecordId,
+  targetsExistingRecord,
   createCapabilityHandler,
   defaultForField,
   parsePaginationParam,
 } from './runtime/index.js';
-export type { PolicyEvaluationContext } from './runtime/index.js';
+export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

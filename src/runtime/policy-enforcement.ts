@@ -20,10 +20,34 @@
  * capability name. A bare field (e.g. `role`) is resolved against the actor.
  * String values that start with one of these prefixes are references and are
  * resolved the same way (e.g. `value: actor.id`).
+ *
+ * `is_owner` compares the subject (`field`, normally `actor.id`) with the
+ * owner field of the target record named by `value`: `resource.author_id`, or
+ * the bare field name `author_id` (shorthand for `resource.author_id`). It
+ * never matches when the record (or its owner field) is unavailable.
+ *
+ * Resource conditions: capabilities that act on an existing record
+ * (read/update/delete/transition/associate/dissociate) load that record
+ * *before* policies are evaluated — see {@link authorizeRecord} — so
+ * `resource.*` conditions see real data. Policies are always evaluated before
+ * existence is reported: an actor who is not permitted gets 403 whether or not
+ * the record exists (a missing record has no fields, so `resource.*` allow
+ * conditions cannot match), and only permitted actors learn about a missing
+ * record (404). For create/list/custom capabilities there is no record and
+ * `resource.*` resolves to nothing: allow conditions on it never match and
+ * deny conditions on it never fire.
  */
 
-import type { ActorContext, CapabilitySpec, HandlerContext, PolicyCondition, PolicySpec, SystemSpecs } from '../types/index.js';
-import { ForbiddenError } from './errors.js';
+import type {
+  ActorContext,
+  CapabilityOperation,
+  CapabilitySpec,
+  HandlerContext,
+  PolicyCondition,
+  PolicySpec,
+  SystemSpecs,
+} from '../types/index.js';
+import { ForbiddenError, NotFoundError, ValidationError } from './errors.js';
 
 /** Request-scoped data that policy conditions may reference. */
 export interface PolicyEvaluationContext {
@@ -138,11 +162,11 @@ function conditionHolds(condition: PolicyCondition, actor: ActorContext, context
       return actor.roles.some((role) => roles.includes(role));
     }
     case 'is_owner': {
-      const reference = asList(condition.value)[0] ?? '';
-      const referenced = isReference(reference) ? resolveField(reference, actor, context) : undefined;
-      const owner = referenced ?? actor.attributes.resourceOwnerId;
-      const subject = left ?? actor.id;
-      return equals(subject, owner);
+      const ownerField = asList(condition.value)[0] ?? '';
+      if (ownerField === '') return false;
+      // `resource.owner_id` (or any reference) as-is; a bare `owner_id` means `resource.owner_id`.
+      const owner = resolveField(isReference(ownerField) ? ownerField : `resource.${ownerField}`, actor, context);
+      return equals(left ?? actor.id, owner);
     }
     default:
       return false;
@@ -245,4 +269,103 @@ export function policyContextFor(ctx: HandlerContext): PolicyEvaluationContext {
   };
   if (ctx.request) context.request = ctx.request;
   return context;
+}
+
+/** Operations that act on one existing record of the capability's primary entity. */
+const RECORD_OPERATIONS: ReadonlySet<CapabilityOperation> = new Set<CapabilityOperation>([
+  'read',
+  'update',
+  'delete',
+  'transition',
+  'associate',
+  'dissociate',
+]);
+
+/** Whether a capability operation targets an existing record (whose data `resource.*` conditions see). */
+export function targetsExistingRecord(operation: CapabilityOperation): boolean {
+  return RECORD_OPERATIONS.has(operation);
+}
+
+/**
+ * The id of the record a capability targets: the route `:id` parameter, then
+ * a non-empty string `id` in the body. For `associate` / `dissociate` only the
+ * route parameter identifies the target (a body `id` names the association).
+ */
+export function targetRecordId(ctx: HandlerContext, operation: CapabilityOperation): string | undefined {
+  const fromParams = ctx.params.id;
+  if (fromParams !== undefined && fromParams !== '') return fromParams;
+  if (operation === 'associate' || operation === 'dissociate') return undefined;
+  const body = ctx.body;
+  if (isRecord(body) && typeof body.id === 'string' && body.id !== '') return body.id;
+  return undefined;
+}
+
+/** Options for {@link authorizeRecord} / {@link authorizeOptionalRecord}. */
+export interface AuthorizeRecordOptions {
+  /** The capability operation (decides where the id comes from). */
+  operation: CapabilityOperation;
+  /** Entity label used in the 404 message (`<entity> not found`). */
+  entity: string;
+}
+
+async function loadAndEnforce<T extends object>(
+  policies: readonly PolicySpec[],
+  ctx: HandlerContext,
+  find: (id: string) => Promise<T | null>,
+  options: AuthorizeRecordOptions,
+): Promise<{ id?: string; record?: T }> {
+  const id = targetRecordId(ctx, options.operation);
+  const record = id === undefined ? null : await find(id);
+  const context = policyContextFor(ctx);
+  if (record !== null && isRecord(record)) context.resource = record;
+  // Policies first: unauthorized actors get 403 whether or not the record exists.
+  enforcePolicies(policies, ctx.actor, context);
+  if (id === undefined) return {};
+  if (record === null) throw new NotFoundError(`${options.entity} not found`);
+  return { id, record };
+}
+
+/**
+ * Loads the record a capability targets, enforces the capability's policies
+ * with that record as `resource`, and returns it.
+ *
+ * Order: load → enforce policies (403) → missing id (400) → missing record (404).
+ * Evaluating policies before reporting a missing id or record means an
+ * unauthorized actor cannot probe which ids exist (unless a `deny` policy
+ * that depends on the record's own data fires, which by design reveals that
+ * the record exists to the denied actor).
+ *
+ * @param policies - The capability's policies (see {@link policiesForCapability}).
+ * @param ctx - The handler context.
+ * @param find - Loads a record by id (e.g. `(id) => repo.findById(id)`).
+ * @param options - Operation and entity label.
+ * @returns The target id and the loaded record.
+ * @throws ForbiddenError (403), ValidationError (400) when no id is given, NotFoundError (404).
+ */
+export async function authorizeRecord<T extends object>(
+  policies: readonly PolicySpec[],
+  ctx: HandlerContext,
+  find: (id: string) => Promise<T | null>,
+  options: AuthorizeRecordOptions,
+): Promise<{ id: string; record: T }> {
+  const { id, record } = await loadAndEnforce(policies, ctx, find, options);
+  if (id === undefined || record === undefined) {
+    throw new ValidationError('Missing required field: id', { field: 'id' });
+  }
+  return { id, record };
+}
+
+/**
+ * Like {@link authorizeRecord}, but a request without a target id is allowed
+ * (policies are then evaluated without a `resource`). Used by
+ * associate/dissociate capabilities, whose custom routes may lack `:id`.
+ * A given id that matches no record is still a 404.
+ */
+export async function authorizeOptionalRecord<T extends object>(
+  policies: readonly PolicySpec[],
+  ctx: HandlerContext,
+  find: (id: string) => Promise<T | null>,
+  options: AuthorizeRecordOptions,
+): Promise<{ id?: string; record?: T }> {
+  return loadAndEnforce(policies, ctx, find, options);
 }

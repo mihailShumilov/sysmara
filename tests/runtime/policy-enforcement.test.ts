@@ -5,8 +5,12 @@ import {
   enforcePolicies,
   policiesForCapability,
   policyContextFor,
+  authorizeRecord,
+  authorizeOptionalRecord,
+  targetRecordId,
+  targetsExistingRecord,
 } from '../../src/runtime/policy-enforcement.js';
-import { ForbiddenError } from '../../src/runtime/errors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../src/runtime/errors.js';
 import * as root from '../../src/index.js';
 import type { ActorContext, HandlerContext, PolicyCondition, PolicySpec, SystemSpecs } from '../../src/types/index.js';
 
@@ -64,11 +68,23 @@ describe('policyConditionsMatch operators', () => {
     expect(matches({ field: 'request.method', operator: 'exists', value: 'true' }, actor(), { request: { method: 'GET', path: '/' } })).toBe(true);
   });
 
-  it('is_owner compares against a referenced value or actor.attributes.resourceOwnerId', () => {
+  it('is_owner compares the subject with the referenced resource owner field', () => {
     expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'resource.owner_id' }, actor(), { resource: { owner_id: 'u1' } })).toBe(true);
     expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'resource.owner_id' }, actor(), { resource: { owner_id: 'u2' } })).toBe(false);
-    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'owner_id' }, actor({ attributes: { resourceOwnerId: 'u1' } }))).toBe(true);
-    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'owner_id' }, actor())).toBe(false);
+    expect(matches({ field: 'caller.id', operator: 'is_owner', value: 'resource.author_id' }, actor(), { resource: { author_id: 'u1' } })).toBe(true);
+  });
+
+  it('is_owner treats a bare value as a resource field name', () => {
+    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'author_id' }, actor(), { resource: { author_id: 'u1' } })).toBe(true);
+    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'author_id' }, actor(), { resource: { author_id: 'u2' } })).toBe(false);
+  });
+
+  it('is_owner never matches without a loaded resource, an owner field or a value', () => {
+    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'resource.owner_id' }, actor())).toBe(false);
+    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'owner_id' }, actor(), { resource: {} })).toBe(false);
+    expect(matches({ field: 'actor.id', operator: 'is_owner', value: '' }, actor(), { resource: { owner_id: 'u1' } })).toBe(false);
+    // The former actor.attributes.resourceOwnerId fallback is gone: actors cannot claim ownership.
+    expect(matches({ field: 'actor.id', operator: 'is_owner', value: 'owner_id' }, actor({ attributes: { resourceOwnerId: 'u1' } }))).toBe(false);
   });
 
   it('resolves references on the value side (eq actor.id)', () => {
@@ -178,10 +194,99 @@ describe('policyContextFor', () => {
   });
 });
 
+describe('targetRecordId / targetsExistingRecord', () => {
+  const base: HandlerContext = { params: {}, query: {}, body: null, actor: actor(), capability: 'x' };
+
+  it('prefers the route :id, then a non-empty body id', () => {
+    expect(targetRecordId({ ...base, params: { id: 'p' }, body: { id: 'b' } }, 'update')).toBe('p');
+    expect(targetRecordId({ ...base, body: { id: 'b' } }, 'read')).toBe('b');
+    expect(targetRecordId({ ...base, body: { id: '' } }, 'read')).toBeUndefined();
+    expect(targetRecordId(base, 'delete')).toBeUndefined();
+  });
+
+  it('associate/dissociate only take the target from the route', () => {
+    expect(targetRecordId({ ...base, body: { id: 'assoc' } }, 'associate')).toBeUndefined();
+    expect(targetRecordId({ ...base, params: { id: 'p' }, body: { id: 'assoc' } }, 'dissociate')).toBe('p');
+  });
+
+  it('classifies record-targeting operations', () => {
+    expect(['read', 'update', 'delete', 'transition', 'associate', 'dissociate'].every((op) =>
+      targetsExistingRecord(op as Parameters<typeof targetsExistingRecord>[0]))).toBe(true);
+    expect(targetsExistingRecord('create')).toBe(false);
+    expect(targetsExistingRecord('list')).toBe(false);
+    expect(targetsExistingRecord('custom')).toBe(false);
+  });
+});
+
+describe('authorizeRecord', () => {
+  const owner = makePolicy({
+    name: 'owner_only',
+    conditions: [{ field: 'actor.id', operator: 'is_owner', value: 'resource.author_id' }],
+  });
+  const lockedDeny = makePolicy({
+    name: 'no_locked',
+    effect: 'deny',
+    conditions: [{ field: 'resource.status', operator: 'eq', value: 'locked' }],
+  });
+  const records: Record<string, Record<string, unknown>> = {
+    mine: { id: 'mine', author_id: 'u1', status: 'draft' },
+    theirs: { id: 'theirs', author_id: 'u2', status: 'draft' },
+    locked: { id: 'locked', author_id: 'u1', status: 'locked' },
+  };
+  const lookups: string[] = [];
+  const find = async (id: string): Promise<Record<string, unknown> | null> => {
+    lookups.push(id);
+    return records[id] ?? null;
+  };
+  const ctx = (id?: string, who: ActorContext = actor()): HandlerContext => ({
+    params: id ? { id } : {}, query: {}, body: null, actor: who, capability: 'update_post',
+  });
+  const opts = { operation: 'update', entity: 'post' } as const;
+
+  it('returns the record when an allow-on-resource policy matches the owner', async () => {
+    await expect(authorizeRecord([owner], ctx('mine'), find, opts)).resolves.toEqual({ id: 'mine', record: records.mine });
+  });
+
+  it('forbids a non-owner', async () => {
+    await expect(authorizeRecord([owner], ctx('theirs'), find, opts)).rejects.toThrow('Policy violation: owner_only');
+  });
+
+  it('fires a deny policy on a resource field', async () => {
+    await expect(authorizeRecord([owner, lockedDeny], ctx('locked'), find, opts)).rejects.toThrow('Policy violation: no_locked');
+    await expect(authorizeRecord([lockedDeny], ctx('mine'), find, opts)).resolves.toMatchObject({ id: 'mine' });
+  });
+
+  it('answers 403 rather than 404 for an unauthorized actor probing a missing id', async () => {
+    await expect(authorizeRecord([owner], ctx('ghost'), find, opts)).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it('answers 404 for a permitted actor and a missing record', async () => {
+    const admin = makePolicy({ name: 'admins' });
+    await expect(authorizeRecord([admin], ctx('ghost', actor({ roles: ['admin'] })), find, opts)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(authorizeRecord([], ctx('ghost'), find, opts)).rejects.toThrow('post not found');
+  });
+
+  it('answers 400 without an id (after policies) and never looks anything up', async () => {
+    lookups.length = 0;
+    await expect(authorizeRecord([], ctx(), find, opts)).rejects.toBeInstanceOf(ValidationError);
+    await expect(authorizeRecord([owner], ctx(), find, opts)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(lookups).toEqual([]);
+  });
+
+  it('authorizeOptionalRecord tolerates a missing id but still 404s an unknown one', async () => {
+    await expect(authorizeOptionalRecord([], ctx(), find, { operation: 'associate', entity: 'post' })).resolves.toEqual({});
+    await expect(authorizeOptionalRecord([owner], ctx(), find, { operation: 'associate', entity: 'post' })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(authorizeOptionalRecord([], ctx('ghost'), find, { operation: 'associate', entity: 'post' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(authorizeOptionalRecord([owner], ctx('mine'), find, { operation: 'associate', entity: 'post' })).resolves.toMatchObject({ id: 'mine' });
+  });
+});
+
 describe('root exports', () => {
   it('exports the policy runtime from the package root', () => {
     expect(root.enforcePolicies).toBe(enforcePolicies);
     expect(root.policyPermits).toBe(policyPermits);
     expect(root.policyContextFor).toBe(policyContextFor);
+    expect(root.authorizeRecord).toBe(authorizeRecord);
+    expect(root.authorizeOptionalRecord).toBe(authorizeOptionalRecord);
   });
 });

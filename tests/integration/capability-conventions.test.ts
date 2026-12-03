@@ -46,14 +46,14 @@ const CONVENTIONS: Convention[] = [
   ['get_post', 'GET /posts/:id', 'GET /posts/:id', 'findById(post)', 'read', 'select'],
   ['find_post', 'GET /posts/:id', 'GET /posts/:id', 'findById(post)', 'read', 'select'],
   ['fetch_post', 'GET /posts/:id', 'GET /posts/:id', 'findById(post)', 'read', 'select'],
-  ['update_post', 'PUT /posts/:id', 'PUT /posts/:id', 'update(post)', 'update', 'update'],
-  ['edit_post', 'PUT /posts/:id', 'PUT /posts/:id', 'update(post)', 'update', 'update'],
-  ['modify_post', 'PUT /posts/:id', 'PUT /posts/:id', 'update(post)', 'update', 'update'],
+  ['update_post', 'PUT /posts/:id', 'PUT /posts/:id', 'findById(post) + update(post)', 'update', 'update'],
+  ['edit_post', 'PUT /posts/:id', 'PUT /posts/:id', 'findById(post) + update(post)', 'update', 'update'],
+  ['modify_post', 'PUT /posts/:id', 'PUT /posts/:id', 'findById(post) + update(post)', 'update', 'update'],
   ['assign_post', 'PATCH /posts/:id/assign', 'PATCH /posts/:id/assign', 'findById(post) + update(post,assigned)', 'status:assigned', 'update'],
   ['complete_post', 'PATCH /posts/:id/complete', 'PATCH /posts/:id/complete', 'findById(post) + update(post,completed)', 'status:completed', 'update'],
-  ['delete_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'delete(post)', 'delete', 'delete'],
-  ['remove_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'delete(post)', 'delete', 'delete'],
-  ['deactivate_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'delete(post)', 'delete', 'delete'],
+  ['delete_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'findById(post) + delete(post)', 'delete', 'delete'],
+  ['remove_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'findById(post) + delete(post)', 'delete', 'delete'],
+  ['deactivate_post', 'DELETE /posts/:id', 'DELETE /posts/:id', 'findById(post) + delete(post)', 'delete', 'delete'],
   ['publish_post', 'PATCH /posts/:id/publish', 'PATCH /posts/:id/publish', 'findById(post) + update(post,published)', 'status:published', 'update'],
   ['archive_post', 'PATCH /posts/:id/archive', 'PATCH /posts/:id/archive', 'findById(post) + update(post,archived)', 'status:archived', 'update'],
   ['approve_post', 'PATCH /posts/:id/approve', 'PATCH /posts/:id/approve', 'findById(post) + update(post,approved)', 'status:approved', 'update'],
@@ -81,12 +81,12 @@ const CONVENTIONS: Convention[] = [
   ['unfeature_post', 'PATCH /posts/:id/unfeature', 'PATCH /posts/:id/unfeature', 'findById(post) + update(post,unfeatured)', 'status:unfeatured', 'update'],
   ['hide_post', 'PATCH /posts/:id/hide', 'PATCH /posts/:id/hide', 'findById(post) + update(post,hidden)', 'status:hidden', 'update'],
   ['unhide_post', 'PATCH /posts/:id/unhide', 'PATCH /posts/:id/unhide', 'findById(post) + update(post,visible)', 'status:visible', 'update'],
-  ['tag_post', 'POST /posts/:id/tag', 'POST /posts/:id/tag', 'create(post_tag)', 'associate', 'insert'],
-  ['untag_post', 'POST /posts/:id/untag', 'POST /posts/:id/untag', 'delete(post_tag)', 'dissociate', 'delete'],
-  ['link_post', 'POST /posts/:id/link', 'POST /posts/:id/link', 'create(post_tag)', 'associate', 'insert'],
-  ['unlink_post', 'POST /posts/:id/unlink', 'POST /posts/:id/unlink', 'delete(post_tag)', 'dissociate', 'delete'],
-  ['invite_post', 'POST /posts/:id/invite', 'POST /posts/:id/invite', 'create(post_tag)', 'associate', 'insert'],
-  ['kick_post', 'POST /posts/:id/kick', 'POST /posts/:id/kick', 'delete(post_tag)', 'dissociate', 'delete'],
+  ['tag_post', 'POST /posts/:id/tag', 'POST /posts/:id/tag', 'findById(post) + create(post_tag)', 'associate', 'insert'],
+  ['untag_post', 'POST /posts/:id/untag', 'POST /posts/:id/untag', 'findById(post) + delete(post_tag)', 'dissociate', 'delete'],
+  ['link_post', 'POST /posts/:id/link', 'POST /posts/:id/link', 'findById(post) + create(post_tag)', 'associate', 'insert'],
+  ['unlink_post', 'POST /posts/:id/unlink', 'POST /posts/:id/unlink', 'findById(post) + delete(post_tag)', 'dissociate', 'delete'],
+  ['invite_post', 'POST /posts/:id/invite', 'POST /posts/:id/invite', 'findById(post) + create(post_tag)', 'associate', 'insert'],
+  ['kick_post', 'POST /posts/:id/kick', 'POST /posts/:id/kick', 'findById(post) + delete(post_tag)', 'dissociate', 'delete'],
   ['frobnicate_post', 'POST /frobnicate-post', 'POST /frobnicate-post', 'findById(post)', 'read', 'select'],
   ['addendum_post', 'POST /addendum-post', 'POST /addendum-post', 'findById(post)', 'read', 'select'],
   ['create_status', 'POST /status', 'POST /status', 'create(status)', 'create', 'insert'],
@@ -294,7 +294,9 @@ describe('capability conventions (per-module behaviour)', () => {
   );
 
   it('start handler operation agrees with implement-mode scaffold operation', () => {
-    const toImpl = (calls: string): string => {
+    const toImpl = (recorded: string): string => {
+      // Record-targeting handlers load the target record first (for resource.* policies).
+      const calls = recorded.replace(/^findById\(\w+\) \+ /, '');
       const status = /update\(\w+,(\w+)\)/.exec(calls);
       if (status) return `status:${status[1] ?? ''}`;
       if (calls === 'create(post_tag)') return 'associate';

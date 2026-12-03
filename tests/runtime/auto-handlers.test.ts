@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createCapabilityHandler, parsePaginationParam } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
-import { BadRequestError, NotFoundError, ValidationError } from '../../src/runtime/errors.js';
+import { NotFoundError, ValidationError } from '../../src/runtime/errors.js';
 import { SysmaraServer } from '../../src/runtime/server.js';
 import type { CapabilitySpec, HandlerContext, SystemSpecs } from '../../src/types/index.js';
 
@@ -134,20 +134,20 @@ describe('createCapabilityHandler error branches', () => {
     await expect(handler(makeCtx({ body: {} }))).rejects.toThrow('Missing required field: title');
   });
 
-  it('read: missing id throws BadRequestError, unknown id throws NotFoundError', async () => {
+  it('read: missing id throws ValidationError, unknown id throws NotFoundError', async () => {
     const handler = createCapabilityHandler(makeCapability({ name: 'get_todo' }), orm, specs);
-    await expect(handler(makeCtx())).rejects.toBeInstanceOf(BadRequestError);
+    await expect(handler(makeCtx())).rejects.toBeInstanceOf(ValidationError);
     await expect(handler(makeCtx({ params: { id: 'nope' } }))).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it.each(['update_todo', 'delete_todo', 'untag_todo'])('%s: missing id throws BadRequestError', async (name) => {
+  it.each(['update_todo', 'delete_todo', 'untag_todo'])('%s: missing id throws ValidationError', async (name) => {
     const handler = createCapabilityHandler(makeCapability({ name }), orm, specs);
-    await expect(handler(makeCtx())).rejects.toBeInstanceOf(BadRequestError);
+    await expect(handler(makeCtx())).rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('status transition: missing id throws BadRequestError, unknown id throws NotFoundError', async () => {
+  it('status transition: missing id throws ValidationError, unknown id throws NotFoundError', async () => {
     const handler = createCapabilityHandler(makeCapability({ name: 'complete_todo' }), orm, specs);
-    await expect(handler(makeCtx())).rejects.toBeInstanceOf(BadRequestError);
+    await expect(handler(makeCtx())).rejects.toBeInstanceOf(ValidationError);
     await expect(handler(makeCtx({ params: { id: 'nope' } }))).rejects.toBeInstanceOf(NotFoundError);
   });
 });

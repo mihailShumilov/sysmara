@@ -379,7 +379,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, NotFoundError, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
         "import type { GetPostInput, GetPostOutput } from '../generated/routes/get_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -389,17 +389,9 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as GetPostInput;
         const orm = getOrm(ctx);
 
-        // Find post by ID
+        // Find post by ID; policies are enforced against the loaded record (403 before 400/404)
         const repo = orm.repository<Post>('post', 'get_post');
-        const fields = (ctx.body ?? {}) as Record<string, unknown>;
-        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
-        if (!id) {
-          throw new ValidationError('Missing required field: id');
-        }
-        const result = await repo.findById(id);
-        if (!result) {
-          throw new NotFoundError('Post not found');
-        }
+        const { record: result } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'read', entity: 'Post' });
 
         return result as unknown as GetPostOutput;
       }
@@ -448,7 +440,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
         "import type { UpdatePostInput, UpdatePostOutput } from '../generated/routes/update_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';",
@@ -459,14 +451,12 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as UpdatePostInput;
         const orm = getOrm(ctx);
 
-        // Update post
+        // Load the target post and enforce policies against it (403 before 400/404)
         const repo = orm.repository<Post>('post', 'update_post');
-        const fields = (ctx.body ?? {}) as Record<string, unknown>;
-        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
-        if (!id) {
-          throw new ValidationError('Missing required field: id');
-        }
-        const data: Record<string, unknown> = { ...fields };
+        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'Post' });
+
+        // Update post
+        const data: Record<string, unknown> = { ...((ctx.body ?? {}) as Record<string, unknown>) };
         delete data.id;
         const result = await repo.update(id, data as Partial<Post>);
 
@@ -486,7 +476,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
         "import type { DeletePostInput, DeletePostOutput } from '../generated/routes/delete_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -496,13 +486,11 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as DeletePostInput;
         const orm = getOrm(ctx);
 
-        // Delete post
+        // Load the target post and enforce policies against it (403 before 400/404)
         const repo = orm.repository<Post>('post', 'delete_post');
-        const fields = (ctx.body ?? {}) as Record<string, unknown>;
-        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
-        if (!id) {
-          throw new ValidationError('Missing required field: id');
-        }
+        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'delete', entity: 'Post' });
+
+        // Delete post
         await repo.delete(id);
 
         return { success: true } as unknown as DeletePostOutput;
@@ -516,7 +504,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, NotFoundError, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
         "import type { PublishPostInput, PublishPostOutput } from '../generated/routes/publish_post.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -526,18 +514,11 @@ describe('scaffold implement mode: capability handlers', () => {
         const input = ctx.body as PublishPostInput;
         const orm = getOrm(ctx);
 
-        // Status transition: set post.status to 'published'
+        // Load the target post and enforce policies against it (403 before 400/404)
         const repo = orm.repository<Post>('post', 'publish_post');
-        const fields = (ctx.body ?? {}) as Record<string, unknown>;
-        const id = typeof fields.id === 'string' && fields.id !== '' ? fields.id : ctx.params.id;
-        if (!id) {
-          throw new ValidationError('Missing required field: id');
-        }
-        const existing = await repo.findById(id);
-        if (!existing) {
-          throw new NotFoundError('Post not found');
-        }
+        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'transition', entity: 'Post' });
 
+        // Status transition: set post.status to 'published'
         const result = await repo.update(id, { status: 'published' } as unknown as Partial<Post>);
 
         return result as unknown as PublishPostOutput;
@@ -551,7 +532,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord } from '@sysmara/core';",
         "import type { TagPostInput, TagPostOutput } from '../generated/routes/tag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
@@ -561,6 +542,10 @@ describe('scaffold implement mode: capability handlers', () => {
       "export async function handleTagPost(ctx: HandlerContext): Promise<TagPostOutput> {
         const input = ctx.body as TagPostInput;
         const orm = getOrm(ctx);
+
+        // Load the target post and enforce policies against it (403 before 400/404)
+        const target = orm.repository<Post>('post', 'tag_post');
+        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'associate', entity: 'Post' });
 
         // Create association record in post_tag
         const repo = orm.repository<PostTag>('post_tag', 'tag_post');
@@ -577,7 +562,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord, ValidationError } from '@sysmara/core';",
         "import type { UntagPostInput, UntagPostOutput } from '../generated/routes/untag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
@@ -587,6 +572,10 @@ describe('scaffold implement mode: capability handlers', () => {
       "export async function handleUntagPost(ctx: HandlerContext): Promise<UntagPostOutput> {
         const input = ctx.body as UntagPostInput;
         const orm = getOrm(ctx);
+
+        // Load the target post and enforce policies against it (403 before 400/404)
+        const target = orm.repository<Post>('post', 'untag_post');
+        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'dissociate', entity: 'Post' });
 
         // Remove association record from post_tag
         const repo = orm.repository<PostTag>('post_tag', 'untag_post');

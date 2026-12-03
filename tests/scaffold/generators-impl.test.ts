@@ -329,6 +329,6 @@ describe('generateCapabilityImpl id handling at runtime', () => {
   it('update handler strips id from the update payload', async () => {
     const { handle, calls } = await loadHandler('update_post');
     await handle(ctx({ body: { id: 'p2', title: 'T' } }));
-    expect(calls).toEqual([['update', 'p2', { title: 'T' }]]);
+    expect(calls).toEqual([['findById', 'p2'], ['update', 'p2', { title: 'T' }]]);
   }, 30_000);
 });

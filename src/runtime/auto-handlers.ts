@@ -11,8 +11,14 @@ import type { HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorCont
 import type { SysmaraORM } from '../database/adapters/sysmara-orm/orm.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import type { CapabilityRoute } from '../model/capability-semantics.js';
-import { BadRequestError, NotFoundError, ValidationError } from './errors.js';
-import { enforcePolicies, policiesForCapability, policyContextFor } from './policy-enforcement.js';
+import { ValidationError } from './errors.js';
+import {
+  authorizeOptionalRecord,
+  authorizeRecord,
+  enforcePolicies,
+  policiesForCapability,
+  policyContextFor,
+} from './policy-enforcement.js';
 import type { SysmaraServer } from './server.js';
 
 /**
@@ -99,9 +105,13 @@ export function parsePaginationParam(raw: string | undefined, name: string, fall
 /**
  * Creates a generic handler for a capability that routes through the ORM.
  *
- * The handler first enforces the capability's policies with
- * {@link enforcePolicies} (throwing ForbiddenError → HTTP 403), then performs
- * the operation resolved by `resolveCapability` against the primary entity.
+ * Capabilities that target an existing record (read/update/delete/transition,
+ * and associate/dissociate when the route has `:id`) load that record first
+ * and enforce the capability's policies with it as `resource` via
+ * {@link authorizeRecord}; create/list enforce policies with
+ * {@link enforcePolicies} directly. Either way a violation is a
+ * ForbiddenError (HTTP 403), raised before any 400/404 about the target. The
+ * operation itself is the one resolved by `resolveCapability`.
  *
  * @param cap - The capability to handle.
  * @param orm - The ORM used for persistence.
@@ -119,15 +129,15 @@ export function createCapabilityHandler(
   const primaryEntity = cap.entities[0] ?? 'unknown';
   const entity = specs.entities.find((e: EntitySpec) => e.name === primaryEntity);
   const policies = policiesForCapability(cap, specs);
+  const target = { operation: op, entity: primaryEntity };
 
   return async (ctx: HandlerContext): Promise<unknown> => {
-    // Same policy semantics as implement-mode scaffolded handlers (403 on violation)
-    enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
-
     const repo = orm.repository<Record<string, unknown>>(primaryEntity, cap.name);
+    const find = (id: string): Promise<Record<string, unknown> | null> => repo.findById(id);
 
     switch (op) {
       case 'create': {
+        enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
         const input = (ctx.body ?? {}) as Record<string, unknown>;
         // Validate required input fields
         for (const field of cap.input) {
@@ -149,17 +159,11 @@ export function createCapabilityHandler(
         return result;
       }
       case 'read': {
-        const id = ctx.params.id;
-        if (!id) {
-          throw new BadRequestError('Missing id parameter');
-        }
-        const result = await repo.findById(id);
-        if (!result) {
-          throw new NotFoundError(`${primaryEntity} not found`);
-        }
-        return result;
+        const { record } = await authorizeRecord(policies, ctx, find, target);
+        return record;
       }
       case 'list': {
+        enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
         const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
         const limit = parsePaginationParam(limitStr, 'limit', 50);
         const offset = parsePaginationParam(offsetStr, 'offset', 0);
@@ -170,56 +174,51 @@ export function createCapabilityHandler(
         return { items: results, count: results.length, limit, offset };
       }
       case 'update': {
-        const id = ctx.params.id;
-        if (!id) {
-          throw new BadRequestError('Missing id parameter');
-        }
-        const data = (ctx.body ?? {}) as Record<string, unknown>;
+        const { id } = await authorizeRecord(policies, ctx, find, target);
+        const data: Record<string, unknown> = { ...(isRecord(ctx.body) ? ctx.body : {}) };
+        delete data.id;
         const result = await repo.update(id, data);
         return result;
       }
       case 'delete': {
-        const id = ctx.params.id;
-        if (!id) {
-          throw new BadRequestError('Missing id parameter');
-        }
+        const { id } = await authorizeRecord(policies, ctx, find, target);
         await repo.delete(id);
         return { success: true, deleted: id };
       }
       case 'transition': {
-        const id = ctx.params.id ?? ((ctx.body as Record<string, unknown>)?.id as string);
-        if (!id) {
-          throw new BadRequestError('Missing id parameter');
-        }
-        const existing = await repo.findById(id);
-        if (!existing) {
-          throw new NotFoundError(`${primaryEntity} not found`);
-        }
+        const { id } = await authorizeRecord(policies, ctx, find, target);
         const transition = resolved.transition ?? { field: 'status', to: 'updated' };
-        const extraData = (ctx.body ?? {}) as Record<string, unknown>;
+        const extraData: Record<string, unknown> = { ...(isRecord(ctx.body) ? ctx.body : {}) };
         delete extraData.id;
         const result = await repo.update(id, { ...extraData, [transition.field]: transition.to });
         return result;
       }
       case 'associate': {
-        const assocEntity = (cap.entities.length > 1 ? cap.entities[1] : primaryEntity) as string;
+        await authorizeOptionalRecord(policies, ctx, find, target);
+        const assocEntity = cap.entities[1] ?? primaryEntity;
         const assocRepo = orm.repository<Record<string, unknown>>(assocEntity, cap.name);
         const input = (ctx.body ?? {}) as Record<string, unknown>;
         const result = await assocRepo.create(input);
         return result;
       }
       case 'dissociate': {
-        const assocEntity = (cap.entities.length > 1 ? cap.entities[1] : primaryEntity) as string;
+        await authorizeOptionalRecord(policies, ctx, find, target);
+        const assocEntity = cap.entities[1] ?? primaryEntity;
         const assocRepo = orm.repository<Record<string, unknown>>(assocEntity, cap.name);
-        const id = ctx.params.id ?? ((ctx.body as Record<string, unknown>)?.id as string);
+        const bodyId = isRecord(ctx.body) && typeof ctx.body.id === 'string' && ctx.body.id !== '' ? ctx.body.id : undefined;
+        const id = ctx.params.id ?? bodyId;
         if (!id) {
-          throw new BadRequestError('Missing id parameter');
+          throw new ValidationError('Missing required field: id', { field: 'id' });
         }
         await assocRepo.delete(id);
         return { success: true, deleted: id };
       }
     }
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A capability route registered by {@link registerCapabilityRoutes}. */
