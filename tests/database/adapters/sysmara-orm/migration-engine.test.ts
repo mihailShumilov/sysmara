@@ -220,6 +220,24 @@ describe('MigrationEngine.analyzeImpact', () => {
 });
 
 describe('MigrationEngine provider-specific DDL', () => {
+  it('adds a foreign key column with the referenced id column type', () => {
+    const prev = makeSpecs({ entities: [makeEntity('post', [id, title]), makeEntity('author', [id])] });
+    const next = makeSpecs({
+      entities: [makeEntity('post', [id, title, { name: 'author_id', type: 'string', required: false }]), makeEntity('author', [id])],
+    });
+    expect(new MigrationEngine('postgresql').diff(prev, next).steps[0]?.sql).toContain('ADD COLUMN "author_id" UUID');
+    expect(new MigrationEngine('mysql').diff(prev, next).steps[0]?.sql).toContain('ADD COLUMN "author_id" CHAR(36)');
+    expect(new MigrationEngine('sqlite').diff(prev, next).steps[0]?.sql).toContain('ADD COLUMN "author_id" TEXT');
+  });
+
+  it('creates foreign key columns with the referenced id column type', () => {
+    const next = makeSpecs({
+      entities: [makeEntity('post', [id, title]), makeEntity('author', [id]), makeEntity('comment', [id, { name: 'author_id', type: 'string', required: true }])],
+    });
+    const comment = new MigrationEngine('postgresql').diff(makeSpecs(), next).steps.find((s) => s.entity === 'comment');
+    expect(comment?.sql).toContain('"author_id" UUID NOT NULL');
+  });
+
   it('uses the provider column types for create_table', () => {
     const next = makeSpecs({ entities: [makeEntity('post', [id, title]), makeEntity('tag', [id, { name: 'label', type: 'string', required: true }])] });
     expect(new MigrationEngine('mysql').diff(makeSpecs(), next).steps[0]?.sql).toContain('"label" VARCHAR(255) NOT NULL');

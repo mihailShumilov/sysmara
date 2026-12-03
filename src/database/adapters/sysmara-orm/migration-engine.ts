@@ -11,7 +11,7 @@
 
 import type { SystemSpecs, EntitySpec, EntityField, ImpactSurface } from '../../../types/index.js';
 import type { DatabaseProvider } from '../../adapter.js';
-import { generateCreateTable, mapColumnType, timestampDefault } from './schema-generator.js';
+import { columnTypeFor, generateCreateTable, timestampDefault } from './schema-generator.js';
 import { isUnique } from '../../field-helpers.js';
 
 /**
@@ -180,10 +180,11 @@ function sqliteZeroDefault(sqlType: string): string {
  * @param table - The table to alter
  * @param field - The field being added
  * @param provider - The target database provider
+ * @param allEntities - All entities of the next specs (a foreign key takes the referenced id type)
  * @returns The SQL statement(s), newline-separated
  */
-function addColumnSQL(table: string, field: EntityField, provider: DatabaseProvider): string {
-  const sqlType = mapColumnType(field, provider);
+function addColumnSQL(table: string, field: EntityField, provider: DatabaseProvider, allEntities: readonly EntitySpec[]): string {
+  const sqlType = columnTypeFor(field, allEntities, provider);
   const parts: string[] = [`ALTER TABLE "${table}" ADD COLUMN "${field.name}" ${sqlType}`];
   const isTimestamp = field.name === 'created_at' || field.name === 'updated_at';
   const notNull = field.required || isTimestamp;
@@ -278,7 +279,7 @@ export class MigrationEngine {
             entity: name,
             field: fieldName,
             details: `Add column "${fieldName}" (${field.type}${nullable}) to "${name}"`,
-            sql: addColumnSQL(name, field, this.provider),
+            sql: addColumnSQL(name, field, this.provider, next.entities),
           });
         }
       }

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { generateSchema, sqlStringLiteral } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
+import { generateCreateTable, generateSchema, sqlStringLiteral } from '../../../../src/database/adapters/sysmara-orm/schema-generator.js';
 import { SqliteDriver } from '../../../../src/database/adapters/sysmara-orm/driver.js';
-import type { DatabaseProvider, EntityField, SystemSpecs } from '../../../../src/types/index.js';
+import type { DatabaseProvider, EntityField, EntitySpec, SystemSpecs } from '../../../../src/types/index.js';
 
 /** Two entities: user (unique email, enum role) and post (user_id relation). */
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
@@ -95,7 +95,7 @@ describe('generateSchema output per provider', () => {
       CREATE TABLE IF NOT EXISTS "post" (
         "id" UUID DEFAULT gen_random_uuid() PRIMARY KEY,
         "title" VARCHAR(255) NOT NULL,
-        "user_id" VARCHAR(255) NOT NULL,
+        "user_id" UUID NOT NULL,
         "views" INTEGER,
         "published" BOOLEAN,
         "updated_at" TIMESTAMPTZ DEFAULT NOW() NOT NULL,
@@ -131,7 +131,7 @@ describe('generateSchema output per provider', () => {
       CREATE TABLE IF NOT EXISTS "post" (
         "id" CHAR(36) DEFAULT (UUID()) PRIMARY KEY,
         "title" VARCHAR(255) NOT NULL,
-        "user_id" VARCHAR(255) NOT NULL,
+        "user_id" CHAR(36) NOT NULL,
         "views" INT,
         "published" TINYINT(1),
         "updated_at" DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL,
@@ -322,5 +322,38 @@ describe('generateSchema CHECK constraints', () => {
     } finally {
       await driver.disconnect();
     }
+  });
+});
+
+describe('generateCreateTable foreign key column types', () => {
+  const member: EntitySpec = {
+    name: 'workspace_member',
+    description: 'm',
+    module: 'core',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'workspace_id', type: 'string', required: true },
+      { name: 'note_id', type: 'string', required: false },
+    ],
+  };
+  const workspace: EntitySpec = { name: 'workspace', description: 'w', module: 'core', fields: [{ name: 'id', type: 'string', required: true }] };
+
+  it.each([
+    ['postgresql', 'UUID'],
+    ['mysql', 'CHAR(36)'],
+    ['sqlite', 'TEXT'],
+  ] as const)('a string <entity>_id matches the referenced id column type on %s (%s)', (provider, type) => {
+    const sql = generateCreateTable(member, [workspace, member], provider);
+    expect(sql).toContain(`"workspace_id" ${type} NOT NULL`);
+    expect(sql).toContain('FOREIGN KEY ("workspace_id") REFERENCES "workspace" ("id")');
+  });
+
+  it('leaves fields that reference no declared entity alone', () => {
+    expect(generateCreateTable(member, [workspace, member], 'postgresql')).toContain('"note_id" VARCHAR(255)');
+  });
+
+  it('the PostgreSQL schema keeps id and foreign key types compatible', () => {
+    const sql = generateSchema(makeSpecs(), 'postgresql');
+    expect(sql).toMatch(/"user_id" UUID NOT NULL/);
   });
 });

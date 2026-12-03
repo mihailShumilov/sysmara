@@ -235,6 +235,34 @@ export function mapColumnType(field: EntityField, provider: DatabaseProvider): s
 }
 
 /**
+ * Maps a field to its column type, making foreign keys match the column they
+ * reference: an `<entity>_id` field naming a declared entity gets the type of
+ * that entity's `id` column (e.g. `UUID` on PostgreSQL, `CHAR(36)` on MySQL),
+ * whatever its declared type — otherwise PostgreSQL rejects the FOREIGN KEY
+ * (`VARCHAR` cannot reference `UUID`). Other fields use {@link mapColumnType}.
+ *
+ * @param field - The entity field to map
+ * @param allEntities - All entities (to resolve `<entity>_id` references)
+ * @param provider - The target database provider
+ * @returns The SQL column type
+ */
+export function columnTypeFor(
+  field: EntityField,
+  allEntities: readonly EntitySpec[],
+  provider: DatabaseProvider,
+): string {
+  if (field.name === 'id') return mapColumnType(field, provider);
+  const ref = referencedEntity(field, new Set(allEntities.map((e) => e.name)));
+  if (ref === undefined) return mapColumnType(field, provider);
+  const refId = allEntities.find((e) => e.name === ref)?.fields.find((f) => f.name === 'id') ?? {
+    name: 'id',
+    type: 'string',
+    required: true,
+  };
+  return mapColumnType(refId, provider);
+}
+
+/**
  * Quotes a value as a SQL string literal for `provider`. Single quotes are
  * doubled everywhere; MySQL also treats backslash as an escape character in
  * string literals, so backslashes are doubled there too.
@@ -370,7 +398,8 @@ export function generateCreateTable(
   const foreignKeys: string[] = [];
 
   for (const field of entity.fields) {
-    const colType = mapType(field);
+    // Foreign keys take the referenced id column's type so the constraint is valid
+    const colType = referencedEntity(field, entityNames) === undefined ? mapType(field) : columnTypeFor(field, allEntities, provider);
     const parts: string[] = [`  "${field.name}" ${colType}`];
 
     if (field.name === 'id') {
