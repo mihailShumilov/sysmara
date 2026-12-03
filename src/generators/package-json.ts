@@ -51,13 +51,17 @@ interface GeneratedTextFile {
  * @param projectName - Name written to the `name` field.
  * @param provider - Database provider; non-sqlite providers get docker scripts.
  * @param coreVersion - `@sysmara/core` version to depend on; defaults to the running package's version.
+ * @param options - `implement: false` (from `sysmara init --no-implement`) makes the
+ *   build scripts run `sysmara build --no-implement`, so new capabilities keep getting TODO stubs.
  */
 export function generatePackageJson(
   projectName: string,
   provider: DatabaseProvider,
   coreVersion: string = readPackageVersion(),
+  options: { implement?: boolean } = {},
 ): GeneratedTextFile {
   const dbUp = provider !== 'sqlite' ? 'docker compose up -d && ' : '';
+  const sysmaraBuild = options.implement === false ? 'sysmara build --no-implement' : 'sysmara build';
 
   const content = JSON.stringify({
     name: projectName,
@@ -66,7 +70,7 @@ export function generatePackageJson(
     private: true,
     scripts: {
       // SysMARA commands
-      'sysmara:build': 'sysmara build',
+      'sysmara:build': sysmaraBuild,
       'sysmara:validate': 'sysmara validate',
       'sysmara:compile': 'sysmara compile',
       'sysmara:scaffold': 'sysmara scaffold',
@@ -76,7 +80,7 @@ export function generatePackageJson(
       'sysmara:db:migrate': 'sysmara db migrate',
       'sysmara:db:status': 'sysmara db status',
       // Shortcuts: `build` regenerates app/ from the specs, then compiles it to dist/
-      build: 'sysmara build && tsc -p tsconfig.json',
+      build: `${sysmaraBuild} && tsc -p tsconfig.json`,
       typecheck: 'tsc -p tsconfig.json --noEmit',
       validate: 'sysmara validate',
       // Dev and prod: the server runs from the compiled output (works on every Node >= 20).

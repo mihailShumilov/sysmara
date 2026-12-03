@@ -8,6 +8,8 @@
 import * as path from 'node:path';
 import { success } from '../format.js';
 import { ensureDir, writeTextFile } from '../shared.js';
+import { parseSpecDirectory } from '../../spec/index.js';
+import { scaffoldSpecs } from '../../scaffold/index.js';
 import type { DatabaseProvider } from '../../database/adapter.js';
 import {
   generateDockerCompose,
@@ -28,6 +30,12 @@ import {
 export interface InitOptions {
   db: DatabaseProvider;
   orm: 'sysmara-orm' | 'prisma' | 'drizzle' | 'typeorm';
+  /**
+   * Scaffold TODO stubs instead of working handlers (`--no-implement`): the
+   * stubs for the starter specs are written to app/ right away (a later
+   * `sysmara build` never overwrites them) and the npm build scripts run
+   * `sysmara build --no-implement`.
+   */
   noImplement?: boolean;
 }
 
@@ -42,6 +50,7 @@ export async function commandInit(
   options: InitOptions = { db: 'postgresql', orm: 'sysmara-orm' },
 ): Promise<void> {
   const { db, orm } = options;
+  const implement = options.noImplement !== true;
   console.log('Initializing SysMARA project...\n');
   console.log(`  Database: ${db}`);
   console.log(`  ORM:      ${orm}\n`);
@@ -272,6 +281,18 @@ database:
   await writeTextFile(path.join(cwd, 'sysmara.config.yaml'), configYaml);
   console.log('  created sysmara.config.yaml');
 
+  // --no-implement: write TODO stubs now, so the default-implement `sysmara build` keeps them
+  if (!implement) {
+    const parsed = await parseSpecDirectory(path.join(cwd, 'system'));
+    if (parsed.specs) {
+      for (const file of scaffoldSpecs(parsed.specs, { implement: false }).files) {
+        const rel = `app/${file.path}`;
+        await writeTextFile(path.join(cwd, rel), file.content);
+        console.log(`  created ${rel}`);
+      }
+    }
+  }
+
   // 4. Generate environment files
   const envExample = generateEnvExample(db);
   await writeTextFile(path.join(cwd, envExample.path), envExample.content);
@@ -301,7 +322,7 @@ database:
 
   // 7. Generate package.json with npm scripts
   const projectName = path.basename(cwd);
-  const packageJson = generatePackageJson(projectName, db);
+  const packageJson = generatePackageJson(projectName, db, undefined, { implement });
   await writeTextFile(path.join(cwd, packageJson.path), packageJson.content);
   console.log(`  created ${packageJson.path}`);
 
@@ -323,7 +344,11 @@ database:
   if (db !== 'sqlite') {
     console.log('  docker compose up -d  — Start local database');
   }
-  console.log('  sysmara build         — Validate specs, compile, scaffold, generate schema');
+  if (implement) {
+    console.log('  sysmara build         — Validate specs, compile, scaffold, generate schema');
+  } else {
+    console.log('  sysmara build --no-implement — Validate specs, compile, scaffold TODO stubs, generate schema');
+  }
   console.log('  sysmara start         — Start the server with auto-wired routes');
   console.log('  sysmara validate      — Validate all specs');
   console.log('  sysmara doctor        — Run comprehensive health check');

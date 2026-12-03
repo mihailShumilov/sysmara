@@ -29,6 +29,14 @@ describe('generatePackageJson', () => {
     expect(pkg.scripts['sysmara:compile']).toBe('sysmara compile');
   });
 
+  it('implement: false keeps --no-implement in both build scripts', () => {
+    const pkg = JSON.parse(generatePackageJson('my-app', 'sqlite', '1.0.0', { implement: false }).content);
+    expect(pkg.scripts['sysmara:build']).toBe('sysmara build --no-implement');
+    expect(pkg.scripts.build).toBe('sysmara build --no-implement && tsc -p tsconfig.json');
+    const def = JSON.parse(generatePackageJson('my-app', 'sqlite', '1.0.0').content);
+    expect(def.scripts['sysmara:build']).toBe('sysmara build');
+  });
+
   it('includes dev and start commands', () => {
     const result = generatePackageJson('my-app', 'postgresql');
     const pkg = JSON.parse(result.content);
