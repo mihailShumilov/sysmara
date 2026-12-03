@@ -70,3 +70,26 @@ export function tsPropertyKey(name: string): string {
 export function tsPropertyAccess(object: string, name: string): string {
   return IDENTIFIER.test(name) ? `${object}.${name}` : `${object}[${JSON.stringify(name)}]`;
 }
+
+/**
+ * Renders a value as a single-quoted TypeScript string literal, escaping
+ * backslashes, quotes and control characters (`it's` → `'it\'s'`).
+ *
+ * @param value - The text to quote.
+ * @returns Source text of the string literal.
+ */
+export function tsStringLiteral(value: string): string {
+  const body = JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'");
+  return `'${body}'`;
+}
+
+/**
+ * Makes text safe inside a generated block comment: a comment terminator
+ * (`*` followed by `/`) is broken up so it cannot end the comment early.
+ *
+ * @param text - Free text from the specs (descriptions, rules).
+ * @returns The text, safe to place between `/*` and its terminator.
+ */
+export function tsCommentText(text: string): string {
+  return text.replace(/\*\//g, '*\\/');
+}

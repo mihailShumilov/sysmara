@@ -14,7 +14,7 @@ import type {
   SystemSpecs,
 } from '../types/index.js';
 import { mapFieldType } from './type-utils.js';
-import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../shared/naming.js';
+import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import {
   associationWritePlan,
@@ -24,6 +24,7 @@ import {
   outputProjection,
   requiredInputNames,
 } from '../runtime/auto-handlers.js';
+import type { WritePlan } from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
@@ -36,7 +37,7 @@ export function generateEntityImpl(entity: EntitySpec): string {
     .map((f) => {
       const optional = f.required ? '' : '?';
       const tsType = mapFieldType(f.type);
-      const desc = f.description ? `  /** ${f.description} */\n` : '';
+      const desc = f.description ? `  /** ${tsCommentText(f.description)} */\n` : '';
       return `${desc}  ${tsPropertyKey(f.name)}${optional}: ${tsType};`;
     })
     .join('\n');
@@ -61,7 +62,7 @@ export function generateEntityImpl(entity: EntitySpec): string {
       if (f.constraints) {
         for (const c of f.constraints) {
           if (c.type === 'enum' && Array.isArray(c.value)) {
-            const vals = (c.value as string[]).map((v) => `'${v}'`).join(', ');
+            const vals = c.value.map((v) => tsStringLiteral(String(v))).join(', ');
             checks.push(`  if (${acc} !== undefined && ![${vals}].includes(${acc} as string)) return false;`);
           }
           if (c.type === 'minLength' && typeof c.value === 'number') {
@@ -77,7 +78,8 @@ export function generateEntityImpl(entity: EntitySpec): string {
             checks.push(`  if (typeof ${acc} === 'number' && ${acc} > ${c.value}) return false;`);
           }
           if (c.type === 'pattern' && typeof c.value === 'string') {
-            checks.push(`  if (typeof ${acc} === 'string' && !/${c.value}/.test(${acc})) return false;`);
+            // A RegExp constructed from a string literal: a '/' (or quote) in the pattern cannot end it early
+            checks.push(`  if (typeof ${acc} === 'string' && !new RegExp(${tsStringLiteral(c.value)}).test(${acc})) return false;`);
           }
         }
       }
@@ -93,8 +95,8 @@ export function generateEntityImpl(entity: EntitySpec): string {
 // ============================================================
 
 /**
- * ${entity.description}
- * Module: ${entity.module}
+ * ${tsCommentText(entity.description)}
+ * Module: ${tsCommentText(entity.module)}
  */
 export interface ${pascal} {
 ${fieldLines}
@@ -160,7 +162,8 @@ export function generateCapabilityImpl(
     : '';
   // The route parameter naming the target record (`:id` unless an explicit route names it otherwise)
   const idParam = resolved.idParam ?? 'id';
-  const targetOptions = `{ operation: '${op}', entity: '${entityPascal}'${idParam === 'id' ? '' : `, idParam: ${JSON.stringify(idParam)}`} }`;
+  // The 404 label is the entity name, exactly as in sysmara start (`post not found`)
+  const targetOptions = `{ operation: '${op}', entity: ${tsStringLiteral(primaryEntity)}${idParam === 'id' ? '' : `, idParam: ${tsStringLiteral(idParam)}`} }`;
   const authorizeCall = (fn: AuthorizeHelper, repoVar: string): string =>
     `${fn}(${policyList}, ctx, (recordId) => ${repoVar}.findById(recordId), ${targetOptions})`;
   const targetComment = `  // Load the target ${primaryEntity} and enforce policies against it (403 before 400/404)\n`;
@@ -237,9 +240,9 @@ export function setOrm(instance: SysmaraORM): void {
 }
 
 /**
- * ${capability.description}
+ * ${tsCommentText(capability.description)}
  *
- * Module: ${capability.module}
+ * Module: ${tsCommentText(capability.module)}
  * Entities: ${capability.entities.join(', ') || 'none'}
  * Policies: ${capability.policies.join(', ') || 'none'}
  * Invariants: ${capability.invariants.join(', ') || 'none'}
@@ -404,8 +407,25 @@ ${checkLogic}
 `;
 }
 
+/** Code that reads a required string `id` from a service method's input (400 otherwise). */
+const SERVICE_ID_CODE = `    const id = (input as Record<string, unknown> | null | undefined)?.id;
+    if (typeof id !== 'string' || id === '') {
+      throw new ValidationError('Missing required field: id', { field: 'id' });
+    }`;
+
+/** A plan for list filters given as a plain object: only filterable fields, type-checked. */
+function filterPlan(entity: string, filterable: readonly string[], types: Record<string, string>): WritePlan {
+  return { entity, writable: [...filterable], known: [...filterable], types };
+}
+
 /**
  * Generates a service class with real method implementations using ORM.
+ *
+ * Methods apply the same write plans as the capability handlers (declared
+ * inputs only, type-checked, required inputs and create defaults), and every
+ * spec value is emitted as an escaped literal. Services are a trusted,
+ * programmatic layer: they enforce no policies (call the capability handlers,
+ * or `enforcePolicies`, for that).
  */
 export function generateServiceImpl(
   mod: ModuleSpec,
@@ -413,62 +433,87 @@ export function generateServiceImpl(
 ): string {
   const pascal = toPascalCase(mod.name);
   const capabilityMap = new Map(specs.capabilities.map((c) => [c.name, c]));
+  const entityMap = new Map(specs.entities.map((e) => [e.name, e]));
+  const imports = new Set<string>(['SysmaraORM']);
 
-  let usesCustom = false;
   const methodImpls = mod.capabilities
     .map((capName) => {
-      const cap = capabilityMap.get(capName);
+      const cap = capabilityMap.get(capName) ?? {
+        name: capName, description: capName, module: mod.name, entities: [], input: [], output: [], policies: [], invariants: [],
+      };
       const camel = toCamelCase(capName);
-      const desc = cap ? cap.description : capName;
-      const resolved = resolveCapability(
-        cap ?? { name: capName, description: capName, module: mod.name, entities: [], input: [], output: [], policies: [], invariants: [] },
-        specs,
-      );
+      const resolved = resolveCapability(cap, specs);
       const op = resolved.operation;
-      const primaryEntity = resolved.association?.owner ?? cap?.entities[0] ?? 'unknown';
+      const primaryEntity = resolved.association?.owner ?? cap.entities[0] ?? 'unknown';
       const linkEntity = resolved.association?.link ?? primaryEntity;
+      const entitySpec = entityMap.get(primaryEntity);
+      const repo = (entity: string): string =>
+        `    const repo = this.orm.repository<Record<string, unknown>>(${tsStringLiteral(entity)}, ${tsStringLiteral(capName)});`;
+      const needs = (...names: string[]): void => {
+        for (const name of names) imports.add(name);
+      };
 
       let body: string;
       switch (op) {
-        case 'create':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.create(input as Partial<Record<string, unknown>>);`;
+        case 'create': {
+          const required = requiredInputNames(cap);
+          needs('pickWritableInput', ...(required.length > 0 ? ['validateRequiredInputs'] : []));
+          const check = required.length > 0 ? `    validateRequiredInputs(${JSON.stringify(required)}, input);\n` : '';
+          body = `${check}    const defaults: Record<string, unknown> = ${JSON.stringify(createDefaults(entitySpec, cap))};
+${repo(primaryEntity)}
+    return repo.create({ ...defaults, ...pickWritableInput(input, ${JSON.stringify(capabilityWritePlan(entitySpec, cap, 'create'))}) });`;
           break;
+        }
         case 'read':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.findById((input as Record<string, string>).id);`;
+          needs('ValidationError');
+          body = `${SERVICE_ID_CODE}\n${repo(primaryEntity)}\n    return repo.findById(id);`;
           break;
-        case 'list':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.findMany(input as Partial<Record<string, unknown>>);`;
+        case 'list': {
+          const plan = listQueryPlan(entitySpec, cap);
+          needs('pickWritableInput');
+          body = `${repo(primaryEntity)}
+    // Only the capability's declared inputs filter (type-checked, as in the list handler)
+    return repo.findMany(pickWritableInput(input, ${JSON.stringify(filterPlan(plan.entity, plan.filterable, plan.types))}));`;
           break;
+        }
         case 'update':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    const { id, ...data } = input as Record<string, unknown>;\n    return repo.update(id as string, data);`;
+          needs('ValidationError', 'pickWritableInput');
+          body = `${SERVICE_ID_CODE}
+    const { id: _id, ...data } = input as Record<string, unknown>;
+${repo(primaryEntity)}
+    return repo.update(id, pickWritableInput(data, ${JSON.stringify(capabilityWritePlan(entitySpec, cap, 'update'))}));`;
           break;
         case 'delete':
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
+        case 'dissociate':
+          needs('ValidationError');
+          body = `${SERVICE_ID_CODE}\n${repo(op === 'delete' ? primaryEntity : linkEntity)}\n    return repo.delete(id);`;
           break;
         case 'transition': {
           const field = resolved.transition?.field ?? 'status';
           const targetStatus = resolved.transition?.to ?? 'updated';
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${primaryEntity}', '${capName}');\n    const id = (input as Record<string, string>).id;\n    return repo.update(id, { ${field}: '${targetStatus}' });`;
+          needs('ValidationError');
+          body = `${SERVICE_ID_CODE}\n${repo(primaryEntity)}\n    return repo.update(id, { ${tsPropertyKey(field)}: ${JSON.stringify(targetStatus)} });`;
           break;
         }
         case 'associate': {
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${linkEntity}', '${capName}');\n    return repo.create(input as Partial<Record<string, unknown>>);`;
-          break;
-        }
-        case 'dissociate': {
-          body = `    const repo = this.orm.repository<Record<string, unknown>>('${linkEntity}', '${capName}');\n    return repo.delete((input as Record<string, string>).id);`;
+          // Same rule as create, on the link entity (the owner key is written when declared as an input)
+          needs('pickWritableInput');
+          body = `${repo(linkEntity)}
+    return repo.create(pickWritableInput(input, ${JSON.stringify(capabilityWritePlan(entityMap.get(linkEntity), cap, 'create'))}));`;
           break;
         }
         case 'custom': {
-          usesCustom = true;
-          body = `    // TODO: implement ${capName} (a custom capability has no generic behaviour)\n    void input;\n    throw new NotImplementedError('${capName}');`;
+          needs('NotImplementedError');
+          body = `    // TODO: implement ${tsCommentText(capName)} (a custom capability has no generic behaviour)
+    void input;
+    throw new NotImplementedError(${tsStringLiteral(capName)});`;
           break;
         }
       }
 
       return `
   /**
-   * ${desc}
+   * ${tsCommentText(cap.description)}
    */
   async ${camel}(input: unknown): Promise<unknown> {
 ${body}
@@ -476,20 +521,24 @@ ${body}
     })
     .join('\n');
 
+  // SysmaraORM first, then the runtime helpers in code-point order (locale-independent output)
+  const helpers = [...imports].filter((name) => name !== 'SysmaraORM').sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const valueImports = ['SysmaraORM', ...helpers];
+
   return `// ============================================================
 // SCAFFOLD: service:${mod.name}
 // Edit Zone: editable — generated once, safe to modify
 // Source: system/modules.yaml
 // ============================================================
 
-import { ${usesCustom ? 'NotImplementedError, ' : ''}SysmaraORM } from '@sysmara/core';
+import { ${valueImports.join(', ')} } from '@sysmara/core';
 
 /**
- * Service layer for the ${mod.name} module.
- * ${mod.description}
+ * Service layer for the ${tsCommentText(mod.name)} module.
+ * ${tsCommentText(mod.description)}
  *
  * Capabilities:
-${mod.capabilities.map((c) => ` *   - ${c}`).join('\n')}
+${mod.capabilities.map((c) => ` *   - ${tsCommentText(c)}`).join('\n')}
  */
 export class ${pascal}Service {
   private orm: SysmaraORM;

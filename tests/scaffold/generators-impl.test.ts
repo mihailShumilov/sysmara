@@ -11,6 +11,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
 
 function makeSpecs(overrides: Partial<SystemSpecs> = {}): SystemSpecs {
   return {
@@ -377,4 +378,88 @@ describe('generateCapabilityImpl id handling at runtime', () => {
     await handle(ctx({ body: { id: 'p2', title: 'T' } }));
     expect(calls).toEqual([['findById', 'p2'], ['update', 'p2', { title: 'T' }]]);
   }, 30_000);
+});
+
+describe('generated literals are escaped', () => {
+  /** Transpiles generated TypeScript and returns its syntax errors (none = it parses). */
+  function syntaxErrors(source: string): string[] {
+    const out = ts.transpileModule(source, {
+      reportDiagnostics: true,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    return (out.diagnostics ?? []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
+  }
+
+  /** Runs a transpiled module (no imports) and returns its exports. */
+  function load(source: string): Record<string, unknown> {
+    const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const moduleExports: Record<string, unknown> = {};
+    new Function('exports', js)(moduleExports);
+    return moduleExports;
+  }
+
+  it('entity constraint values: a pattern with "/" and an enum value with a quote', () => {
+    const src = generateEntityImpl({
+      name: 'doc',
+      description: 'Docs */ with a comment terminator',
+      module: 'm',
+      fields: [
+        { name: 'path', type: 'string', required: true, constraints: [{ type: 'pattern', value: '^a/b$' }] },
+        { name: 'kind', type: 'string', required: true, constraints: [{ type: 'enum', value: ["it's", 'plain'] }] },
+      ],
+    });
+    expect(syntaxErrors(src)).toEqual([]);
+    const validate = load(src).validateDoc as (data: unknown) => boolean;
+    expect(validate({ path: 'a/b', kind: "it's" })).toBe(true);
+    expect(validate({ path: 'a/c', kind: "it's" })).toBe(false);
+    expect(validate({ path: 'a/b', kind: 'other' })).toBe(false);
+  });
+
+  it('service classes: transition targets, field names and descriptions', () => {
+    const specs = makeSpecs({
+      entities: [{
+        name: 'post', description: 'p', module: 'content',
+        fields: [{ name: 'id', type: 'string', required: true }, { name: 'review-state', type: 'string', required: false }],
+      }],
+      capabilities: [
+        {
+          name: 'approve_post', description: 'Approves */ a post', module: 'content', entities: ['post'],
+          input: [], output: [], policies: [], invariants: [],
+          transition: { field: 'review-state', to: "it's approved" },
+        },
+      ],
+      modules: [{ name: 'content', description: 'Content */ module', entities: ['post'], capabilities: ['approve_post'], allowedDependencies: [], forbiddenDependencies: [] }],
+    });
+    const mod = specs.modules[0];
+    if (!mod) throw new Error('no module');
+    const src = generateServiceImpl(mod, specs);
+    expect(syntaxErrors(src)).toEqual([]);
+    expect(src).toContain('{ "review-state": "it\'s approved" }');
+  });
+
+  it('service classes apply the capability write plans', () => {
+    const specs = makeSpecs({
+      entities: [{
+        name: 'post', description: 'p', module: 'content',
+        fields: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'title', type: 'string', required: true },
+          { name: 'author_id', type: 'string', required: true },
+        ],
+      }],
+      capabilities: [
+        { name: 'create_post', description: 'c', module: 'content', entities: ['post'], input: [{ name: 'title', type: 'string', required: true }], output: [], policies: [], invariants: [] },
+        { name: 'update_post', description: 'u', module: 'content', entities: ['post'], input: [{ name: 'title', type: 'string', required: false }], output: [], policies: [], invariants: [] },
+      ],
+      modules: [{ name: 'content', description: 'c', entities: ['post'], capabilities: ['create_post', 'update_post'], allowedDependencies: [], forbiddenDependencies: [] }],
+    });
+    const mod = specs.modules[0];
+    if (!mod) throw new Error('no module');
+    const src = generateServiceImpl(mod, specs);
+    expect(syntaxErrors(src)).toEqual([]);
+    expect(src).toContain('validateRequiredInputs(["title"], input);');
+    expect(src).toContain('pickWritableInput(input, {"entity":"post","writable":["title"]');
+    expect(src).toContain('pickWritableInput(data, {"entity":"post","writable":["title"]');
+    expect(src).not.toContain('repo.create(input as');
+  });
 });

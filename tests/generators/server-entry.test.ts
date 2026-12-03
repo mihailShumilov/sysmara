@@ -103,7 +103,7 @@ describe('generateServerEntry output', () => {
       // Re-generate with: sysmara build
       // ============================================================
 
-      import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor } from '@sysmara/core';
+      import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor, resolveSqliteConnection } from '@sysmara/core';
       import type { DatabaseAdapterConfig } from '@sysmara/core';
       import * as path from 'node:path';
 
@@ -124,11 +124,14 @@ describe('generateServerEntry output', () => {
         }
         const specs = parsed.specs;
 
-        // Database configuration
-        const dbConfig: DatabaseAdapterConfig = config.database ?? {
-          adapter: 'sysmara-orm',
-          provider: 'sqlite',
-          connectionString: 'sqlite://./data.db',
+        // Database configuration. A relative SQLite file is relative to the project
+        // root, exactly as in sysmara start (not to wherever the process was started).
+        const provider = config.database?.provider ?? 'sqlite';
+        const rawConnection = config.database?.connectionString ?? 'sqlite://./data.db';
+        const dbConfig: DatabaseAdapterConfig = {
+          adapter: config.database?.adapter ?? 'sysmara-orm',
+          provider,
+          connectionString: provider === 'sqlite' ? resolveSqliteConnection(rawConnection, process.cwd()) : rawConnection,
         };
 
         // Initialize ORM with real specs
@@ -176,6 +179,19 @@ describe('generateServerEntry output', () => {
     expect(content).toContain('actorExtractor: headerActorExtractor');
   });
 
+  it('resolves a relative SQLite file against the project root, as sysmara start does', () => {
+    const content = generateServerEntry(makeSpecs()).content;
+    expect(content).toMatch(/^import \{[^}]*\bresolveSqliteConnection\b[^}]*\} from '@sysmara\/core';$/m);
+    expect(content).toContain("connectionString: provider === 'sqlite' ? resolveSqliteConnection(rawConnection, process.cwd()) : rawConnection,");
+  });
+
+  it('escapes route paths and capability names', () => {
+    const content = generateServerEntry(makeSpecs({
+      capabilities: [{ ...makeCapability('get_todo'), route: { method: 'GET', path: "/todos/it's/:id" } }],
+    })).content;
+    expect(content).toContain("server.get('/todos/it\\'s/:id', 'get_todo', handleGetTodo);");
+  });
+
   it('returns server.ts as the file path', () => {
     expect(generateServerEntry(makeSpecs()).path).toBe('server.ts');
   });
@@ -187,13 +203,16 @@ describe('generateServerEntry output', () => {
       connectionString: 'postgres://localhost/app',
       port: 8080,
     }).content;
-    expect(content).toContain("    adapter: 'sysmara-orm',\n    provider: 'postgresql',\n    connectionString: 'postgres://localhost/app',\n");
+    expect(content).toContain("const provider = config.database?.provider ?? 'postgresql';");
+    expect(content).toContain("const rawConnection = config.database?.connectionString ?? 'postgres://localhost/app';");
+    expect(content).toContain("adapter: config.database?.adapter ?? 'sysmara-orm',");
     expect(content).toContain('  const port = config.port ?? 8080;');
   });
 
   it('defaults the connection string to empty for non-sqlite providers', () => {
     const content = generateServerEntry(makeSpecs(), { db: 'mysql' }).content;
-    expect(content).toContain("    provider: 'mysql',\n    connectionString: '',\n");
+    expect(content).toContain("const provider = config.database?.provider ?? 'mysql';");
+    expect(content).toContain("const rawConnection = config.database?.connectionString ?? '';");
   });
 
   it('emits one route registration per capability in spec order', () => {

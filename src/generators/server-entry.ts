@@ -8,7 +8,7 @@ import type { SystemSpecs } from '../types/index.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import type { DatabaseProvider } from '../database/adapter.js';
 import type { AdapterName } from '../database/adapter.js';
-import { toPascalCase } from '../shared/naming.js';
+import { toPascalCase, tsStringLiteral } from '../shared/naming.js';
 
 /** A generated text file with a relative path and string content. */
 interface GeneratedTextFile {
@@ -38,7 +38,7 @@ export function generateServerEntry(
   const capImports = specs.capabilities
     .map((cap) => {
       const pascal = toPascalCase(cap.name);
-      return `import { handle${pascal}, setOrm as setOrm${pascal} } from './capabilities/${cap.name}.js';`;
+      return `import { handle${pascal}, setOrm as setOrm${pascal} } from ${tsStringLiteral(`./capabilities/${cap.name}.js`)};`;
     })
     .join('\n');
 
@@ -56,7 +56,7 @@ export function generateServerEntry(
       const { method, path } = resolveCapability(cap, specs).route;
       const pascal = toPascalCase(cap.name);
       const methodLower = method.toLowerCase();
-      return `  server.${methodLower}('${path}', '${cap.name}', handle${pascal});`;
+      return `  server.${methodLower}(${tsStringLiteral(path)}, ${tsStringLiteral(cap.name)}, handle${pascal});`;
     })
     .join('\n');
 
@@ -66,7 +66,7 @@ export function generateServerEntry(
 // Re-generate with: sysmara build
 // ============================================================
 
-import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor } from '@sysmara/core';
+import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor, resolveSqliteConnection } from '@sysmara/core';
 import type { DatabaseAdapterConfig } from '@sysmara/core';
 import * as path from 'node:path';
 
@@ -86,11 +86,14 @@ async function main(): Promise<void> {
   }
   const specs = parsed.specs;
 
-  // Database configuration
-  const dbConfig: DatabaseAdapterConfig = config.database ?? {
-    adapter: '${orm}',
-    provider: '${db}',
-    connectionString: '${connStr}',
+  // Database configuration. A relative SQLite file is relative to the project
+  // root, exactly as in sysmara start (not to wherever the process was started).
+  const provider = config.database?.provider ?? ${tsStringLiteral(db)};
+  const rawConnection = config.database?.connectionString ?? ${tsStringLiteral(connStr)};
+  const dbConfig: DatabaseAdapterConfig = {
+    adapter: config.database?.adapter ?? ${tsStringLiteral(orm)},
+    provider,
+    connectionString: provider === 'sqlite' ? resolveSqliteConnection(rawConnection, process.cwd()) : rawConnection,
   };
 
   // Initialize ORM with real specs

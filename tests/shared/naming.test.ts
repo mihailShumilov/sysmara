@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toPascalCase, toCamelCase, pluralize, tsPropertyKey, tsPropertyAccess } from '../../src/shared/naming.js';
+import { toPascalCase, toCamelCase, pluralize, tsPropertyKey, tsPropertyAccess, tsStringLiteral, tsCommentText } from '../../src/shared/naming.js';
 import * as typeUtils from '../../src/scaffold/type-utils.js';
 
 describe('shared/naming', () => {
@@ -42,5 +42,30 @@ describe('tsPropertyKey / tsPropertyAccess', () => {
     expect(tsPropertyKey("won't")).toBe('"won\'t"');
     expect(tsPropertyKey('1st')).toBe('"1st"');
     expect(tsPropertyAccess('obj', 'due-date')).toBe('obj["due-date"]');
+  });
+});
+
+describe('tsStringLiteral', () => {
+  it.each([
+    ['plain', "'plain'"],
+    ["it's", "'it\\'s'"],
+    ['a"b', `'a"b'`],
+    ['back\\slash', "'back\\\\slash'"],
+    ['line\nbreak', "'line\\nbreak'"],
+  ])('%j → %s', (value, expected) => {
+    expect(tsStringLiteral(value)).toBe(expected);
+  });
+
+  it('round-trips through the JavaScript parser', () => {
+    for (const value of ["it's", 'a"b', 'x\\\'y', '\\"', '/a/b/']) {
+      expect(new Function(`return ${tsStringLiteral(value)};`)()).toBe(value);
+    }
+  });
+});
+
+describe('tsCommentText', () => {
+  it('breaks up comment terminators', () => {
+    expect(tsCommentText('ends */ here')).toBe('ends *\\/ here');
+    expect(tsCommentText('no terminator')).toBe('no terminator');
   });
 });

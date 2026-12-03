@@ -7,7 +7,7 @@
 
 import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
 import type { AssociationWritePlan, ListQueryPlan, WritePlan } from '../runtime/auto-handlers.js';
-import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
+import { toPascalCase, tsPropertyKey, tsStringLiteral } from '../shared/naming.js';
 
 /** Runtime helpers that load the target record and enforce policies against it. */
 export type AuthorizeHelper = 'authorizeRecord' | 'authorizeOptionalRecord';
@@ -100,7 +100,7 @@ export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmit
   const data = { ...defaults, ...pickWritableInput(input, ${JSON.stringify(c.createPlan)}) };
 
   // Create ${c.primaryEntity} using ORM repository
-  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   const result = await repo.create(data as unknown as Partial<${c.entityPascal}>);
 ${c.invariantCode}
   return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
@@ -110,7 +110,7 @@ ${c.invariantCode}
     authorize: 'authorizeRecord',
     imports: projectionImports,
     body: (c) => `  // Find ${c.primaryEntity} by ID; policies are enforced against the loaded record (403 before 400/404)
-  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   const { record: result } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
   return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`,
@@ -119,7 +119,7 @@ ${c.invariantCode}
   list: {
     imports: (c) => ['parseListQuery', ...projectionImports(c)],
     body: (c) => `${c.policyCode}  // List ${c.primaryEntity} records (use query params for GET requests)
-  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   // Same query parsing (filters on declared inputs only, pagination, ordering, 400 details) as sysmara start
   const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, ${JSON.stringify(c.listPlan)});
   const results = await repo.findMany(filters as Partial<${c.entityPascal}> | undefined, { limit, offset, orderBy, orderDir });
@@ -130,7 +130,7 @@ ${c.invariantCode}
   update: {
     authorize: 'authorizeRecord',
     imports: (c) => ['pickWritableInput', ...projectionImports(c)],
-    body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+    body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
   // Update ${c.primaryEntity}: only declared inputs (never id) are written, as in sysmara start
@@ -142,7 +142,7 @@ ${c.invariantCode}
 
   delete: {
     authorize: 'authorizeRecord',
-    body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+    body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
   // Delete ${c.primaryEntity}
@@ -157,7 +157,7 @@ ${c.invariantCode}
     body: (c) => {
       const transitionField = c.transition?.field ?? 'status';
       const targetStatus = c.transition?.to ?? 'updated';
-      return `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+      return `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
   // Status transition: set ${c.primaryEntity}.${transitionField} to '${targetStatus}'
@@ -173,13 +173,13 @@ ${c.invariantCode}
     imports: (c) => ['pickAssociationInput', ...projectionImports(c)],
     body: (c) => {
       const assocPascal = toPascalCase(c.associationEntity);
-      return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+      return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   await ${c.authorizeCall('authorizeOptionalRecord', 'target')};
 
   // Create association record in ${c.associationEntity}: only declared inputs are written and
   // the owner foreign key comes from the route :id, never the body (as in sysmara start)
   const data = pickAssociationInput(ctx, ${JSON.stringify(c.associationPlan)});
-  const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
+  const repo = orm.repository<${assocPascal}>(${tsStringLiteral(c.associationEntity)}, ${tsStringLiteral(c.capabilityName)});
   const result = await repo.create(data as unknown as Partial<${assocPascal}>);
 
   return ${projected(c, 'result')} as unknown as ${c.pascal}Output;`;
@@ -191,12 +191,12 @@ ${c.invariantCode}
     imports: ['resolveDissociationId'],
     body: (c) => {
       const assocPascal = toPascalCase(c.associationEntity);
-      return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
+      return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>(${tsStringLiteral(c.primaryEntity)}, ${tsStringLiteral(c.capabilityName)});
   await ${c.authorizeCall('authorizeOptionalRecord', 'target')};
 
   // Remove association record from ${c.associationEntity} named by the body id; it must
   // belong to the :id ${c.primaryEntity} (else 404), exactly as in sysmara start
-  const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
+  const repo = orm.repository<${assocPascal}>(${tsStringLiteral(c.associationEntity)}, ${tsStringLiteral(c.capabilityName)});
   const id = await resolveDissociationId(ctx, ${JSON.stringify(c.associationPlan)}, (recordId) => repo.findById(recordId));
   await repo.delete(id);
 

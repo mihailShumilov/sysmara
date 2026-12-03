@@ -1029,3 +1029,19 @@ describe('explicit routes with a named id parameter behave identically in both a
     }
   });
 });
+
+describe('a missing record answers the same 404 in both apps', () => {
+  it('names the entity (not its PascalCase type) in the message', async () => {
+    const handler = generated.get('view_post');
+    if (!handler) throw new Error('no generated handler for view_post');
+    const gen = await handler({
+      params: { id: 'ghost' }, query: {}, body: null,
+      actor: { id: 'u1', roles: [], attributes: {} }, capability: 'view_post',
+    }).catch((err: unknown) => err);
+    const res = await fetch(`${baseUrl}/posts/ghost/view`, { headers: { 'x-actor-id': 'u1' } });
+    const json = (await res.json()) as { error: { code: string; message: string } };
+    expect(res.status).toBe(404);
+    expect(gen).toMatchObject({ statusCode: 404, code: json.error.code, message: json.error.message });
+    expect(json.error.message).toBe('post not found');
+  });
+});

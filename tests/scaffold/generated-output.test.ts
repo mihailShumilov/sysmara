@@ -399,7 +399,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Find post by ID; policies are enforced against the loaded record (403 before 400/404)
         const repo = orm.repository<Post>('post', 'get_post');
-        const { record: result } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'read', entity: 'Post' });
+        const { record: result } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'read', entity: 'post' });
 
         return projectOutput(result, ["id"]) as unknown as GetPostOutput;
       }
@@ -452,7 +452,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target post and enforce policies against it (403 before 400/404)
         const repo = orm.repository<Post>('post', 'update_post');
-        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'Post' });
+        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'post' });
 
         // Update post: only declared inputs (never id) are written, as in sysmara start
         const data = pickWritableInput(ctx.body, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}});
@@ -486,7 +486,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target post and enforce policies against it (403 before 400/404)
         const repo = orm.repository<Post>('post', 'delete_post');
-        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'delete', entity: 'Post' });
+        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'delete', entity: 'post' });
 
         // Delete post
         await repo.delete(id);
@@ -514,7 +514,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target post and enforce policies against it (403 before 400/404)
         const repo = orm.repository<Post>('post', 'publish_post');
-        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'transition', entity: 'Post' });
+        const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'transition', entity: 'post' });
 
         // Status transition: set post.status to 'published'
         const result = await repo.update(id, { status: "published" } as unknown as Partial<Post>);
@@ -543,7 +543,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target post and enforce policies against it (403 before 400/404)
         const target = orm.repository<Post>('post', 'tag_post');
-        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'associate', entity: 'Post' });
+        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'associate', entity: 'post' });
 
         // Create association record in post_tag: only declared inputs are written and
         // the owner foreign key comes from the route :id, never the body (as in sysmara start)
@@ -575,7 +575,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Load the target post and enforce policies against it (403 before 400/404)
         const target = orm.repository<Post>('post', 'untag_post');
-        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'dissociate', entity: 'Post' });
+        await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'dissociate', entity: 'post' });
 
         // Remove association record from post_tag named by the body id; it must
         // belong to the :id post (else 404), exactly as in sysmara start
@@ -757,7 +757,7 @@ describe('scaffold implement mode: other files', () => {
       // Source: system/modules.yaml
       // ============================================================
 
-      import { SysmaraORM } from '@sysmara/core';
+      import { SysmaraORM, ValidationError, pickWritableInput, validateRequiredInputs } from '@sysmara/core';
 
       /**
        * Service layer for the content module.
@@ -778,17 +778,22 @@ describe('scaffold implement mode: other files', () => {
          * Capability create_post
          */
         async createPost(input: unknown): Promise<unknown> {
+          validateRequiredInputs(["title"], input);
+          const defaults: Record<string, unknown> = {"status":"draft","featured":false};
           const repo = this.orm.repository<Record<string, unknown>>('post', 'create_post');
-          return repo.create(input as Partial<Record<string, unknown>>);
+          return repo.create({ ...defaults, ...pickWritableInput(input, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}}) });
         }
 
         /**
          * Capability publish_post
          */
         async publishPost(input: unknown): Promise<unknown> {
+          const id = (input as Record<string, unknown> | null | undefined)?.id;
+          if (typeof id !== 'string' || id === '') {
+            throw new ValidationError('Missing required field: id', { field: 'id' });
+          }
           const repo = this.orm.repository<Record<string, unknown>>('post', 'publish_post');
-          const id = (input as Record<string, string>).id;
-          return repo.update(id, { status: 'published' });
+          return repo.update(id, { status: "published" });
         }
       }
       "
