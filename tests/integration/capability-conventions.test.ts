@@ -82,11 +82,11 @@ const CONVENTIONS: Convention[] = [
   ['hide_post', 'PATCH /posts/:id/hide', 'PATCH /posts/:id/hide', 'findById(post) + update(post,hidden)', 'status:hidden', 'update'],
   ['unhide_post', 'PATCH /posts/:id/unhide', 'PATCH /posts/:id/unhide', 'findById(post) + update(post,visible)', 'status:visible', 'update'],
   ['tag_post', 'POST /posts/:id/tag', 'POST /posts/:id/tag', 'findById(post) + create(post_tag)', 'associate', 'insert'],
-  ['untag_post', 'POST /posts/:id/untag', 'POST /posts/:id/untag', 'findById(post) + delete(post_tag)', 'dissociate', 'delete'],
+  ['untag_post', 'POST /posts/:id/untag', 'POST /posts/:id/untag', 'findById(post) + findById(post_tag) + delete(post_tag)', 'dissociate', 'delete'],
   ['link_post', 'POST /posts/:id/link', 'POST /posts/:id/link', 'findById(post) + create(post_tag)', 'associate', 'insert'],
-  ['unlink_post', 'POST /posts/:id/unlink', 'POST /posts/:id/unlink', 'findById(post) + delete(post_tag)', 'dissociate', 'delete'],
+  ['unlink_post', 'POST /posts/:id/unlink', 'POST /posts/:id/unlink', 'findById(post) + findById(post_tag) + delete(post_tag)', 'dissociate', 'delete'],
   ['invite_post', 'POST /posts/:id/invite', 'POST /posts/:id/invite', 'findById(post) + create(post_tag)', 'associate', 'insert'],
-  ['kick_post', 'POST /posts/:id/kick', 'POST /posts/:id/kick', 'findById(post) + delete(post_tag)', 'dissociate', 'delete'],
+  ['kick_post', 'POST /posts/:id/kick', 'POST /posts/:id/kick', 'findById(post) + findById(post_tag) + delete(post_tag)', 'dissociate', 'delete'],
   ['frobnicate_post', 'POST /frobnicate-post', 'POST /frobnicate-post', 'findById(post)', 'read', 'select'],
   ['addendum_post', 'POST /addendum-post', 'POST /addendum-post', 'findById(post)', 'read', 'select'],
   ['create_status', 'POST /status', 'POST /status', 'create(status)', 'create', 'insert'],
@@ -121,6 +121,8 @@ function makeEntity(name: string): EntitySpec {
     fields: [
       { name: 'id', type: 'string', required: true },
       { name: 'status', type: 'string', required: false },
+      // The link entity names its owner, so a dissociate can check the row belongs to the :id post
+      ...(name === 'post_tag' ? [{ name: 'post_id', type: 'string', required: false }] : []),
     ],
   };
 }
@@ -174,7 +176,7 @@ async function handlerCalls(cap: CapabilitySpec, specs: SystemSpecs): Promise<st
   const fakeOrm = {
     repository: (entity: string) => ({
       create: async (data: unknown) => { calls.push(`create(${entity})`); return data; },
-      findById: async () => { calls.push(`findById(${entity})`); return { id: '1' }; },
+      findById: async () => { calls.push(`findById(${entity})`); return { id: '1', post_id: '1' }; },
       findMany: async () => { calls.push(`findMany(${entity})`); return []; },
       update: async (_id: string, data: Record<string, unknown>) => {
         const status = typeof data.status === 'string' ? `,${data.status}` : '';
@@ -301,7 +303,8 @@ describe('capability conventions (per-module behaviour)', () => {
       const status = /update\(\w+,(\w+)\)/.exec(calls);
       if (status) return `status:${status[1] ?? ''}`;
       if (calls === 'create(post_tag)') return 'associate';
-      if (calls === 'delete(post_tag)') return 'dissociate';
+      // A dissociate loads the link row to check it belongs to the :id target.
+      if (calls === 'findById(post_tag) + delete(post_tag)') return 'dissociate';
       if (calls.startsWith('create(')) return 'create';
       if (calls.startsWith('findMany(')) return 'list';
       if (calls.startsWith('findById(')) return 'read';

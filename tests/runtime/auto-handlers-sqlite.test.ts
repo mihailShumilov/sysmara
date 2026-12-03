@@ -1,0 +1,188 @@
+/**
+ * Auto-wired capability handlers against a real (in-memory) SQLite database:
+ * regression tests for the PR #9 review findings (cross-owner dissociate,
+ * custom capabilities, booleans, input types, named id route parameters).
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { createCapabilityHandler, resolveDissociationId } from '../../src/runtime/auto-handlers.js';
+import type { AssociationWritePlan } from '../../src/runtime/auto-handlers.js';
+import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
+import { NotFoundError } from '../../src/runtime/errors.js';
+import type { CapabilitySpec, EntitySpec, HandlerContext, PolicySpec, SystemSpecs } from '../../src/types/index.js';
+
+function cap(overrides: Partial<CapabilitySpec> & { name: string }): CapabilitySpec {
+  return {
+    description: 'x',
+    module: 'core',
+    entities: [],
+    input: [],
+    output: [],
+    policies: [],
+    invariants: [],
+    ...overrides,
+  };
+}
+
+const entities: EntitySpec[] = [
+  {
+    name: 'user',
+    description: 'u',
+    module: 'core',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'name', type: 'string', required: true },
+      { name: 'password_hash', type: 'string', required: false },
+    ],
+  },
+  {
+    name: 'workspace',
+    description: 'w',
+    module: 'core',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'name', type: 'string', required: true },
+      { name: 'owner_id', type: 'string', required: true },
+      { name: 'locked', type: 'boolean', required: false },
+    ],
+  },
+  {
+    name: 'workspace_member',
+    description: 'm',
+    module: 'core',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'workspace_id', type: 'string', required: true },
+      { name: 'user_id', type: 'string', required: true },
+    ],
+  },
+];
+
+const policies: PolicySpec[] = [
+  {
+    name: 'workspace_owner',
+    description: 'o',
+    actor: 'user',
+    capabilities: [],
+    conditions: [{ field: 'actor.id', operator: 'is_owner', value: 'owner_id' }],
+    effect: 'allow',
+  },
+];
+
+const ws = ['workspace', 'workspace_member', 'user'];
+const capabilities: CapabilitySpec[] = [
+  cap({ name: 'kick_workspace', entities: ws, input: [{ name: 'id', type: 'string', required: true }], policies: ['workspace_owner'] }),
+  cap({ name: 'unlink_workspace', entities: ['workspace'], policies: ['workspace_owner'] }),
+];
+
+const specs: SystemSpecs = {
+  entities,
+  capabilities,
+  policies,
+  invariants: [],
+  modules: [],
+  flows: [],
+  safeEditZones: [],
+  glossary: [],
+};
+
+const alice = { id: 'alice', roles: [], attributes: {} };
+
+function ctx(overrides: Partial<HandlerContext>): HandlerContext {
+  return {
+    params: {},
+    query: {},
+    body: null,
+    actor: { id: 'anonymous', roles: [], attributes: {} },
+    capability: 'x',
+    ...overrides,
+  };
+}
+
+function handler(name: string): (c: HandlerContext) => Promise<unknown> {
+  const c = capabilities.find((x) => x.name === name);
+  if (!c) throw new Error(name);
+  return createCapabilityHandler(c, orm, specs);
+}
+
+let orm: SysmaraORM;
+
+async function insert(table: string, row: Record<string, unknown>): Promise<void> {
+  const columns = Object.keys(row);
+  const sql = `INSERT INTO "${table}" (${columns.map((c) => `"${c}"`).join(',')}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(',')})`;
+  await orm.getDriver().query(sql, Object.values(row));
+}
+
+beforeEach(async () => {
+  orm = new SysmaraORM({ adapter: 'sysmara-orm', provider: 'sqlite', connectionString: ':memory:' }, specs);
+  await orm.connect();
+  await orm.applySchema();
+  await insert('user', { id: 'u1', name: 'Victim', password_hash: 'bcrypt$secret' });
+  await insert('workspace', { id: 'wa', name: 'A', owner_id: 'alice' });
+  await insert('workspace', { id: 'wb', name: 'B', owner_id: 'bob' });
+  await insert('workspace_member', { id: 'm-bob', workspace_id: 'wb', user_id: 'u1' });
+  await insert('workspace_member', { id: 'm-alice', workspace_id: 'wa', user_id: 'u1' });
+});
+
+afterEach(async () => {
+  await orm.disconnect();
+});
+
+describe('dissociate removes only links of the authorized owner', () => {
+  const members = (): ReturnType<SysmaraORM['repository']> => orm.repository('workspace_member', 'kick_workspace');
+
+  it("alice cannot remove a member of bob's workspace through her own workspace route (404)", async () => {
+    const kick = handler('kick_workspace');
+    await expect(kick(ctx({ params: { id: 'wa' }, body: { id: 'm-bob' }, actor: alice }))).rejects.toBeInstanceOf(NotFoundError);
+    expect(await members().findById('m-bob')).not.toBeNull();
+  });
+
+  it('a link id that does not exist is a 404', async () => {
+    const kick = handler('kick_workspace');
+    await expect(kick(ctx({ params: { id: 'wa' }, body: { id: 'ghost' }, actor: alice }))).rejects.toMatchObject({
+      statusCode: 404,
+      message: 'workspace_member not found',
+    });
+  });
+
+  it("alice removes a member of her own workspace", async () => {
+    const kick = handler('kick_workspace');
+    await expect(kick(ctx({ params: { id: 'wa' }, body: { id: 'm-alice' }, actor: alice }))).resolves.toEqual({
+      success: true,
+      deleted: 'm-alice',
+    });
+    expect(await members().findById('m-alice')).toBeNull();
+  });
+
+  it('a single-entity dissociate deletes only the authorized :id record, never another body id', async () => {
+    const unlink = handler('unlink_workspace');
+    await expect(unlink(ctx({ params: { id: 'wa' }, body: { id: 'wb' }, actor: alice }))).rejects.toBeInstanceOf(NotFoundError);
+    expect(await orm.repository('workspace', 'unlink_workspace').findById('wb')).not.toBeNull();
+  });
+});
+
+describe('resolveDissociationId', () => {
+  const plan: AssociationWritePlan = { entity: 'post_tag', writable: [], known: null, owner: 'post', ownerKey: 'post_id' };
+  const find = (row: object | null) => (): Promise<object | null> => Promise.resolve(row);
+
+  it('uses the body id as given when the route names no owner', async () => {
+    await expect(resolveDissociationId({ params: {}, body: { id: 'pt1' } }, plan, find(null))).resolves.toBe('pt1');
+  });
+
+  it('is a 400 without a body id', async () => {
+    await expect(resolveDissociationId({ params: { id: 'p1' }, body: {} }, plan, find(null))).rejects.toMatchObject({ statusCode: 400 });
+    await expect(resolveDissociationId({ params: {}, body: null }, plan, find(null))).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('is a 404 when the link entity has no owner column to check (fails closed)', async () => {
+    const noKey: AssociationWritePlan = { ...plan, ownerKey: null };
+    await expect(
+      resolveDissociationId({ params: { id: 'p1' }, body: { id: 'pt1' } }, noKey, find({ id: 'pt1' })),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('is a 404 when the owner column is null, and accepts a matching owner', async () => {
+    const ctxP1 = { params: { id: 'p1' }, body: { id: 'pt1' } };
+    await expect(resolveDissociationId(ctxP1, plan, find({ id: 'pt1', post_id: null }))).rejects.toBeInstanceOf(NotFoundError);
+    await expect(resolveDissociationId(ctxP1, plan, find({ id: 'pt1', post_id: 'p1' }))).resolves.toBe('pt1');
+  });
+});

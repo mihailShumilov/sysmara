@@ -551,7 +551,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Create association record in post_tag: only declared inputs are written and
         // the owner foreign key comes from the route :id, never the body (as in sysmara start)
-        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"ownerKey":null});
+        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"owner":"post","ownerKey":null});
         const repo = orm.repository<PostTag>('post_tag', 'tag_post');
         const result = await repo.create(data as unknown as Partial<PostTag>);
 
@@ -566,7 +566,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeOptionalRecord, associationRecordId, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord, resolveDissociationId } from '@sysmara/core';",
         "import type { UntagPostInput, UntagPostOutput } from '../generated/routes/untag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
@@ -581,12 +581,10 @@ describe('scaffold implement mode: capability handlers', () => {
         const target = orm.repository<Post>('post', 'untag_post');
         await authorizeOptionalRecord([], ctx, (recordId) => target.findById(recordId), { operation: 'dissociate', entity: 'Post' });
 
-        // Remove association record from post_tag
+        // Remove association record from post_tag named by the body id; it must
+        // belong to the :id post (else 404), exactly as in sysmara start
         const repo = orm.repository<PostTag>('post_tag', 'untag_post');
-        const id = associationRecordId(ctx, false);
-        if (!id) {
-          throw new ValidationError('Missing required field: id', { field: 'id' });
-        }
+        const id = await resolveDissociationId(ctx, {"entity":"unknown","writable":[],"known":null,"owner":"post","ownerKey":null}, (recordId) => repo.findById(recordId));
         await repo.delete(id);
 
         return { success: true, deleted: id } as unknown as UntagPostOutput;

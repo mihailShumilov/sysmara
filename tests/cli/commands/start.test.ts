@@ -562,6 +562,20 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     expect(await viaStart('POST', '/posts/p4/untag', { id: 'pt21' })).toBe(200);
   });
 
+  it("dissociate refuses a link row of another post with 404 in both and keeps it", async () => {
+    await seed();
+    const link = { id: 'pt40', tag_id: 't40' };
+    expect(await viaGenerated('tag_post', 'POST', '/posts/p1/tag', link)).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/tag', link)).toBe(200);
+    // Authorized against p4, but pt40 links p1: nothing may be removed
+    expect(await viaGenerated('untag_post', 'POST', '/posts/p4/untag', { id: 'pt40' })).toBe(404);
+    expect(await viaStart('POST', '/posts/p4/untag', { id: 'pt40' })).toBe(404);
+    expect(await generatedOrm.repository<Record<string, unknown>>('post_tag', 'get_post_tag').findById('pt40')).not.toBeNull();
+    expect(await startRecord('/post_tags/pt40')).not.toBeNull();
+    expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', { id: 'pt40' })).toBe(200);
+    expect(await viaStart('POST', '/posts/p1/untag', { id: 'pt40' })).toBe(200);
+  });
+
   it('dissociate without a body id is a 400 in both', async () => {
     await seed();
     expect(await viaGenerated('untag_post', 'POST', '/posts/p1/untag', {})).toBe(400);

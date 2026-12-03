@@ -38,8 +38,6 @@ export interface HandlerBodyContext {
   associationPlan: AssociationWritePlan;
   /** Comment line preceding record-targeting bodies. */
   targetComment: string;
-  /** Code resolving the association row id (dissociate). */
-  resolveIdCode: string;
   transition?: CapabilityTransition;
   /** Renders the `authorize*(...)` call against the repository in `repoVar`. */
   authorizeCall(fn: AuthorizeHelper, repoVar: string): string;
@@ -175,15 +173,17 @@ ${c.invariantCode}
 
   dissociate: {
     authorize: 'authorizeOptionalRecord',
-    imports: ['associationRecordId', 'ValidationError'],
+    imports: ['resolveDissociationId'],
     body: (c) => {
       const assocPascal = toPascalCase(c.associationEntity);
       return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   await ${c.authorizeCall('authorizeOptionalRecord', 'target')};
 
-  // Remove association record from ${c.associationEntity}
+  // Remove association record from ${c.associationEntity} named by the body id; it must
+  // belong to the :id ${c.primaryEntity} (else 404), exactly as in sysmara start
   const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
-${c.resolveIdCode}  await repo.delete(id);
+  const id = await resolveDissociationId(ctx, ${JSON.stringify(c.associationPlan)}, (recordId) => repo.findById(recordId));
+  await repo.delete(id);
 
   return { success: true, deleted: id } as unknown as ${c.pascal}Output;`;
     },

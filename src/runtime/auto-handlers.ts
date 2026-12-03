@@ -11,7 +11,7 @@ import type { HandlerContext, CapabilitySpec, SystemSpecs, EntitySpec, ActorCont
 import type { SysmaraORM } from '../database/adapters/sysmara-orm/orm.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import type { CapabilityRoute } from '../types/index.js';
-import { ValidationError } from './errors.js';
+import { NotFoundError, ValidationError } from './errors.js';
 import {
   associationRecordId,
   authorizeOptionalRecord,
@@ -244,12 +244,14 @@ export function pickWritableInput(body: unknown, plan: WritePlan): Record<string
  * What an associate capability may write into its link entity, computed by
  * {@link associationWritePlan} and applied by {@link pickAssociationInput}.
  *
+ * @property owner - The owning entity (the record the route `:id` names).
  * @property ownerKey - The link-entity column holding the owning record's id
  *   (`<owner>_id`), which is set from the route `:id` and never from the body
  *   (it is excluded from `writable`); `null` when the link entity is the owner
  *   or has no such column.
  */
 export interface AssociationWritePlan extends WritePlan {
+  owner: string;
   ownerKey: string | null;
 }
 
@@ -275,7 +277,7 @@ export function associationWritePlan(
   const ownerKey = link !== undefined && link.name !== owner && link.fields.some((f) => f.name === key) ? key : null;
   // The owner FK is never written from the body (it stays a known key, so sending it is not a 400)
   const writable = ownerKey === null ? plan.writable : plan.writable.filter((name) => name !== ownerKey);
-  return { ...plan, writable, ownerKey };
+  return { ...plan, writable, owner, ownerKey };
 }
 
 /**
@@ -302,6 +304,57 @@ export function pickAssociationInput(
   const ownerId = ctx.params.id;
   if (plan.ownerKey !== null && ownerId !== undefined && ownerId !== '') data[plan.ownerKey] = ownerId;
   return data;
+}
+
+/**
+ * Resolves the link row a dissociate removes and proves it belongs to the
+ * owning record the policies were enforced against.
+ *
+ * The row is named by the body `id` (for a single-entity capability, the
+ * route `:id` itself). When the route names an owning record, the row is
+ * loaded and must belong to it: its `<owner>_id` column (its own `id` for a
+ * single-entity capability) must equal the route `:id`. Otherwise — the row
+ * does not exist, belongs to another owner, or the link entity has no owner
+ * column to check — the result is a 404, so an actor authorized against one
+ * record can never remove links of another. Without a route `:id` (custom
+ * routes) there is no owner to scope to and the body id is used as given.
+ *
+ * Shared by the auto-wired dissociate handler of `sysmara start` and the
+ * scaffolded implement-mode one, so both delete (and refuse) the same rows.
+ *
+ * @param ctx - The handler context (only `body` and `params` are read).
+ * @param plan - The capability's {@link AssociationWritePlan} (owner, link entity and owner column).
+ * @param findLink - Loads a link row by id (e.g. `(id) => repo.findById(id)`).
+ * @returns The id of the link row to delete.
+ * @throws ValidationError (HTTP 400) when no row id is given; NotFoundError (HTTP 404) when the row is not the owner's.
+ */
+export async function resolveDissociationId(
+  ctx: Pick<HandlerContext, 'body' | 'params'>,
+  plan: AssociationWritePlan,
+  findLink: (id: string) => Promise<object | null>,
+): Promise<string> {
+  const linkIsOwner = plan.entity === plan.owner;
+  const ownerId = ctx.params.id;
+  if (ownerId === undefined || ownerId === '') {
+    // No owning record in the route: nothing to scope to (policies ran without a resource).
+    const id = associationRecordId(ctx, linkIsOwner);
+    if (!id) throw new ValidationError('Missing required field: id', { field: 'id' });
+    return id;
+  }
+  const notFound = new NotFoundError(`${plan.entity} not found`);
+  if (linkIsOwner) {
+    // A single-entity dissociate removes exactly the authorized :id record, never another body id.
+    const bodyId = associationRecordId(ctx);
+    if (bodyId !== undefined && bodyId !== ownerId) throw notFound;
+    return ownerId;
+  }
+  const id = associationRecordId(ctx);
+  if (!id) throw new ValidationError('Missing required field: id', { field: 'id' });
+  if (plan.ownerKey === null) throw notFound;
+  const row = await findLink(id);
+  const owner = isRecord(row) ? row[plan.ownerKey] : undefined;
+  if (owner === undefined || owner === null || String(owner) !== ownerId) throw notFound;
+  return id;
 }
 
 /**
@@ -435,11 +488,8 @@ export function createCapabilityHandler(
       case 'dissociate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
         const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
-        // The body id names the association row; :id names the owning target.
-        const id = associationRecordId(ctx, linkEntity === primaryEntity);
-        if (!id) {
-          throw new ValidationError('Missing required field: id', { field: 'id' });
-        }
+        // The body id names the association row; it must belong to the :id owner (else 404).
+        const id = await resolveDissociationId(ctx, associationPlan, (rowId) => assocRepo.findById(rowId));
         await assocRepo.delete(id);
         return { success: true, deleted: id };
       }

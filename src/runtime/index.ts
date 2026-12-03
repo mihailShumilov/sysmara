@@ -54,6 +54,7 @@ export {
   pickWritableInput,
   associationWritePlan,
   pickAssociationInput,
+  resolveDissociationId,
   requireObjectBody,
 } from './auto-handlers.js';
 export type { CapabilityInputs, WritePlan, AssociationWritePlan } from './auto-handlers.js';

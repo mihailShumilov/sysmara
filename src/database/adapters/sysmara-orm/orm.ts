@@ -170,7 +170,9 @@ export class SysmaraORM {
    * This is a trusted programmatic path: unlike the HTTP handlers it enforces
    * no policies and writes `input` as given (no declared-input filtering, see
    * `pickWritableInput` / `pickAssociationInput` in runtime/auto-handlers).
-   * Never pass an unvalidated request body.
+   * A dissociate deletes the link row `input.id` without checking which owner
+   * it belongs to (the HTTP handlers scope it to the route `:id`, see
+   * `resolveDissociationId`). Never pass an unvalidated request body.
    *
    * @param name - The capability name to execute
    * @param input - The input data matching the capability's input contract

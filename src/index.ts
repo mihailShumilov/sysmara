@@ -98,6 +98,7 @@ export {
   pickWritableInput,
   associationWritePlan,
   pickAssociationInput,
+  resolveDissociationId,
   requireObjectBody,
 } from './runtime/index.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, WritePlan, AssociationWritePlan } from './runtime/index.js';

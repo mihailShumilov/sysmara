@@ -363,7 +363,10 @@ export function targetRecordId(ctx: HandlerContext, operation: CapabilityOperati
  * @param associationIsTarget - Whether the association entity is the capability's target entity.
  * @returns The association record id, or `undefined` when none is given.
  */
-export function associationRecordId(ctx: HandlerContext, associationIsTarget = false): string | undefined {
+export function associationRecordId(
+  ctx: Pick<HandlerContext, 'body' | 'params'>,
+  associationIsTarget = false,
+): string | undefined {
   const body = ctx.body;
   if (isRecord(body) && typeof body.id === 'string' && body.id !== '') return body.id;
   if (!associationIsTarget) return undefined;
