@@ -19,6 +19,7 @@ import type {
 } from '../types/index.js';
 import { mapFieldType } from '../scaffold/type-utils.js';
 import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
+import { compileWiring } from './wiring-compiler.js';
 
 /**
  * The result returned by {@link compileCapabilities}.
@@ -379,6 +380,10 @@ function collectDiagnostics(specs: SystemSpecs): Diagnostic[] {
  * 2. A Vitest test scaffold (`tests/<name>.test.ts`) with placeholder tests for policies and invariants (zone: `editable`).
  * 3. A JSON metadata file (`metadata/<name>.json`) containing resolved entities, policies, and invariants (zone: `generated`).
  *
+ * plus the capability wiring (zone: `generated`, see `compileWiring`):
+ * `wiring/capabilities/<name>.ts` per capability, `wiring/policies.ts`,
+ * `wiring/index.ts` and `handlers-index.ts`.
+ *
  * The function also validates that all entity, policy, and invariant references within
  * capabilities resolve to definitions present in the specs, emitting diagnostics for any
  * that are missing.
@@ -430,6 +435,12 @@ export function compileCapabilities(
       source: `capability:${capability.name}`,
       zone: 'generated',
     });
+  }
+
+  // 4. Capability wiring (generated zone, regenerated every build): the data the
+  // scaffolded handlers, policies and app/server.ts read, so spec edits take effect.
+  for (const file of compileWiring(specs)) {
+    files.push({ ...file, zone: 'generated' });
   }
 
   const manifestEntries: GeneratedFileEntry[] = files.map((f) => ({

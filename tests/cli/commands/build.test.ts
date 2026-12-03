@@ -31,7 +31,7 @@ describe('commandBuild on a freshly initialised project', () => {
     expect(out.success).toBe(true);
     expect(out.specs).toEqual({ entities: 1, capabilities: 2, policies: 1, invariants: 1, modules: 1, flows: 1 });
     expect(out.graph).toEqual({ nodes: 13, edges: 15 });
-    expect(out.compiled).toEqual({ files: 6 });
+    expect(out.compiled).toEqual({ files: 11 });
     expect(out.diagnostics.diagnostics).toEqual([]);
     expect(out.validationIssues).toEqual([]);
   });

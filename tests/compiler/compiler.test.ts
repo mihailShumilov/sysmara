@@ -34,7 +34,8 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    expect(result.files).toHaveLength(3);
+    // route, test scaffold and metadata, then the wiring: per capability, policies, index, handlers
+    expect(result.files).toHaveLength(7);
 
     const paths = result.files.map((f) => f.path);
     expect(paths).toContain('routes/create-user.ts');
@@ -186,16 +187,20 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    expect(result.manifest.files).toHaveLength(3);
+    expect(result.manifest.files).toHaveLength(7);
     expect(new Date(result.manifest.generatedAt).toISOString()).toBe(result.manifest.generatedAt);
     expect(result.manifest.files.map((f) => f.path)).toEqual([
       'routes/create-user.ts',
       'tests/create-user.test.ts',
       'metadata/create-user.json',
+      'wiring/capabilities/create-user.ts',
+      'wiring/policies.ts',
+      'wiring/index.ts',
+      'handlers-index.ts',
     ]);
 
     for (const entry of result.manifest.files) {
-      expect(entry.source).toBe('capability:create-user');
+      expect(entry.source).toMatch(/^(capability:create-user|wiring:(policies|index|handlers))$/);
       expect(entry.checksum).toMatch(/^[a-f0-9]{64}$/); // SHA-256 hex
       expect(typeof entry.regenerable).toBe('boolean');
     }
@@ -237,9 +242,9 @@ describe('compileCapabilities', () => {
     });
 
     const result = compileCapabilities(specs);
-    // 3 files per capability * 2 capabilities = 6
-    expect(result.files).toHaveLength(6);
-    expect(result.manifest.files).toHaveLength(6);
+    // 4 files per capability * 2 capabilities + 3 shared wiring files = 11
+    expect(result.files).toHaveLength(11);
+    expect(result.manifest.files).toHaveLength(11);
 
     const routeFiles = result.files.filter((f) => f.path.startsWith('routes/'));
     expect(routeFiles).toHaveLength(2);

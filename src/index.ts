@@ -30,8 +30,8 @@ export {
 export { buildSystemGraph, buildSystemMap } from './graph/index.js';
 
 // Compiler — capability-to-TypeScript code generation
-export { compileCapabilities } from './compiler/index.js';
-export type { CompilerOutput, GeneratedFile } from './compiler/index.js';
+export { compileCapabilities, compileWiring } from './compiler/index.js';
+export type { CompilerOutput, GeneratedFile, WiringFile } from './compiler/index.js';
 
 // Scaffold — spec-driven implementation stub generator
 export { scaffoldSpecs } from './scaffold/index.js';

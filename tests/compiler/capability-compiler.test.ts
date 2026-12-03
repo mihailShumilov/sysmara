@@ -85,6 +85,10 @@ describe('compileCapabilities output for one capability', () => {
       ['routes/create_invoice.ts', 'capability:create_invoice', 'generated'],
       ['tests/create_invoice.test.ts', 'capability:create_invoice', 'editable'],
       ['metadata/create_invoice.json', 'capability:create_invoice', 'generated'],
+      ['wiring/capabilities/create_invoice.ts', 'capability:create_invoice', 'generated'],
+      ['wiring/policies.ts', 'wiring:policies', 'generated'],
+      ['wiring/index.ts', 'wiring:index', 'generated'],
+      ['handlers-index.ts', 'wiring:handlers', 'generated'],
     ]);
   });
 
