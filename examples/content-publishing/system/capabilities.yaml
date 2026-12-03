@@ -209,6 +209,10 @@ capabilities:
 
   - name: reject_article
     description: Reject an article that is in review, returning its status to draft for revisions
+    operation: transition
+    transition:
+      field: status
+      to: draft
     module: content
     entities:
       - article
@@ -260,6 +264,10 @@ capabilities:
 
   - name: assign_reviewer
     description: Assign an editor to review an article that has been submitted for review
+    operation: update
+    route:
+      method: PATCH
+      path: /articles/:id/assign
     module: content
     entities:
       - article
@@ -440,6 +448,10 @@ capabilities:
 
   - name: moderate_comment
     description: Approve, reject, or mark a comment as spam
+    operation: update
+    route:
+      method: PATCH
+      path: /comments/:id/moderate
     module: engagement
     entities:
       - comment

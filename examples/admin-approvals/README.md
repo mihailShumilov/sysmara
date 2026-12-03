@@ -55,7 +55,7 @@ Routes are what `sysmara start` and the generated `app/server.ts` serve, resolve
 | `approve_step`             | approvals   | `PATCH /approval_steps/:id/approve`     | Approve the current pending step in a workflow           |
 | `reject_step`              | approvals   | `PATCH /approval_steps/:id/reject`      | Reject a step (rejects the entire request)               |
 | `advance_approval_request` | approvals   | `POST /advance-approval-request`        | Activate the next step or finalize the request           |
-| `escalate_request`         | approvals   | `POST /escalate-request`                | Escalate to a higher-authority reviewer                  |
+| `escalate_request`         | approvals   | `PATCH /approval_requests/:id/escalate`                | Escalate to a higher-authority reviewer                  |
 | `notify_reviewers`         | approvals   | `POST /notify-reviewers`                | Notify the reviewers of the active step                  |
 | `record_audit_entry`       | audit       | `POST /record-audit-entry`              | Append an immutable audit entry                          |
 | `get_audit_log`            | audit       | `GET /audit_logs/:id`                   | Retrieve a single audit entry                            |

@@ -50,7 +50,7 @@ Routes are what `sysmara start` and the generated `app/server.ts` serve. They ar
 | `upgrade_subscription` | billing | `POST /upgrade-subscription` | Upgrade to a higher-tier plan | `no_duplicate_active_subscription` |
 | `downgrade_subscription` | billing | `POST /downgrade-subscription` | Downgrade to a lower-tier plan | `cannot_downgrade_with_unpaid_invoices` |
 | `generate_invoice` | billing | `POST /generate-invoice` | Generate an invoice for a billing period | `invoice_amount_must_be_positive`, `invoice_must_have_subscription` |
-| `void_invoice` | billing | `POST /void-invoice` | Void an existing invoice | `invoice_must_have_subscription` |
+| `void_invoice` | billing | `PATCH /invoices/:id/void` | Void an existing invoice | `invoice_must_have_subscription` |
 | `get_invoice` | billing | `GET /invoices/:id` | Retrieve an invoice by ID | -- |
 | `notify_invoice_issued` | billing | `POST /notify-invoice-issued` | Email a newly issued invoice to the workspace owner | `invoice_must_have_subscription` |
 | `process_payment` | billing | `POST /process-payment` | Charge the payment method for an issued invoice | `invoice_amount_must_be_positive`, `invoice_must_have_subscription` |

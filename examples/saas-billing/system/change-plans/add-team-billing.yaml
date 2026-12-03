@@ -81,7 +81,7 @@ humanReviewFlags:
   - New team billing policy needs security review
   - Invoice splitting requires financial accuracy review
 rolloutNotes:
-  - Deploy in stages: schema migration first, then capabilities
+  - 'Deploy in stages: schema migration first, then capabilities'
   - Feature flag recommended for team billing
   - Monitor invoice accuracy for first billing cycle
 openQuestions:
