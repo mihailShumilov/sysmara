@@ -577,7 +577,7 @@ invariants:
 
 ### Production-Ready
 
-- Spec parsing and validation with Zod schemas
+- Spec parsing and validation with Zod 4 schemas
 - Cross-reference validation engine
 - System graph generation (nodes + typed edges)
 - System map generation (AI-facing module index)
@@ -626,6 +626,8 @@ npm install @sysmara/core
 ```
 
 Requires Node.js 20 or later.
+
+The runtime dependencies are `yaml` and [zod](https://zod.dev) 4. The spec, config and change-plan schemas exported from `@sysmara/core` and `@sysmara/core/spec` (`entitySpecSchema`, `sysmaraConfigSchema`, `changePlanSchema`, ...) are zod 4 schemas, so compose them with zod 4 rather than zod 3. Their default error messages are zod 4's; pass the exported `specErrorMap` (`schema.safeParse(value, { error: specErrorMap })`) to get the same wording `sysmara validate` prints (`Required`, `Expected string, received number`, ...).
 
 ## CLI
 
