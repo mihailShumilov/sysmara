@@ -92,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Allowed/forbidden dependency overlap is reported once**: a module listing the same dependency in both `allowedDependencies` and `forbiddenDependencies` used to get two errors, AX301 and AX601. It now gets only AX301 (`Module '<m>' lists '<dep>' in both allowedDependencies and forbiddenDependencies`). AX601 is retired and no longer emitted; AX602 (self-reference) is unchanged
 - **`SysmaraORM.capability()` agrees with the capability handlers**: a status transition now sets only the transition field and ignores other input fields (it used to merge them into the update), and delete/dissociate return `{ success: true, deleted: <id> }` instead of `{ success: true }`
 - **Generated delete/dissociate handlers return `deleted`**: newly scaffolded handlers return `{ success: true, deleted: <id> }`. Handlers already in `app/capabilities/` are editable and are not regenerated, so add `deleted: id` by hand if clients need it
 - **ecommerce-api example**: `send_cancellation_notification` no longer declares an `order_id` input. The order comes only from the route `:id` (`POST /orders/:id/cancellation-notification`), so the request body is empty

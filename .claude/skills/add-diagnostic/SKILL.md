@@ -13,7 +13,7 @@ description: Recipe for adding a new validation/diagnostic check to SysMARA (AX 
 | AX3xx | Module boundaries | `checkBoundaries` | 301–304 |
 | AX4xx | Orphans | `checkOrphans` | 401–404 |
 | AX5xx | Edit-zone safety | `checkSafety` | 501–502 |
-| AX6xx | Config consistency | `checkConsistency` | 601–602 |
+| AX6xx | Config consistency | `checkConsistency` | 602 (601 retired: allowed/forbidden overlap is AX301; do not reuse) |
 
 Find the next free code by running `grep -oE "'AX[0-9]{3}'" core/src/diagnostics/engine.ts | sort -u`. **Never reuse or renumber a code.** Users and agents match on codes.
 

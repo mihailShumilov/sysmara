@@ -46,21 +46,14 @@ export function checkBoundaries(specs: SystemSpecs): Diagnostic[] {
   }
 
   for (const mod of specs.modules) {
-    // AX301: Module depends on forbidden dependency
-    for (const dep of mod.allowedDependencies) {
-      if (mod.forbiddenDependencies.includes(dep)) {
-        // This is handled by AX601, but also flag if a forbidden dep is actually used
-      }
-    }
-
-    // Check all allowed dependencies for forbidden ones
+    // AX301: A dependency is both allowed and forbidden (the only diagnostic for this overlap)
     for (const dep of mod.allowedDependencies) {
       if (mod.forbiddenDependencies.includes(dep)) {
         results.push(
           diag(
             'AX301',
             'error',
-            `Module '${mod.name}' depends on forbidden dependency '${dep}'`,
+            `Module '${mod.name}' lists '${dep}' in both allowedDependencies and forbiddenDependencies`,
             'modules',
             `modules.${mod.name}.allowedDependencies`,
             `Remove '${dep}' from allowedDependencies or forbiddenDependencies`,

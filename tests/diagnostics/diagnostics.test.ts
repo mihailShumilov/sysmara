@@ -224,6 +224,21 @@ describe('runDiagnostics', () => {
     expect(ax602[0]!.message).toContain('auth');
   });
 
+  it('reports an allowed/forbidden dependency overlap once, as AX301', () => {
+    const mod = (name: string, allowed: string[], forbidden: string[]) => ({
+      name, description: name, entities: [], capabilities: [],
+      allowedDependencies: allowed, forbiddenDependencies: forbidden,
+    });
+    const specs = makeSpecs({ modules: [mod('auth', ['billing'], ['billing']), mod('billing', [], [])] });
+
+    const overlap = runDiagnostics(specs).diagnostics.filter((d) => d.message.includes("'billing'") && d.path?.startsWith('modules.auth'));
+    expect(overlap.map((d) => d.code)).toEqual(['AX301']);
+    const [ax301] = overlap;
+    expect(ax301?.severity).toBe('error');
+    expect(ax301?.message).toBe("Module 'auth' lists 'billing' in both allowedDependencies and forbiddenDependencies");
+    expect(runDiagnostics(specs).diagnostics.some((d) => d.code === 'AX601')).toBe(false);
+  });
+
   it('should have correct error/warning counts', () => {
     const specs = makeSpecs({
       entities: [
