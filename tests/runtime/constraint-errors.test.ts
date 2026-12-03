@@ -140,3 +140,36 @@ describe('constraintViolationError against real SQLite errors', () => {
       .toEqual({ status: 409, details: { constraint: 'foreign_key' } });
   });
 });
+
+describe('invalid values reported by the database are 400 VALIDATION_ERROR', () => {
+  it.each([
+    ['22P02', 'invalid input syntax for type uuid: "u1"'],
+    ['22001', 'value too long for type character varying(255)'],
+    ['22003', 'integer out of range'],
+    ['22007', 'invalid input syntax for type timestamp'],
+    ['22008', 'date/time field value out of range'],
+    ['ER_DATA_TOO_LONG', "Data too long for column 'title' at row 1"],
+    ['ER_TRUNCATED_WRONG_VALUE', "Truncated incorrect DOUBLE value: 'abc'"],
+    ['ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', "Incorrect integer value: 'abc' for column 'views' at row 1"],
+    ['ER_WRONG_VALUE_COUNT_ON_ROW', "Column count doesn't match value count at row 1"],
+    ['ER_WARN_DATA_OUT_OF_RANGE', "Out of range value for column 'views' at row 1"],
+  ])('%s → invalid_value', (code, message) => {
+    expect(constraintKind(dbError(code, message))).toBe('invalid_value');
+    const mapped = constraintViolationError(dbError(code, message));
+    expect(mapped).toBeInstanceOf(ValidationError);
+    expect(mapped?.statusCode).toBe(400);
+    expect(mapped?.details).toMatchObject({ constraint: 'invalid_value' });
+    // The database message is never echoed
+    expect(mapped?.message).not.toContain(message);
+  });
+
+  it('names the column when MySQL reports it', () => {
+    expect(constraintViolationError(dbError('ER_DATA_TOO_LONG', "Data too long for column 'title' at row 1"))?.details).toEqual({
+      constraint: 'invalid_value',
+      field: 'title',
+    });
+    expect(
+      constraintViolationError(dbError('ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', "Incorrect integer value: 'abc' for column 'views' at row 1"))?.details,
+    ).toEqual({ constraint: 'invalid_value', field: 'views' });
+  });
+});

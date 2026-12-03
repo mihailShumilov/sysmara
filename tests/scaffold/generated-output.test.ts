@@ -365,7 +365,7 @@ describe('scaffold implement mode: capability handlers', () => {
         // Other required post fields the request omits get their spec defaults (as in sysmara start)
         const defaults: Record<string, unknown> = {"status":"draft","featured":false};
         // Only declared capability inputs are written; keys unknown to the entity and the capability are a 400
-        const data = { ...defaults, ...pickWritableInput(input, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"]}) };
+        const data = { ...defaults, ...pickWritableInput(input, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}}) };
 
         // Create post using ORM repository
         const repo = orm.repository<Post>('post', 'create_post');
@@ -425,7 +425,7 @@ describe('scaffold implement mode: capability handlers', () => {
         // List post records (use query params for GET requests)
         const repo = orm.repository<Post>('post', 'list_posts');
         // Same query parsing (filters on declared inputs only, pagination, ordering, 400 details) as sysmara start
-        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, {"entity":"post","filterable":["title"],"sortable":["id"]});
+        const { filters, limit, offset, orderBy, orderDir } = parseListQuery(ctx.query, {"entity":"post","filterable":["title"],"sortable":["id"],"types":{"title":"string"}});
         const results = await repo.findMany(filters as Partial<Post> | undefined, { limit, offset, orderBy, orderDir });
 
         return { items: projectOutput(results, ["id"]), count: results.length, limit, offset } as unknown as ListPostsOutput;
@@ -455,7 +455,7 @@ describe('scaffold implement mode: capability handlers', () => {
         const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'Post' });
 
         // Update post: only declared inputs (never id) are written, as in sysmara start
-        const data = pickWritableInput(ctx.body, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"]});
+        const data = pickWritableInput(ctx.body, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"],"types":{"title":"string"}});
         const result = await repo.update(id, data as Partial<Post>);
 
         const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
@@ -547,7 +547,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Create association record in post_tag: only declared inputs are written and
         // the owner foreign key comes from the route :id, never the body (as in sysmara start)
-        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"owner":"post","ownerKey":null});
+        const data = pickAssociationInput(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null});
         const repo = orm.repository<PostTag>('post_tag', 'tag_post');
         const result = await repo.create(data as unknown as Partial<PostTag>);
 
@@ -580,7 +580,7 @@ describe('scaffold implement mode: capability handlers', () => {
         // Remove association record from post_tag named by the body id; it must
         // belong to the :id post (else 404), exactly as in sysmara start
         const repo = orm.repository<PostTag>('post_tag', 'untag_post');
-        const id = await resolveDissociationId(ctx, {"entity":"unknown","writable":[],"known":null,"owner":"post","ownerKey":null}, (recordId) => repo.findById(recordId));
+        const id = await resolveDissociationId(ctx, {"entity":"unknown","writable":[],"known":null,"types":{},"owner":"post","ownerKey":null}, (recordId) => repo.findById(recordId));
         await repo.delete(id);
 
         return { success: true, deleted: id } as unknown as UntagPostOutput;

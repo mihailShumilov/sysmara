@@ -178,11 +178,97 @@ export function createDefaults(entity: EntitySpec | undefined, capability?: Capa
  * @property known - Body keys a request may send: entity columns plus declared inputs;
  *   `null` when the entity is not in the specs (nothing to check against — the
  *   repository rejects the write itself).
+ * @property types - The entity column type of each writable field; values are
+ *   checked against it by {@link checkFieldValue} before anything is written.
  */
 export interface WritePlan {
   entity: string;
   writable: string[];
   known: string[] | null;
+  types: Record<string, string>;
+}
+
+/** Field types whose columns hold text (`uuid` additionally has a format). */
+const STRING_TYPES: ReadonlySet<string> = new Set(['string', 'text', 'enum']);
+/** Field types whose columns hold integers. */
+const INTEGER_TYPES: ReadonlySet<string> = new Set(['integer', 'bigint']);
+/** Field types whose columns hold any finite number. */
+const NUMBER_TYPES: ReadonlySet<string> = new Set(['number', 'float', 'decimal']);
+const BOOLEAN_TYPES: ReadonlySet<string> = new Set(['boolean', 'bool']);
+const DATE_TYPES: ReadonlySet<string> = new Set(['date', 'datetime', 'timestamp']);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The column types of `names` on `entity` (fields the entity does not define are left out). */
+function fieldTypes(entity: EntitySpec | undefined, names: readonly string[]): Record<string, string> {
+  const types: Record<string, string> = {};
+  for (const name of names) {
+    const field = entity?.fields.find((f) => f.name === name);
+    if (field) types[name] = field.type;
+  }
+  return types;
+}
+
+/**
+ * Checks a JSON value against an entity field type before it reaches the
+ * database, so a wrongly typed value is a 400 instead of a driver error (500)
+ * or a silent conversion.
+ *
+ * - `string`/`text`/`enum`: a string; `uuid`: a UUID string;
+ * - `integer`/`bigint`: an integer; `number`/`float`/`decimal`: a finite number;
+ * - `boolean`/`bool`: a boolean, or `1`/`0` (returned as `true`/`false`);
+ * - `date`/`datetime`/`timestamp`: a string `Date.parse` understands;
+ * - `json`: anything; any other type: a string, number or boolean.
+ *
+ * `null` is always accepted (NOT NULL columns reject it with their own 400).
+ * Shared by the auto-wired and the scaffolded handlers via {@link pickWritableInput}.
+ *
+ * @param field - The field name (reported in `details.field`).
+ * @param type - The entity field type.
+ * @param value - The value to check.
+ * @returns The value to write (booleans given as 1/0 become booleans).
+ * @throws ValidationError (HTTP 400, `details: { field, expected }`) when the value does not fit the type.
+ */
+export function checkFieldValue(field: string, type: string, value: unknown): unknown {
+  if (value === null) return value;
+  const kind = type.toLowerCase();
+  const fail = (expected: string): never => {
+    throw new ValidationError(`Invalid value for field "${field}": expected ${expected}`, { field, expected: type });
+  };
+  if (STRING_TYPES.has(kind)) return typeof value === 'string' ? value : fail('a string');
+  if (kind === 'uuid') return typeof value === 'string' && UUID_PATTERN.test(value) ? value : fail('a UUID string');
+  if (INTEGER_TYPES.has(kind)) return typeof value === 'number' && Number.isSafeInteger(value) ? value : fail('an integer');
+  if (NUMBER_TYPES.has(kind)) return typeof value === 'number' && Number.isFinite(value) ? value : fail('a number');
+  if (BOOLEAN_TYPES.has(kind)) {
+    if (typeof value === 'boolean') return value;
+    return value === 1 || value === 0 ? value === 1 : fail('a boolean');
+  }
+  if (DATE_TYPES.has(kind)) return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : fail('a date string');
+  if (kind === 'json') return value;
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : fail('a scalar value');
+}
+
+/**
+ * Converts a query-string value to an entity field type (the query-string
+ * counterpart of {@link checkFieldValue}): numbers and integers are parsed,
+ * `true`/`false`/`1`/`0` become booleans, and dates and UUIDs are checked.
+ *
+ * @param field - The field name (reported in `details.field`).
+ * @param type - The entity field type.
+ * @param raw - The raw query value.
+ * @returns The value to filter by.
+ * @throws ValidationError (HTTP 400, `details: { field, expected }`) when the value does not fit the type.
+ */
+function queryFieldValue(field: string, type: string, raw: string): unknown {
+  const kind = type.toLowerCase();
+  if (INTEGER_TYPES.has(kind) || NUMBER_TYPES.has(kind)) {
+    return checkFieldValue(field, type, /^-?\d+(\.\d+)?$/.test(raw) ? Number(raw) : Number.NaN);
+  }
+  if (BOOLEAN_TYPES.has(kind)) {
+    if (raw === 'true' || raw === '1') return true;
+    if (raw === 'false' || raw === '0') return false;
+    return checkFieldValue(field, type, raw);
+  }
+  return kind === 'json' ? raw : checkFieldValue(field, type, raw);
 }
 
 /**
@@ -208,8 +294,9 @@ export function capabilityWritePlan(
   const columnSet = new Set(columns);
   const declared = capability.input.map((field) => field.name);
   const writable = declared.filter((name) => columnSet.has(name) && (operation === 'create' || name !== 'id'));
-  if (!entity) return { entity: 'unknown', writable, known: null };
-  return { entity: entity.name, writable, known: [...new Set([...columns, ...declared])] };
+  const types = fieldTypes(entity, writable);
+  if (!entity) return { entity: 'unknown', writable, known: null, types };
+  return { entity: entity.name, writable, known: [...new Set([...columns, ...declared])], types };
 }
 
 /**
@@ -222,8 +309,9 @@ export function capabilityWritePlan(
  *
  * @param body - The request body.
  * @param plan - The plan from {@link capabilityWritePlan}.
- * @returns Only the writable fields of the body.
- * @throws ValidationError (HTTP 400, `details: { entity, fields }`) for keys that are neither entity columns nor declared inputs.
+ * @returns Only the writable fields of the body, each checked against its column type ({@link checkFieldValue}).
+ * @throws ValidationError (HTTP 400, `details: { entity, fields }`) for keys that are neither entity columns nor declared inputs;
+ *   (HTTP 400, `details: { field, expected }`) for a value that does not fit its column type.
  */
 export function pickWritableInput(body: unknown, plan: WritePlan): Record<string, unknown> {
   if (!isRecord(body)) return {};
@@ -237,7 +325,10 @@ export function pickWritableInput(body: unknown, plan: WritePlan): Record<string
   }
   const picked: Record<string, unknown> = {};
   for (const name of plan.writable) {
-    if (body[name] !== undefined) picked[name] = body[name];
+    const value = body[name];
+    if (value === undefined) continue;
+    const type = plan.types[name];
+    picked[name] = type === undefined ? value : checkFieldValue(name, type, value);
   }
   return picked;
 }
@@ -279,7 +370,8 @@ export function associationWritePlan(
   const ownerKey = link !== undefined && link.name !== owner && link.fields.some((f) => f.name === key) ? key : null;
   // The owner FK is never written from the body (it stays a known key, so sending it is not a 400)
   const writable = ownerKey === null ? plan.writable : plan.writable.filter((name) => name !== ownerKey);
-  return { ...plan, writable, owner, ownerKey };
+  const types = Object.fromEntries(Object.entries(plan.types).filter(([name]) => writable.includes(name)));
+  return { ...plan, writable, types, owner, ownerKey };
 }
 
 /**
@@ -451,11 +543,13 @@ export function projectOutput<T>(value: T, fields: readonly string[] | null): T 
  * @property entity - The listed entity (`'unknown'` when unresolved).
  * @property filterable - Query keys that filter: declared capability inputs that are entity columns.
  * @property sortable - Fields `order_by` may name: the declared output fields, else every entity column.
+ * @property types - The column type of each filterable field (filter values are converted to it).
  */
 export interface ListQueryPlan {
   entity: string;
   filterable: string[];
   sortable: string[];
+  types: Record<string, string>;
 }
 
 /**
@@ -476,6 +570,7 @@ export function listQueryPlan(entity: EntitySpec | undefined, capability: Capabi
     entity: entity?.name ?? 'unknown',
     filterable,
     sortable: outputProjection(entity, capability) ?? columns,
+    types: fieldTypes(entity, filterable),
   };
 }
 
@@ -504,8 +599,9 @@ export const DEFAULT_LIST_LIMIT = 50;
  * @param plan - The plan from {@link listQueryPlan}.
  * @returns The parsed query.
  * @throws ValidationError (HTTP 400): malformed pagination (`details.field`), an unknown
- *   `order_dir` (`details.field`), or filter / `order_by` fields the plan does not allow
- *   (`details: { entity, fields }`).
+ *   `order_dir` (`details.field`), filter / `order_by` fields the plan does not allow
+ *   (`details: { entity, fields }`), or a filter value that does not fit its column type
+ *   (`details: { field, expected }`).
  */
 export function parseListQuery(query: Record<string, string>, plan: ListQueryPlan): ListQuery {
   const { limit: limitRaw, offset: offsetRaw, order_by: orderBy, order_dir: orderDirRaw, ...filterParams } = query;
@@ -526,7 +622,12 @@ export function parseListQuery(query: Record<string, string>, plan: ListQueryPla
     );
   }
   const parsed: ListQuery = { limit, offset };
-  if (Object.keys(filterParams).length > 0) parsed.filters = filterParams;
+  const filters: Record<string, unknown> = {};
+  for (const [name, raw] of Object.entries(filterParams)) {
+    const type = plan.types[name];
+    filters[name] = type === undefined ? raw : queryFieldValue(name, type, raw);
+  }
+  if (Object.keys(filters).length > 0) parsed.filters = filters;
   if (orderBy !== undefined && orderBy !== '') parsed.orderBy = orderBy;
   if (orderDirRaw !== undefined && orderDirRaw !== '') parsed.orderDir = normalizeOrderDirection(orderDirRaw);
   return parsed;

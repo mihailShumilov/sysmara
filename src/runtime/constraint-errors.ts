@@ -2,8 +2,9 @@
  * @module runtime/constraint-errors
  * Driver-agnostic mapping of database constraint violations to HTTP errors.
  * SQLite (better-sqlite3), PostgreSQL (pg) and MySQL (mysql2) all report the
- * violated constraint in the error's string `code`; NOT NULL and CHECK become
- * 400 VALIDATION_ERROR, UNIQUE / PRIMARY KEY and FOREIGN KEY become 409 CONFLICT.
+ * violated constraint in the error's string `code`; NOT NULL, CHECK and invalid
+ * values (wrong type, too long, out of range) become 400 VALIDATION_ERROR,
+ * UNIQUE / PRIMARY KEY and FOREIGN KEY become 409 CONFLICT.
  * The database message itself is never echoed (it can reveal schema details);
  * only the constraint kind and, when the driver reports it, the field name.
  */
@@ -12,7 +13,7 @@ import { ConflictError, ValidationError } from './errors.js';
 import type { SysmaraError } from './errors.js';
 
 /** The kinds of constraint violation the runtime maps to a client error. */
-export type ConstraintKind = 'not_null' | 'check' | 'unique' | 'foreign_key';
+export type ConstraintKind = 'not_null' | 'check' | 'unique' | 'foreign_key' | 'invalid_value';
 
 /** Driver error codes → constraint kind (SQLite extended codes, PostgreSQL SQLSTATE, MySQL codes). */
 const CONSTRAINT_CODES: Readonly<Record<string, ConstraintKind>> = {
@@ -27,6 +28,12 @@ const CONSTRAINT_CODES: Readonly<Record<string, ConstraintKind>> = {
   '23514': 'check',
   '23505': 'unique',
   '23503': 'foreign_key',
+  // PostgreSQL SQLSTATE class 22 (data exception): a value the column cannot hold
+  '22P02': 'invalid_value', // invalid_text_representation (e.g. 'u1' for a UUID)
+  '22001': 'invalid_value', // string_data_right_truncation
+  '22003': 'invalid_value', // numeric_value_out_of_range
+  '22007': 'invalid_value', // invalid_datetime_format
+  '22008': 'invalid_value', // datetime_field_overflow
   // MySQL (mysql2)
   ER_BAD_NULL_ERROR: 'not_null',
   ER_NO_DEFAULT_FOR_FIELD: 'not_null',
@@ -36,6 +43,12 @@ const CONSTRAINT_CODES: Readonly<Record<string, ConstraintKind>> = {
   ER_NO_REFERENCED_ROW_2: 'foreign_key',
   ER_ROW_IS_REFERENCED: 'foreign_key',
   ER_ROW_IS_REFERENCED_2: 'foreign_key',
+  ER_DATA_TOO_LONG: 'invalid_value',
+  ER_TRUNCATED_WRONG_VALUE: 'invalid_value',
+  ER_TRUNCATED_WRONG_VALUE_FOR_FIELD: 'invalid_value',
+  ER_WRONG_VALUE_COUNT: 'invalid_value',
+  ER_WRONG_VALUE_COUNT_ON_ROW: 'invalid_value',
+  ER_WARN_DATA_OUT_OF_RANGE: 'invalid_value',
 };
 
 /** Message patterns that name the offending column (SQLite `table.column`, MySQL quoted names). */
@@ -43,6 +56,7 @@ const FIELD_PATTERNS: readonly RegExp[] = [
   /(?:NOT NULL|UNIQUE) constraint failed: \w+\.(\w+)/,
   /Column '(\w+)' cannot be null/,
   /Field '(\w+)' doesn't have a default value/,
+  /for column '(\w+)'/,
 ];
 
 function hasStringCode(err: unknown): err is { code: string; message?: unknown } {
@@ -74,7 +88,7 @@ function violatedField(err: { code: string; message?: unknown }): string | undef
 
 /**
  * Maps a database constraint violation to the HTTP error the client should see:
- * NOT NULL and CHECK → ValidationError (400), UNIQUE/PRIMARY KEY and FOREIGN KEY →
+ * NOT NULL, CHECK and invalid values → ValidationError (400), UNIQUE/PRIMARY KEY and FOREIGN KEY →
  * ConflictError (409). `details` carries `constraint` and, when known, `field`.
  *
  * @param err - Anything thrown while handling a request.
@@ -93,6 +107,13 @@ export function constraintViolationError(err: unknown): SysmaraError | null {
       );
     case 'check':
       return new ValidationError('A field value violates a constraint', details);
+    case 'invalid_value':
+      return new ValidationError(
+        field !== undefined
+          ? `Invalid value for field: ${field} (wrong type, too long or out of range)`
+          : 'A field value has the wrong type, is too long or is out of range',
+        details,
+      );
     case 'unique':
       return new ConflictError(
         field !== undefined ? `A record with this ${field} already exists` : 'A record with the same unique value already exists',

@@ -906,3 +906,37 @@ describe('booleans round-trip and drive policies identically in both apps', () =
     expect((await http('PUT', '/posts/pin1/pin', { pinned: false })).status).toBe(403);
   });
 });
+
+describe('input values are type-checked identically in both apps', () => {
+  async function both(name: string, method: string, path: string, params: Record<string, string>, body: unknown, query: Record<string, string> = {}): Promise<[unknown, unknown]> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    let gen: unknown = null;
+    try {
+      await handler({ params, query, body, actor: { id: 'u1', roles: ['editor', 'admin'], attributes: {} }, capability: name });
+    } catch (err) {
+      gen = err instanceof SysmaraError ? { status: err.statusCode, code: err.code, details: err.details } : err;
+    }
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { 'x-actor-id': 'u1', 'x-actor-roles': 'editor,admin', 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const json = (await res.json()) as { error?: { code: string; details?: unknown } };
+    return [gen, json.error ? { status: res.status, code: json.error.code, details: json.error.details } : null];
+  }
+
+  it('an object for a string field is a 400 with details.field', async () => {
+    await seed();
+    const [gen, started] = await both('update_post', 'PUT', '/posts/p4', { id: 'p4' }, { title: { a: 1 } });
+    expect(gen).toEqual({ status: 400, code: 'VALIDATION_ERROR', details: { field: 'title', expected: 'string' } });
+    expect(started).toEqual(gen);
+  });
+
+  it('a string for a boolean field is a 400 with details.field', async () => {
+    await seed();
+    const [gen, started] = await both('pin_post_flag', 'PUT', '/posts/p4/pin', { id: 'p4' }, { pinned: 'yes' });
+    expect(gen).toEqual({ status: 400, code: 'VALIDATION_ERROR', details: { field: 'pinned', expected: 'boolean' } });
+    expect(started).toEqual(gen);
+  });
+});

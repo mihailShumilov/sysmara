@@ -14,6 +14,7 @@ import {
   requireObjectBody,
 } from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
+import { checkFieldValue, listQueryPlan, parseListQuery } from '../../src/runtime/auto-handlers.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
 import { NotFoundError, ValidationError } from '../../src/runtime/errors.js';
@@ -369,6 +370,7 @@ describe('capabilityWritePlan / pickWritableInput (mass-assignment guard)', () =
       entity: 'post',
       writable: ['id', 'title'],
       known: ['id', 'title', 'author_id', 'status', 'confirm'],
+      types: { id: 'string', title: 'string' },
     });
   });
 
@@ -378,7 +380,7 @@ describe('capabilityWritePlan / pickWritableInput (mass-assignment guard)', () =
 
   it('an unknown entity yields an empty writable set and no key check', () => {
     const plan = capabilityWritePlan(undefined, capability, 'create');
-    expect(plan).toEqual({ entity: 'unknown', writable: [], known: null });
+    expect(plan).toEqual({ entity: 'unknown', writable: [], known: null, types: {} });
     expect(pickWritableInput({ anything: 1 }, plan)).toEqual({});
   });
 
@@ -441,6 +443,7 @@ describe('associationWritePlan / pickAssociationInput (associate mass-assignment
       entity: 'post_tag',
       writable: ['tag_id'],
       known: ['id', 'post_id', 'tag_id', 'approved_by'],
+      types: { tag_id: 'string' },
       owner: 'post',
       ownerKey: 'post_id',
     });
@@ -450,7 +453,7 @@ describe('associationWritePlan / pickAssociationInput (associate mass-assignment
     expect(associationWritePlan(link, 'post_tag', capability).ownerKey).toBeNull();
     expect(associationWritePlan(link, 'comment', capability).ownerKey).toBeNull();
     expect(associationWritePlan(undefined, 'post', capability)).toEqual({
-      entity: 'unknown', writable: [], known: null, owner: 'post', ownerKey: null,
+      entity: 'unknown', writable: [], known: null, types: {}, owner: 'post', ownerKey: null,
     });
   });
 
@@ -491,4 +494,102 @@ describe('requireObjectBody', () => {
     expect(() => requireObjectBody(body)).toThrow(ValidationError);
     expect(() => requireObjectBody(body)).toThrow('Request body must be a JSON object');
   });
+});
+
+describe('checkFieldValue', () => {
+  it.each([
+    ['string', 'x', 'x'],
+    ['text', '', ''],
+    ['enum', 'draft', 'draft'],
+    ['uuid', '123e4567-e89b-12d3-a456-426614174000', '123e4567-e89b-12d3-a456-426614174000'],
+    ['number', 1.5, 1.5],
+    ['integer', 3, 3],
+    ['bigint', 9007199254740991, 9007199254740991],
+    ['float', -2.5, -2.5],
+    ['decimal', 10, 10],
+    ['boolean', true, true],
+    ['boolean', 1, true],
+    ['bool', 0, false],
+    ['date', '2026-01-02', '2026-01-02'],
+    ['datetime', '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z'],
+    ['json', { a: [1] }, { a: [1] }],
+    ['json', [1, 2], [1, 2]],
+    ['reference', 'r1', 'r1'],
+    ['string', null, null],
+  ] as const)('%s accepts %j', (type, value, expected) => {
+    expect(checkFieldValue('f', type, value)).toEqual(expected);
+  });
+
+  it.each([
+    ['string', { a: 1 }],
+    ['string', [1]],
+    ['string', 1],
+    ['uuid', 'u1'],
+    ['number', '1'],
+    ['number', Number.NaN],
+    ['integer', 1.5],
+    ['boolean', 'true'],
+    ['boolean', 2],
+    ['date', 'not a date'],
+    ['date', 5],
+    ['reference', { a: 1 }],
+  ] as const)('%s rejects %j with a 400 naming the field', (type, value) => {
+    expect(() => checkFieldValue('f', type, value)).toThrow(ValidationError);
+    try {
+      checkFieldValue('f', type, value);
+    } catch (err) {
+      expect(err).toMatchObject({ statusCode: 400, details: { field: 'f', expected: type } });
+    }
+  });
+});
+
+describe('typed writes and list filters', () => {
+  const entity = {
+    name: 'todo',
+    description: 't',
+    module: 'tasks',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'title', type: 'string', required: true },
+      { name: 'done', type: 'boolean', required: false },
+      { name: 'rank', type: 'integer', required: false },
+    ],
+  };
+  const capability = {
+    input: [
+      { name: 'title', type: 'string', required: true },
+      { name: 'done', type: 'boolean', required: false },
+      { name: 'rank', type: 'integer', required: false },
+    ],
+    output: [],
+  };
+
+  it('the write plan carries the column types of writable fields', () => {
+    expect(capabilityWritePlan(entity, capability, 'update').types).toEqual({ title: 'string', done: 'boolean', rank: 'integer' });
+  });
+
+  it('pickWritableInput rejects a wrongly typed value and coerces 1/0 booleans', () => {
+    const plan = capabilityWritePlan(entity, capability, 'update');
+    expect(() => pickWritableInput({ title: ['x'] }, plan)).toThrow(ValidationError);
+    expect(pickWritableInput({ done: 0, rank: 2 }, plan)).toEqual({ done: false, rank: 2 });
+  });
+
+  it('parseListQuery converts filter strings to the column type', () => {
+    const plan = listQueryPlan(entity, capability);
+    expect(plan.types).toEqual({ title: 'string', done: 'boolean', rank: 'integer' });
+    expect(parseListQuery({ done: 'true', rank: '3', title: '42' }, plan).filters).toEqual({ done: true, rank: 3, title: '42' });
+    expect(parseListQuery({ done: '0' }, plan).filters).toEqual({ done: false });
+  });
+
+  it.each([[{ done: 'maybe' }, 'done'], [{ rank: 'abc' }, 'rank'], [{ rank: '1.5' }, 'rank']])(
+    'parseListQuery rejects %j with a 400 naming the field',
+    (query, field) => {
+      expect(() => parseListQuery(query, listQueryPlan(entity, capability))).toThrow(ValidationError);
+      try {
+        parseListQuery(query, listQueryPlan(entity, capability));
+      } catch (err) {
+        expect(err).toMatchObject({ details: { field } });
+      }
+    },
+  );
 });

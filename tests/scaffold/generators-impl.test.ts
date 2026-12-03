@@ -69,7 +69,7 @@ describe('generateCapabilityImpl', () => {
     const content = generateCapabilityImpl(cap, specs);
     expect(content).toContain('const defaults: Record<string, unknown> = {"role":"user"};');
     expect(content).toContain(
-      'const data = { ...defaults, ...pickWritableInput(input, {"entity":"user","writable":["email","role"],"known":["id","email","role","bio"]}) };',
+      'const data = { ...defaults, ...pickWritableInput(input, {"entity":"user","writable":["email","role"],"known":["id","email","role","bio"],"types":{"email":"string","role":"string"}}) };',
     );
     expect(content).toContain('repo.create(data as unknown as Partial<User>)');
     expect(content).toContain('validateRequiredInputs(["email"], input);');

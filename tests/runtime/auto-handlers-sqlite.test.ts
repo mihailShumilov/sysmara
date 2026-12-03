@@ -295,8 +295,25 @@ describe('a deny on a boolean column fires on every provider', () => {
   });
 });
 
+describe('input values are checked against the entity field types before writing', () => {
+  it('an object value for a string input is a 400 (not an unhandled driver error)', async () => {
+    const err = await handler('update_workspace')(ctx({ params: { id: 'wa' }, body: { name: { a: 1 } }, actor: alice })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect(err).toMatchObject({ details: { field: 'name' } });
+  });
+
+  it.each([['yes'], [2], [[true]]])('a boolean input given %j is a 400', async (locked) => {
+    const err = await handler('update_workspace')(ctx({ params: { id: 'wa' }, body: { locked }, actor: alice })).catch((e: unknown) => e);
+    expect(err).toMatchObject({ statusCode: 400, details: { field: 'locked' } });
+  });
+
+  it('a boolean input given 1 is stored as true', async () => {
+    await expect(handler('update_workspace')(ctx({ params: { id: 'wa' }, body: { locked: 1 }, actor: alice }))).resolves.toMatchObject({ locked: true });
+  });
+});
+
 describe('resolveDissociationId', () => {
-  const plan: AssociationWritePlan = { entity: 'post_tag', writable: [], known: null, owner: 'post', ownerKey: 'post_id' };
+  const plan: AssociationWritePlan = { entity: 'post_tag', writable: [], known: null, types: {}, owner: 'post', ownerKey: 'post_id' };
   const find = (row: object | null) => (): Promise<object | null> => Promise.resolve(row);
 
   it('uses the body id as given when the route names no owner', async () => {

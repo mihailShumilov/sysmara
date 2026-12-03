@@ -61,6 +61,7 @@ export {
   projectOutput,
   listQueryPlan,
   parseListQuery,
+  checkFieldValue,
   DEFAULT_LIST_LIMIT,
 } from './auto-handlers.js';
 export type { CapabilityInputs, CapabilityOutputs, WritePlan, AssociationWritePlan, ListQueryPlan, ListQuery } from './auto-handlers.js';
