@@ -36,7 +36,12 @@ export {
 } from './policy-enforcement.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './policy-enforcement.js';
 
-export { createCapabilityHandler, defaultForField, parsePaginationParam } from './auto-handlers.js';
+export {
+  createCapabilityHandler,
+  defaultForField,
+  parsePaginationParam,
+  headerActorExtractor,
+} from './auto-handlers.js';
 
 export { Logger } from './logger.js';
 export type { LogLevel } from './logger.js';

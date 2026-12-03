@@ -77,6 +77,7 @@ export {
   createCapabilityHandler,
   defaultForField,
   parsePaginationParam,
+  headerActorExtractor,
 } from './runtime/index.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions } from './runtime/index.js';
 

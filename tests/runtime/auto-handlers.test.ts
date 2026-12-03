@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createCapabilityHandler, parsePaginationParam } from '../../src/runtime/auto-handlers.js';
+import type { IncomingMessage } from 'node:http';
+import { createCapabilityHandler, headerActorExtractor, parsePaginationParam } from '../../src/runtime/auto-handlers.js';
+import * as root from '../../src/index.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
 import { createInMemoryDriver } from '../../src/database/adapters/sysmara-orm/driver.js';
 import { NotFoundError, ValidationError } from '../../src/runtime/errors.js';
@@ -60,6 +62,30 @@ function makeCtx(overrides: Partial<HandlerContext> = {}): HandlerContext {
     ...overrides,
   };
 }
+
+describe('headerActorExtractor', () => {
+  const req = (headers: Record<string, string | string[]>): IncomingMessage => ({ headers }) as unknown as IncomingMessage;
+
+  it('reads X-Actor-Id and trimmed X-Actor-Roles', async () => {
+    await expect(headerActorExtractor(req({ 'x-actor-id': 'u1', 'x-actor-roles': 'admin, editor' })))
+      .resolves.toEqual({ id: 'u1', roles: ['admin', 'editor'], attributes: {} });
+  });
+
+  it('falls back to an anonymous actor without roles', async () => {
+    await expect(headerActorExtractor(req({}))).resolves.toEqual({ id: 'anonymous', roles: [], attributes: {} });
+    await expect(headerActorExtractor(req({ 'x-actor-id': '  ', 'x-actor-roles': ' , ' })))
+      .resolves.toEqual({ id: 'anonymous', roles: [], attributes: {} });
+  });
+
+  it('uses the first value of a repeated header', async () => {
+    await expect(headerActorExtractor(req({ 'x-actor-id': ['u1', 'u2'], 'x-actor-roles': ['admin', 'root'] })))
+      .resolves.toEqual({ id: 'u1', roles: ['admin'], attributes: {} });
+  });
+
+  it('is exported from the package root', () => {
+    expect(root.headerActorExtractor).toBe(headerActorExtractor);
+  });
+});
 
 describe('parsePaginationParam', () => {
   it('returns the fallback when the value is absent or empty', () => {

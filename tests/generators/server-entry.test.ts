@@ -103,26 +103,13 @@ describe('generateServerEntry output', () => {
       // Re-generate with: sysmara build
       // ============================================================
 
-      import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory } from '@sysmara/core';
-      import type { DatabaseAdapterConfig, ActorContext } from '@sysmara/core';
-      import type { IncomingMessage } from 'node:http';
+      import { SysmaraServer, SysmaraORM, resolveConfig, parseSpecDirectory, headerActorExtractor } from '@sysmara/core';
+      import type { DatabaseAdapterConfig } from '@sysmara/core';
       import * as path from 'node:path';
 
       // Import capability handlers
       import { handleCreateTodo, setOrm as setOrmCreateTodo } from './capabilities/create_todo.js';
       import { handlePublishTodo, setOrm as setOrmPublishTodo } from './capabilities/publish_todo.js';
-
-      /**
-       * Extract actor identity from HTTP headers.
-       * Send X-Actor-Id and X-Actor-Roles headers to authenticate.
-       * Without these headers, requests are treated as anonymous.
-       */
-      function headerActorExtractor(req: IncomingMessage): Promise<ActorContext> {
-        const id = (req.headers['x-actor-id'] as string) ?? 'anonymous';
-        const rolesHeader = (req.headers['x-actor-roles'] as string) ?? '';
-        const roles = rolesHeader ? rolesHeader.split(',').map(r => r.trim()) : [];
-        return Promise.resolve({ id, roles, attributes: {} });
-      }
 
       async function main(): Promise<void> {
         // Load config
@@ -153,7 +140,8 @@ describe('generateServerEntry output', () => {
         setOrmCreateTodo(orm);
         setOrmPublishTodo(orm);
 
-        // Create server with header-based actor extraction
+        // Create server; the runtime's headerActorExtractor reads X-Actor-Id / X-Actor-Roles.
+        // It trusts the client — swap in your own actorExtractor for production auth.
         const port = config.port ?? 3000;
         const host = config.host ?? '0.0.0.0';
         const server = new SysmaraServer({ port, host, actorExtractor: headerActorExtractor });
@@ -178,6 +166,14 @@ describe('generateServerEntry output', () => {
       });
       "
     `);
+  });
+
+  it('uses the runtime headerActorExtractor instead of a local copy', () => {
+    const content = generateServerEntry(makeSpecs()).content;
+    expect(content).toMatch(/^import \{[^}]*\bheaderActorExtractor\b[^}]*\} from '@sysmara\/core';$/m);
+    expect(content).not.toContain('function headerActorExtractor');
+    expect(content).not.toContain("from 'node:http'");
+    expect(content).toContain('actorExtractor: headerActorExtractor');
   });
 
   it('returns server.ts as the file path', () => {

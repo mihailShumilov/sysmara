@@ -21,14 +21,30 @@ import {
 } from './policy-enforcement.js';
 import type { SysmaraServer } from './server.js';
 
+/** First value of a request header (repeated headers arrive as arrays). */
+function headerValue(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
 /**
- * Extract actor identity from HTTP headers.
- * Reads X-Actor-Id and X-Actor-Roles from the request.
+ * Extracts the actor identity from HTTP headers — the default actor extractor
+ * of `sysmara start` and of the generated `server.ts`.
+ *
+ * Reads `X-Actor-Id` (absent or empty → `anonymous`) and the comma-separated
+ * `X-Actor-Roles` (entries trimmed, empty entries dropped). Attributes are
+ * empty. This trusts the client: put an authenticating proxy in front of it
+ * or pass your own `actorExtractor` to SysmaraServer in production.
+ *
+ * @param req - The incoming HTTP request.
+ * @returns The actor context.
  */
 export function headerActorExtractor(req: IncomingMessage): Promise<ActorContext> {
-  const id = (req.headers['x-actor-id'] as string) ?? 'anonymous';
-  const rolesHeader = (req.headers['x-actor-roles'] as string) ?? '';
-  const roles = rolesHeader ? rolesHeader.split(',').map(r => r.trim()) : [];
+  const id = headerValue(req, 'x-actor-id')?.trim() || 'anonymous';
+  const roles = (headerValue(req, 'x-actor-roles') ?? '')
+    .split(',')
+    .map((r) => r.trim())
+    .filter((r) => r !== '');
   return Promise.resolve({ id, roles, attributes: {} });
 }
 
