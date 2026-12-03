@@ -16,7 +16,7 @@ import type {
 import { mapFieldType } from './type-utils.js';
 import { toPascalCase, toCamelCase } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
-import { createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
+import { capabilityWritePlan, createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
 
 /**
@@ -171,6 +171,7 @@ export function generateCapabilityImpl(
     : '';
 
   // Operation-specific body (see ./capability-operations)
+  const primaryEntitySpec = specs.entities.find((e) => e.name === primaryEntity);
   const emitter = OPERATION_EMITTERS[op];
   const bodyContext = {
     capabilityName: capability.name,
@@ -181,8 +182,10 @@ export function generateCapabilityImpl(
     policyCode,
     invariantCode,
     targetComment,
-    createDefaults: createDefaults(specs.entities.find((e) => e.name === primaryEntity), capability),
+    createDefaults: createDefaults(primaryEntitySpec, capability),
     requiredInputs: requiredInputNames(capability),
+    createPlan: capabilityWritePlan(primaryEntitySpec, capability, 'create'),
+    updatePlan: capabilityWritePlan(primaryEntitySpec, capability, 'update'),
     resolveIdCode,
     transition: resolved.transition,
     authorizeCall,

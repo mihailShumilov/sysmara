@@ -94,8 +94,10 @@ export {
   requiredInputNames,
   parsePaginationParam,
   headerActorExtractor,
+  capabilityWritePlan,
+  pickWritableInput,
 } from './runtime/index.js';
-export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs } from './runtime/index.js';
+export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, WritePlan } from './runtime/index.js';
 
 // Safety — edit zone validation and boundary enforcement
 export { validateEditZones, checkBoundaryViolations } from './safety/index.js';

@@ -322,7 +322,7 @@ describe('scaffold implement mode: capability handlers', () => {
       // ============================================================
 
       import type { HandlerContext } from '@sysmara/core';
-      import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs } from '@sysmara/core';
+      import { SysmaraORM, enforcePolicies, policyContextFor, validateRequiredInputs, pickWritableInput } from '@sysmara/core';
       import type { CreatePostInput, CreatePostOutput } from '../generated/routes/create_post.js';
       import type { Post } from '../entities/post.js';
 
@@ -364,7 +364,8 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Other required post fields the request omits get their spec defaults (as in sysmara start)
         const defaults: Record<string, unknown> = {"status":"draft","featured":false};
-        const data = { ...defaults, ...input };
+        // Only declared capability inputs are written; keys unknown to the entity and the capability are a 400
+        const data = { ...defaults, ...pickWritableInput(input, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"]}) };
 
         // Create post using ORM repository
         const repo = orm.repository<Post>('post', 'create_post');
@@ -447,7 +448,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeRecord } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeRecord, pickWritableInput } from '@sysmara/core';",
         "import type { UpdatePostInput, UpdatePostOutput } from '../generated/routes/update_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import { validatePostTitleNotEmpty } from '../invariants/post_title_not_empty.js';",
@@ -462,9 +463,8 @@ describe('scaffold implement mode: capability handlers', () => {
         const repo = orm.repository<Post>('post', 'update_post');
         const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'update', entity: 'Post' });
 
-        // Update post
-        const data: Record<string, unknown> = { ...((ctx.body ?? {}) as Record<string, unknown>) };
-        delete data.id;
+        // Update post: only declared inputs (never id) are written, as in sysmara start
+        const data = pickWritableInput(ctx.body, {"entity":"post","writable":["title"],"known":["id","title","status","views","featured"]});
         const result = await repo.update(id, data as Partial<Post>);
 
         const postTitleNotEmptyViolation = validatePostTitleNotEmpty(result as unknown as Post);
@@ -603,7 +603,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, validateRequiredInputs } from '@sysmara/core';",
+        "import { SysmaraORM, validateRequiredInputs, pickWritableInput } from '@sysmara/core';",
         "import type { CreateThingInput, CreateThingOutput } from '../generated/routes/create_thing.js';",
       ]
     `);

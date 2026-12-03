@@ -68,7 +68,9 @@ describe('generateCapabilityImpl', () => {
     };
     const content = generateCapabilityImpl(cap, specs);
     expect(content).toContain('const defaults: Record<string, unknown> = {"role":"user"};');
-    expect(content).toContain('const data = { ...defaults, ...input };');
+    expect(content).toContain(
+      'const data = { ...defaults, ...pickWritableInput(input, {"entity":"user","writable":["email","role"],"known":["id","email","role","bio"]}) };',
+    );
     expect(content).toContain('repo.create(data as unknown as Partial<User>)');
     expect(content).toContain("validateRequiredInputs(['email'], input);");
     expect(content).toMatch(/import \{ [^}]*validateRequiredInputs[^}]* \} from '@sysmara\/core';/);
@@ -320,9 +322,17 @@ describe('generateCapabilityImpl id handling at runtime', () => {
   async function loadHandler(name: string): Promise<LoadedHandler> {
     const cap: CapabilitySpec = {
       name, description: name, module: 'content', entities: ['post'],
-      input: [{ name: 'id', type: 'string', required: true }], output: [], policies: [], invariants: [],
+      input: [{ name: 'id', type: 'string', required: true }, { name: 'title', type: 'string', required: false }], output: [], policies: [], invariants: [],
     };
-    const src = generateCapabilityImpl(cap, makeSpecs()).replaceAll("'@sysmara/core'", JSON.stringify(CORE_ENTRY));
+    const post = {
+      name: 'post', description: 'A post', module: 'content',
+      fields: [
+        { name: 'id', type: 'string', required: true },
+        { name: 'title', type: 'string', required: false },
+        { name: 'status', type: 'string', required: false },
+      ],
+    };
+    const src = generateCapabilityImpl(cap, makeSpecs({ entities: [post] })).replaceAll("'@sysmara/core'", JSON.stringify(CORE_ENTRY));
     const file = join(dir, `${name}.ts`);
     await writeFile(file, src, 'utf-8');
     const mod = (await import(pathToFileURL(file).href)) as Record<string, unknown>;

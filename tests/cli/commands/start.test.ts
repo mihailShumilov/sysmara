@@ -57,13 +57,25 @@ function makeSpecs(): SystemSpecs {
       {
         ...base, name: 'create_post', description: 'Create', entities: ['post'], policies: ['editors_can_write'],
         // status is an optional input but a required entity field: omitted → default
-        input: [{ name: 'status', type: 'string', required: false }],
+        input: [
+          { name: 'id', type: 'string', required: false },
+          { name: 'title', type: 'string', required: false },
+          { name: 'status', type: 'string', required: false },
+          { name: 'author_id', type: 'string', required: false },
+        ],
       },
       { ...base, name: 'get_post', description: 'Read', entities: ['post'], policies: [] },
       { ...base, name: 'list_posts', description: 'List', entities: ['post'], policies: ['members_read', 'editors_can_write'] },
       { ...base, name: 'publish_post', description: 'Publish', entities: ['post'], policies: ['editors_can_write', 'banned_blocked'] },
       { ...base, name: 'delete_post', description: 'Delete', entities: ['post'], policies: ['banned_blocked'] },
-      { ...base, name: 'update_post', description: 'Update', entities: ['post'], policies: ['owner_can_edit', 'admins_can_edit', 'locked_frozen'] },
+      {
+        ...base, name: 'update_post', description: 'Update', entities: ['post'], policies: ['owner_can_edit', 'admins_can_edit', 'locked_frozen'],
+        // Only title is editable: author_id (read by is_owner) and status are not declared inputs
+        input: [
+          { name: 'id', type: 'string', required: true },
+          { name: 'title', type: 'string', required: false },
+        ],
+      },
       { ...base, name: 'archive_post', description: 'Archive', entities: ['post'], policies: ['author_archives'] },
       {
         ...base, name: 'view_post', description: 'Read unless hidden', entities: ['post'], policies: ['hidden_posts_invisible'],
@@ -76,6 +88,7 @@ function makeSpecs(): SystemSpecs {
         ...base, name: 'create_comment', description: 'Comment', entities: ['comment'], policies: [],
         // status is a required input AND a required entity field with a default: it must not be defaulted
         input: [
+          { name: 'id', type: 'string', required: false },
           { name: 'body', type: 'string', required: true },
           { name: 'status', type: 'string', required: true },
         ],
@@ -465,6 +478,46 @@ describe('auto-wired and generated handlers agree on data effects', () => {
     const started = res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null;
     for (const record of [gen, started]) {
       expect(record).toMatchObject({ id: 'c3', body: 'Hi', status: 'open', kind: 'default' });
+    }
+  });
+
+  it('update writes only declared inputs: an owner cannot reassign author_id (or status)', async () => {
+    await seed();
+    const before = await startRecord('/posts/p4');
+    const body = { title: 'Mine', author_id: 'u2', status: 'sneaky' };
+    expect(await viaGenerated('update_post', 'PUT', '/posts/p4', body)).toBe(200);
+    expect(await viaStart('PUT', '/posts/p4', body)).toBe(200);
+    const gen = await generatedOrm.repository<Record<string, unknown>>('post', 'get_post').findById('p4');
+    const started = await startRecord('/posts/p4');
+    for (const record of [gen, started]) {
+      expect(record).toMatchObject({ id: 'p4', title: 'Mine', author_id: 'u1' });
+      expect(record?.status).toBe(before?.status);
+    }
+    // u1 is still the owner, and u2 still is not
+    const asU2 = await fetch(`${baseUrl}/posts/p4`, {
+      method: 'PUT',
+      headers: { 'x-actor-id': 'u2', 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Stolen' }),
+    });
+    expect(asU2.status).toBe(403);
+  });
+
+  it('update whose body holds only undeclared columns is a 400 in both (nothing to set)', async () => {
+    await seed();
+    expect(await viaGenerated('update_post', 'PUT', '/posts/p4', { author_id: 'u2' })).toBe(400);
+    expect(await viaStart('PUT', '/posts/p4', { author_id: 'u2' })).toBe(400);
+  });
+
+  it('create drops entity columns the capability does not declare as inputs', async () => {
+    const body = { id: 'c9', body: 'Hi', status: 'open', kind: 'admin-only' };
+    expect(await viaGenerated('create_comment', 'POST', '/comments', body)).toBe(200);
+    expect(await viaStart('POST', '/comments', body)).toBe(200);
+    const gen = await generatedOrm.repository<Record<string, unknown>>('comment', 'create_comment').findById('c9');
+    const res = await fetch(`${baseUrl}/comments/c9`);
+    const started = res.status === 200 ? ((await res.json()) as Record<string, unknown>) : null;
+    for (const record of [gen, started]) {
+      // kind is a required column with a spec default, but not a create_comment input
+      expect(record).toMatchObject({ id: 'c9', body: 'Hi', status: 'open', kind: 'default' });
     }
   });
 

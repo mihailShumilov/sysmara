@@ -6,6 +6,7 @@
  */
 
 import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
+import type { WritePlan } from '../runtime/auto-handlers.js';
 import { toPascalCase } from '../shared/naming.js';
 
 /** Runtime helpers that load the target record and enforce policies against it. */
@@ -29,6 +30,10 @@ export interface HandlerBodyContext {
   createDefaults: Record<string, unknown>;
   /** Names of the capability's required inputs (checked by `validateRequiredInputs` on create). */
   requiredInputs: readonly string[];
+  /** Fields a create may write (see `capabilityWritePlan` in runtime/auto-handlers). */
+  createPlan: WritePlan;
+  /** Fields an update may write (never `id`). */
+  updatePlan: WritePlan;
   /** Comment line preceding record-targeting bodies. */
   targetComment: string;
   /** Code resolving the association row id (dissociate). */
@@ -71,10 +76,11 @@ function requiredInputsCode(required: readonly string[]): string {
 /** Handler-body emitters keyed by operation. */
 export const OPERATION_EMITTERS: Readonly<Record<EmittedOperation, OperationEmitter>> = {
   create: {
-    imports: (c) => (c.requiredInputs.length > 0 ? ['validateRequiredInputs'] : []),
+    imports: (c) => (c.requiredInputs.length > 0 ? ['validateRequiredInputs', 'pickWritableInput'] : ['pickWritableInput']),
     body: (c) => `${c.policyCode}${requiredInputsCode(c.requiredInputs)}  // Other required ${c.primaryEntity} fields the request omits get their spec defaults (as in sysmara start)
   const defaults: Record<string, unknown> = ${JSON.stringify(c.createDefaults)};
-  const data = { ...defaults, ...input };
+  // Only declared capability inputs are written; keys unknown to the entity and the capability are a 400
+  const data = { ...defaults, ...pickWritableInput(input, ${JSON.stringify(c.createPlan)}) };
 
   // Create ${c.primaryEntity} using ORM repository
   const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
@@ -114,12 +120,12 @@ ${c.invariantCode}
 
   update: {
     authorize: 'authorizeRecord',
+    imports: ['pickWritableInput'],
     body: (c) => `${c.targetComment}  const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
-  // Update ${c.primaryEntity}
-  const data: Record<string, unknown> = { ...((ctx.body ?? {}) as Record<string, unknown>) };
-  delete data.id;
+  // Update ${c.primaryEntity}: only declared inputs (never id) are written, as in sysmara start
+  const data = pickWritableInput(ctx.body, ${JSON.stringify(c.updatePlan)});
   const result = await repo.update(id, data as Partial<${c.entityPascal}>);
 ${c.invariantCode}
   return result as unknown as ${c.pascal}Output;`,

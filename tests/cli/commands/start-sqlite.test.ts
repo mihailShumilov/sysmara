@@ -3,7 +3,7 @@
  * manual setup (the SQLite data directory is created on demand).
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { commandStart } from '../../../src/cli/commands/start.js';
 import type { SysmaraServer } from '../../../src/runtime/server.js';
@@ -66,6 +66,13 @@ describe('sysmara start maps SQLite constraint failures', () => {
 
   it('NOT NULL → 400 VALIDATION_ERROR, duplicate id → 409 CONFLICT', async () => {
     project = await createTestProject();
+    // Only declared inputs are written: declare id so a client-chosen id can collide.
+    const capsFile = join(project.dir, 'system', 'capabilities.yaml');
+    const caps = await readFile(capsFile, 'utf-8');
+    await project.writeSpec(
+      'capabilities.yaml',
+      caps.replace('    input:\n      - name: email\n', '    input:\n      - name: id\n        type: string\n        required: false\n      - name: email\n'),
+    );
     server = await commandStart(project.dir, { ...project.config, port: 0, host: '127.0.0.1', logLevel: 'error' });
 
     const nullRole = await post({ email: 'a@example.com', name: 'A', role: null });

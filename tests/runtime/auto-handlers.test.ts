@@ -7,6 +7,8 @@ import {
   parsePaginationParam,
   requiredInputNames,
   validateRequiredInputs,
+  capabilityWritePlan,
+  pickWritableInput,
 } from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
@@ -336,5 +338,79 @@ describe('validateRequiredInputs', () => {
       expect(() => validateRequiredInputs(['title'], body)).toThrow('Missing required field: title');
     }
     expect(() => validateRequiredInputs([], null)).not.toThrow();
+  });
+});
+
+describe('capabilityWritePlan / pickWritableInput (mass-assignment guard)', () => {
+  const entity = {
+    name: 'post',
+    description: 'A post',
+    module: 'content',
+    fields: [
+      { name: 'id', type: 'string', required: true },
+      { name: 'title', type: 'string', required: true },
+      { name: 'author_id', type: 'string', required: true },
+      { name: 'status', type: 'string', required: false },
+    ],
+  };
+  const capability = {
+    input: [
+      { name: 'id', required: false },
+      { name: 'title', required: true },
+      { name: 'confirm', required: false },
+    ],
+  };
+
+  it('create writes declared inputs that are entity columns (id included when declared)', () => {
+    expect(capabilityWritePlan(entity, capability, 'create')).toEqual({
+      entity: 'post',
+      writable: ['id', 'title'],
+      known: ['id', 'title', 'author_id', 'status', 'confirm'],
+    });
+  });
+
+  it('update never writes id', () => {
+    expect(capabilityWritePlan(entity, capability, 'update').writable).toEqual(['title']);
+  });
+
+  it('an unknown entity yields an empty writable set and no key check', () => {
+    const plan = capabilityWritePlan(undefined, capability, 'create');
+    expect(plan).toEqual({ entity: 'unknown', writable: [], known: null });
+    expect(pickWritableInput({ anything: 1 }, plan)).toEqual({});
+  });
+
+  it('drops known-but-undeclared columns (e.g. owner fields) and non-column inputs', () => {
+    const plan = capabilityWritePlan(entity, capability, 'update');
+    expect(pickWritableInput({ id: 'x', title: 'T', author_id: 'evil', status: 'won', confirm: true }, plan))
+      .toEqual({ title: 'T' });
+  });
+
+  it('skips undefined values and treats a non-object body as empty', () => {
+    const plan = capabilityWritePlan(entity, capability, 'create');
+    expect(pickWritableInput({ title: undefined }, plan)).toEqual({});
+    for (const body of [undefined, null, 'x', ['title']]) {
+      expect(pickWritableInput(body, plan)).toEqual({});
+    }
+  });
+
+  it('rejects keys unknown to both the entity and the capability with a 400 naming them', () => {
+    const plan = capabilityWritePlan(entity, capability, 'create');
+    let caught: unknown;
+    try {
+      pickWritableInput({ title: 'T', bogus: 1, other: 2 }, plan);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ValidationError);
+    expect(caught).toMatchObject({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      details: { entity: 'post', fields: ['bogus', 'other'] },
+    });
+  });
+
+  it('is exported from the package root', () => {
+    expect(root.capabilityWritePlan).toBe(capabilityWritePlan);
+    expect(root.pickWritableInput).toBe(pickWritableInput);
   });
 });

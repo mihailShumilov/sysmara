@@ -167,6 +167,80 @@ export function createDefaults(entity: EntitySpec | undefined, capability?: Capa
 }
 
 /**
+ * What a create/update capability may write, computed from the specs by
+ * {@link capabilityWritePlan} and applied to a request body by
+ * {@link pickWritableInput}.
+ *
+ * @property entity - The entity being written (`'unknown'` when unresolved).
+ * @property writable - Body keys that are written: declared capability inputs that are entity columns.
+ * @property known - Body keys a request may send: entity columns plus declared inputs;
+ *   `null` when the entity is not in the specs (nothing to check against — the
+ *   repository rejects the write itself).
+ */
+export interface WritePlan {
+  entity: string;
+  writable: string[];
+  known: string[] | null;
+}
+
+/**
+ * Computes which request-body keys a create/update capability writes.
+ *
+ * Only the capability's declared `input` fields that are also columns of the
+ * entity are written (never `id` on update) — so a client cannot set columns
+ * the capability does not expose, such as an owner field read by an
+ * `is_owner` policy. Keys that are neither entity columns nor declared inputs
+ * are unknown and rejected by {@link pickWritableInput}.
+ *
+ * @param entity - The entity being written, if known.
+ * @param capability - The capability (or just its `input` list).
+ * @param operation - `create` or `update`.
+ * @returns The write plan.
+ */
+export function capabilityWritePlan(
+  entity: EntitySpec | undefined,
+  capability: CapabilityInputs,
+  operation: 'create' | 'update',
+): WritePlan {
+  const columns = (entity?.fields ?? []).map((field) => field.name);
+  const columnSet = new Set(columns);
+  const declared = capability.input.map((field) => field.name);
+  const writable = declared.filter((name) => columnSet.has(name) && (operation === 'create' || name !== 'id'));
+  if (!entity) return { entity: 'unknown', writable, known: null };
+  return { entity: entity.name, writable, known: [...new Set([...columns, ...declared])] };
+}
+
+/**
+ * Picks the fields a create/update writes from a request body.
+ *
+ * Shared by the auto-wired handlers of `sysmara start` and the scaffolded
+ * implement-mode handlers (which inline their {@link WritePlan}), so both
+ * accept, drop and reject the same keys. A body that is not a JSON object
+ * counts as empty; `undefined` values are skipped.
+ *
+ * @param body - The request body.
+ * @param plan - The plan from {@link capabilityWritePlan}.
+ * @returns Only the writable fields of the body.
+ * @throws ValidationError (HTTP 400, `details: { entity, fields }`) for keys that are neither entity columns nor declared inputs.
+ */
+export function pickWritableInput(body: unknown, plan: WritePlan): Record<string, unknown> {
+  if (!isRecord(body)) return {};
+  const known = plan.known === null ? null : new Set(plan.known);
+  const unknown = known === null ? [] : Object.keys(body).filter((key) => !known.has(key));
+  if (unknown.length > 0) {
+    throw new ValidationError(
+      `Fields [${unknown.join(', ')}] are not defined on entity "${plan.entity}" or as capability inputs`,
+      { entity: plan.entity, fields: unknown },
+    );
+  }
+  const picked: Record<string, unknown> = {};
+  for (const name of plan.writable) {
+    if (body[name] !== undefined) picked[name] = body[name];
+  }
+  return picked;
+}
+
+/**
  * Parses a pagination query parameter (`limit` / `offset`).
  * Absent or empty values yield the fallback; anything that is not a
  * non-negative integer is rejected instead of being passed on as `NaN`.
@@ -219,6 +293,8 @@ export function createCapabilityHandler(
   const entity = specs.entities.find((e: EntitySpec) => e.name === primaryEntity);
   const policies = policiesForCapability(cap, specs);
   const target = { operation: op, entity: primaryEntity };
+  const createPlan = capabilityWritePlan(entity, cap, 'create');
+  const updatePlan = capabilityWritePlan(entity, cap, 'update');
 
   return async (ctx: HandlerContext): Promise<unknown> => {
     const repo = orm.repository<Record<string, unknown>>(primaryEntity, cap.name);
@@ -228,8 +304,8 @@ export function createCapabilityHandler(
       case 'create': {
         enforcePolicies(policies, ctx.actor, policyContextFor(ctx));
         validateRequiredInputs(cap, ctx.body);
-        const input = isRecord(ctx.body) ? ctx.body : {};
-        // Required entity fields the request omits (including optional inputs) get their defaults
+        // Only declared inputs are written; required entity fields the request omits get their defaults
+        const input = pickWritableInput(ctx.body, createPlan);
         const result = await repo.create({ ...createDefaults(entity, cap), ...input });
         return result;
       }
@@ -250,9 +326,8 @@ export function createCapabilityHandler(
       }
       case 'update': {
         const { id } = await authorizeRecord(policies, ctx, find, target);
-        const data: Record<string, unknown> = { ...(isRecord(ctx.body) ? ctx.body : {}) };
-        delete data.id;
-        const result = await repo.update(id, data);
+        // Only declared inputs (never id) are written: undeclared columns such as owner fields are dropped
+        const result = await repo.update(id, pickWritableInput(ctx.body, updatePlan));
         return result;
       }
       case 'delete': {
