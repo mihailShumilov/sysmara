@@ -407,6 +407,19 @@ my-app/
 |------|---------|
 | `system-graph.json` | Full system graph with nodes and typed edges |
 | `system-map.json` | AI-facing index of modules, capabilities, and entities |
+| `generated-manifest.json` | Every generated file with its source, edit zone and SHA-256 checksum |
+| `diagnostics.json` | The diagnostics report of the last build |
+
+### Reproducible builds
+
+`sysmara build` output depends only on the specs, so the same specs always give the same files:
+
+- **Timestamps**: `generatedAt` in `system-graph.json`, `system-map.json` and `generated-manifest.json`, and `timestamp` in `diagnostics.json`, are the only time-dependent values. They come from the wall clock unless [`SOURCE_DATE_EPOCH`](https://reproducible-builds.org/specs/source-date-epoch/) is set (whole seconds since 1970-01-01 UTC). A malformed value is an error. Generated source files (routes, tests, metadata, scaffolds, `server.ts`, database schemas) carry no timestamp, so their checksums only change when their content does.
+- **Ordering**: everything is sorted by Unicode code point (`compareCodePoints`), never by `localeCompare`, so `LANG`, `LC_ALL` and the ICU build do not affect the output.
+
+```bash
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) sysmara build   # byte-identical on every machine
+```
 
 ## Spec Format
 
@@ -474,6 +487,8 @@ By default they are inferred from the capability name. Prefixes are matched with
 Association capabilities route under their **owning** entity, not under a join entity: the owner is the entity named after the verb (`tag_post` → `post`), otherwise the entity the others refer to (by name, `post_tag` → `post`, or by a `<entity>_id` field). Rows are created in or deleted from the **link** entity: a join entity such as `post_tag`, otherwise one that refers to the owner. `tag_post` with `entities: [post_tag, post, tag]` is `POST /posts/:id/tag`; the `:id` post is loaded for policies, and the body `id` of a dissociate names the `post_tag` row to delete. `resolveAssociation()` returns `{ owner, link }`.
 
 A status transition sets only its field (`status` by default). Other body fields are ignored; use an update capability to edit them.
+
+A create rejects a request that omits a required capability input with 400 `VALIDATION_ERROR` (`Missing required field: <name>`), after policies are checked and before anything is written. Other required **entity** fields the request omits (including optional inputs) get a default from the spec: the first `enum` value, a value listed in the field description, or a default based on the field name or type. A required input is never defaulted. `sysmara start` and generated create handlers share this check through `validateRequiredInputs()` from `@sysmara/core`.
 
 When the name does not say what the capability does, declare it. Explicit fields always override inference:
 
