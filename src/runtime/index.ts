@@ -52,6 +52,7 @@ export {
   headerActorExtractor,
   capabilityWritePlan,
   pickWritableInput,
+  requireObjectBody,
 } from './auto-handlers.js';
 export type { CapabilityInputs, WritePlan } from './auto-handlers.js';
 

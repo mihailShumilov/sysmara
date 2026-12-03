@@ -360,7 +360,7 @@ describe('scaffold implement mode: capability handlers', () => {
         enforcePolicies([authorOnlyPolicy], ctx.actor, policyContextFor(ctx));
 
         // Reject a request that omits a required input (400), exactly as sysmara start does
-        validateRequiredInputs(['title'], input);
+        validateRequiredInputs(["title"], input);
 
         // Other required post fields the request omits get their spec defaults (as in sysmara start)
         const defaults: Record<string, unknown> = {"status":"draft","featured":false};
@@ -412,7 +412,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, ValidationError } from '@sysmara/core';",
+        "import { SysmaraORM, parsePaginationParam } from '@sysmara/core';",
         "import type { ListPostsInput, ListPostsOutput } from '../generated/routes/list_posts.js';",
         "import type { Post } from '../entities/post.js';",
       ]
@@ -427,14 +427,9 @@ describe('scaffold implement mode: capability handlers', () => {
         const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
         const filters = filterParams as unknown as Partial<Post>;
         const hasFilters = Object.keys(filters).length > 0;
-        if (limitStr && !/^\\d+$/.test(limitStr)) {
-          throw new ValidationError('Invalid limit: must be a non-negative integer');
-        }
-        if (offsetStr && !/^\\d+$/.test(offsetStr)) {
-          throw new ValidationError('Invalid offset: must be a non-negative integer');
-        }
-        const limit = limitStr ? parseInt(limitStr, 10) : 50;
-        const offset = offsetStr ? parseInt(offsetStr, 10) : 0;
+        // Same pagination parsing (and 400 details) as sysmara start
+        const limit = parsePaginationParam(limitStr, 'limit', 50);
+        const offset = parsePaginationParam(offsetStr, 'offset', 0);
         const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
 
         return { items: results, count: results.length, limit, offset } as unknown as ListPostsOutput;
@@ -526,7 +521,7 @@ describe('scaffold implement mode: capability handlers', () => {
         const { id } = await authorizeRecord([], ctx, (recordId) => repo.findById(recordId), { operation: 'transition', entity: 'Post' });
 
         // Status transition: set post.status to 'published'
-        const result = await repo.update(id, { status: 'published' } as unknown as Partial<Post>);
+        const result = await repo.update(id, { status: "published" } as unknown as Partial<Post>);
 
         return result as unknown as PublishPostOutput;
       }
@@ -539,7 +534,7 @@ describe('scaffold implement mode: capability handlers', () => {
     expect(importLines(src)).toMatchInlineSnapshot(`
       [
         "import type { HandlerContext } from '@sysmara/core';",
-        "import { SysmaraORM, authorizeOptionalRecord } from '@sysmara/core';",
+        "import { SysmaraORM, authorizeOptionalRecord, requireObjectBody } from '@sysmara/core';",
         "import type { TagPostInput, TagPostOutput } from '../generated/routes/tag_post.js';",
         "import type { Post } from '../entities/post.js';",
         "import type { PostTag } from '../entities/post_tag.js';",
@@ -556,7 +551,7 @@ describe('scaffold implement mode: capability handlers', () => {
 
         // Create association record in post_tag
         const repo = orm.repository<PostTag>('post_tag', 'tag_post');
-        const result = await repo.create(input as unknown as Partial<PostTag>);
+        const result = await repo.create(requireObjectBody(ctx.body) as unknown as Partial<PostTag>);
 
         return result as unknown as TagPostOutput;
       }

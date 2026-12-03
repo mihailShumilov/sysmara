@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toPascalCase, toCamelCase, pluralize } from '../../src/shared/naming.js';
+import { toPascalCase, toCamelCase, pluralize, tsPropertyKey, tsPropertyAccess } from '../../src/shared/naming.js';
 import * as typeUtils from '../../src/scaffold/type-utils.js';
 
 describe('shared/naming', () => {
@@ -27,5 +27,20 @@ describe('shared/naming', () => {
   it('scaffold/type-utils re-exports the same functions', () => {
     expect(typeUtils.toPascalCase).toBe(toPascalCase);
     expect(typeUtils.toCamelCase).toBe(toCamelCase);
+  });
+});
+
+describe('tsPropertyKey / tsPropertyAccess', () => {
+  it('leaves valid identifiers bare', () => {
+    expect(tsPropertyKey('due_date')).toBe('due_date');
+    expect(tsPropertyKey('$x1')).toBe('$x1');
+    expect(tsPropertyAccess('obj', 'title')).toBe('obj.title');
+  });
+
+  it('quotes names that are not identifiers', () => {
+    expect(tsPropertyKey('due-date')).toBe('"due-date"');
+    expect(tsPropertyKey("won't")).toBe('"won\'t"');
+    expect(tsPropertyKey('1st')).toBe('"1st"');
+    expect(tsPropertyAccess('obj', 'due-date')).toBe('obj["due-date"]');
   });
 });

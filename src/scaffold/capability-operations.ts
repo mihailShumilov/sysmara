@@ -7,7 +7,7 @@
 
 import type { CapabilityOperation, CapabilityTransition } from '../types/index.js';
 import type { WritePlan } from '../runtime/auto-handlers.js';
-import { toPascalCase } from '../shared/naming.js';
+import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
 
 /** Runtime helpers that load the target record and enforce policies against it. */
 export type AuthorizeHelper = 'authorizeRecord' | 'authorizeOptionalRecord';
@@ -66,7 +66,7 @@ export type EmittedOperation = Exclude<CapabilityOperation, 'custom'>;
  */
 function requiredInputsCode(required: readonly string[]): string {
   if (required.length === 0) return '';
-  const names = required.map((name) => `'${name}'`).join(', ');
+  const names = required.map((name) => JSON.stringify(name)).join(', ');
   return `  // Reject a request that omits a required input (400), exactly as sysmara start does
   validateRequiredInputs([${names}], input);
 
@@ -99,20 +99,15 @@ ${c.invariantCode}
   },
 
   list: {
-    imports: ['ValidationError'],
+    imports: ['parsePaginationParam'],
     body: (c) => `${c.policyCode}  // List ${c.primaryEntity} records (use query params for GET requests)
   const repo = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
   const { limit: limitStr, offset: offsetStr, order_by, order_dir, ...filterParams } = ctx.query as Record<string, string>;
   const filters = filterParams as unknown as Partial<${c.entityPascal}>;
   const hasFilters = Object.keys(filters).length > 0;
-  if (limitStr && !/^\\d+$/.test(limitStr)) {
-    throw new ValidationError('Invalid limit: must be a non-negative integer');
-  }
-  if (offsetStr && !/^\\d+$/.test(offsetStr)) {
-    throw new ValidationError('Invalid offset: must be a non-negative integer');
-  }
-  const limit = limitStr ? parseInt(limitStr, 10) : 50;
-  const offset = offsetStr ? parseInt(offsetStr, 10) : 0;
+  // Same pagination parsing (and 400 details) as sysmara start
+  const limit = parsePaginationParam(limitStr, 'limit', 50);
+  const offset = parsePaginationParam(offsetStr, 'offset', 0);
   const results = await repo.findMany(hasFilters ? filters : undefined, { limit, offset, orderBy: order_by, orderDir: order_dir as 'ASC' | 'DESC' | undefined });
 
   return { items: results, count: results.length, limit, offset } as unknown as ${c.pascal}Output;`,
@@ -151,7 +146,7 @@ ${c.invariantCode}
   const { id } = await ${c.authorizeCall('authorizeRecord', 'repo')};
 
   // Status transition: set ${c.primaryEntity}.${transitionField} to '${targetStatus}'
-  const result = await repo.update(id, { ${transitionField}: '${targetStatus}' } as unknown as Partial<${c.entityPascal}>);
+  const result = await repo.update(id, { ${tsPropertyKey(transitionField)}: ${JSON.stringify(targetStatus)} } as unknown as Partial<${c.entityPascal}>);
 ${c.invariantCode}
   return result as unknown as ${c.pascal}Output;`;
     },
@@ -160,6 +155,7 @@ ${c.invariantCode}
   // For operations like tag_post — create an association record
   associate: {
     authorize: 'authorizeOptionalRecord',
+    imports: ['requireObjectBody'],
     body: (c) => {
       const assocPascal = toPascalCase(c.associationEntity);
       return `${c.targetComment}  const target = orm.repository<${c.entityPascal}>('${c.primaryEntity}', '${c.capabilityName}');
@@ -167,7 +163,7 @@ ${c.invariantCode}
 
   // Create association record in ${c.associationEntity}
   const repo = orm.repository<${assocPascal}>('${c.associationEntity}', '${c.capabilityName}');
-  const result = await repo.create(input as unknown as Partial<${assocPascal}>);
+  const result = await repo.create(requireObjectBody(ctx.body) as unknown as Partial<${assocPascal}>);
 
   return result as unknown as ${c.pascal}Output;`;
     },

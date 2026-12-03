@@ -662,3 +662,56 @@ describe('unknown query/body fields are 400 VALIDATION_ERROR in both apps', () =
     expect(gen?.details).toMatchObject({ fields: ['bogus'] });
   });
 });
+
+describe('consistent validation between start and generated handlers', () => {
+  async function generatedFailure(name: string, ctx: Partial<HandlerContext>): Promise<SysmaraError | null> {
+    const handler = generated.get(name);
+    if (!handler) throw new Error(`no generated handler for ${name}`);
+    try {
+      await handler({
+        params: {}, query: {}, body: undefined,
+        actor: { id: 'u1', roles: ['editor'], attributes: {} },
+        capability: name,
+        ...ctx,
+      });
+      return null;
+    } catch (err) {
+      if (err instanceof SysmaraError) return err;
+      throw err;
+    }
+  }
+
+  it.each(['abc', '-1'])('list with limit=%s: same 400 details.field in both', async (limit) => {
+    const res = await fetch(`${baseUrl}/posts?limit=${limit}`, { headers: { 'x-actor-roles': 'editor' } });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: { message: string; details: unknown } };
+    const gen = await generatedFailure('list_posts', { query: { limit } });
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toEqual({ field: 'limit' });
+    expect(json.error.details).toEqual(gen?.details);
+    expect(json.error.message).toBe(gen?.message);
+  });
+
+  it('list with offset=x: details.field is offset in both', async () => {
+    const res = await fetch(`${baseUrl}/posts?offset=x`, { headers: { 'x-actor-roles': 'editor' } });
+    const json = (await res.json()) as { error: { details: unknown } };
+    const gen = await generatedFailure('list_posts', { query: { offset: 'x' } });
+    expect(json.error.details).toEqual({ field: 'offset' });
+    expect(gen?.details).toEqual({ field: 'offset' });
+  });
+
+  it.each([[[1, 2]], ['"text"'], [42]])('associate with a non-object body %j is a 400 in both', async (body) => {
+    await seed();
+    const res = await fetch(`${baseUrl}/posts/p1/tag`, {
+      method: 'POST',
+      headers: { 'x-actor-id': 'u1', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(400);
+    const json = (await res.json()) as { error: { code: string; details: unknown } };
+    expect(json.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { field: 'body' } });
+    const gen = await generatedFailure('tag_post', { params: { id: 'p1' }, body });
+    expect(gen?.statusCode).toBe(400);
+    expect(gen?.details).toEqual({ field: 'body' });
+  });
+});

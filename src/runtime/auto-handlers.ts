@@ -241,6 +241,23 @@ export function pickWritableInput(body: unknown, plan: WritePlan): Record<string
 }
 
 /**
+ * Returns a request body that must be a JSON object. An absent body
+ * (`undefined`/`null`) counts as `{}`; arrays and primitives are rejected.
+ * Shared by the auto-wired and scaffolded associate handlers.
+ *
+ * @param body - The request body.
+ * @returns The body as a record.
+ * @throws ValidationError (HTTP 400, `details: { field: 'body' }`) if the body is not a JSON object.
+ */
+export function requireObjectBody(body: unknown): Record<string, unknown> {
+  if (body === undefined || body === null) return {};
+  if (!isRecord(body)) {
+    throw new ValidationError('Request body must be a JSON object', { field: 'body' });
+  }
+  return body;
+}
+
+/**
  * Parses a pagination query parameter (`limit` / `offset`).
  * Absent or empty values yield the fallback; anything that is not a
  * non-negative integer is rejected instead of being passed on as `NaN`.
@@ -345,8 +362,7 @@ export function createCapabilityHandler(
       case 'associate': {
         await authorizeOptionalRecord(policies, ctx, find, target);
         const assocRepo = orm.repository<Record<string, unknown>>(linkEntity, cap.name);
-        const input = (ctx.body ?? {}) as Record<string, unknown>;
-        const result = await assocRepo.create(input);
+        const result = await assocRepo.create(requireObjectBody(ctx.body));
         return result;
       }
       case 'dissociate': {

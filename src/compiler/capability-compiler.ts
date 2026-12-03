@@ -18,7 +18,7 @@ import type {
   Diagnostic,
 } from '../types/index.js';
 import { mapFieldType } from '../scaffold/type-utils.js';
-import { toPascalCase } from '../shared/naming.js';
+import { toPascalCase, tsPropertyKey } from '../shared/naming.js';
 
 /**
  * The result returned by {@link compileCapabilities}.
@@ -75,7 +75,7 @@ function generateFieldLines(fields: CapabilityField[], indent: string): string {
       const optional = f.required ? '' : '?';
       const tsType = mapFieldType(f.type);
       const desc = f.description ? `${indent}/** ${f.description} */\n` : '';
-      return `${desc}${indent}${f.name}${optional}: ${tsType};`;
+      return `${desc}${indent}${tsPropertyKey(f.name)}${optional}: ${tsType};`;
     })
     .join('\n');
 }

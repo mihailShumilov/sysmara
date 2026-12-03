@@ -209,3 +209,54 @@ describe('implement-mode handlers for every operation kind', () => {
     expect(await typecheckApp(dir)).toEqual([]);
   }, 30_000);
 });
+
+describe('implement-mode handlers with names that need quoting', () => {
+  const specs: SystemSpecs = {
+    entities: [{
+      name: 'ticket',
+      description: 'ticket',
+      module: 'support',
+      fields: [
+        { name: 'id', type: 'string', required: true },
+        { name: 'review-state', type: 'string', required: false },
+        { name: 'due-date', type: 'string', required: true },
+      ],
+    }],
+    capabilities: [
+      {
+        name: 'create_ticket', description: 'c', module: 'support', entities: ['ticket'],
+        input: [{ name: 'due-date', type: 'string', required: true }],
+        output: [], policies: [], invariants: [],
+      },
+      {
+        name: 'close_ticket', description: 't', module: 'support', entities: ['ticket'],
+        input: [{ name: 'id', type: 'string', required: true }],
+        output: [], policies: [], invariants: [],
+        transition: { field: 'review-state', to: "won't_fix" },
+      },
+    ],
+    policies: [],
+    invariants: [],
+    modules: [],
+    flows: [],
+    safeEditZones: [],
+    glossary: [],
+  };
+
+  it('a dashed field name and a quote in transition.to compile', async () => {
+    const files = [
+      ...scaffoldSpecs(specs, { implement: true }).files.map((f) => ({ path: join('app', f.path), content: f.content })),
+      ...compileCapabilities(specs).files.map((f) => ({ path: join('app', 'generated', f.path), content: f.content })),
+    ];
+    for (const file of files) {
+      const target = join(dir, file.path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, file.content, 'utf-8');
+    }
+    expect(await typecheckApp(dir)).toEqual([]);
+    const close = await readFile(join(dir, 'app', 'capabilities', 'close_ticket.ts'), 'utf-8');
+    expect(close).toContain(`{ "review-state": "won't_fix" }`);
+    const create = await readFile(join(dir, 'app', 'capabilities', 'create_ticket.ts'), 'utf-8');
+    expect(create).toContain('validateRequiredInputs(["due-date"], input);');
+  }, 30_000);
+});

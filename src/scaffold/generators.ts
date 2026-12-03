@@ -13,7 +13,7 @@ import type {
   SystemSpecs,
 } from '../types/index.js';
 import { mapFieldType } from './type-utils.js';
-import { toPascalCase, toCamelCase } from '../shared/naming.js';
+import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../shared/naming.js';
 
 /**
  * Generates a starter TypeScript entity file with an interface, type alias,
@@ -27,7 +27,7 @@ export function generateEntityStub(entity: EntitySpec): string {
       const optional = f.required ? '' : '?';
       const tsType = mapFieldType(f.type);
       const desc = f.description ? `  /** ${f.description} */\n` : '';
-      return `${desc}  ${f.name}${optional}: ${tsType};`;
+      return `${desc}  ${tsPropertyKey(f.name)}${optional}: ${tsType};`;
     })
     .join('\n');
 
@@ -54,7 +54,7 @@ export function validate${pascal}(data: unknown): data is ${pascal} {
   const obj = data as Record<string, unknown>;
 ${entity.fields
   .filter((f) => f.required)
-  .map((f) => `  if (obj.${f.name} === undefined) return false;`)
+  .map((f) => `  if (${tsPropertyAccess('obj', f.name)} === undefined) return false;`)
   .join('\n')}
   return true;
 }

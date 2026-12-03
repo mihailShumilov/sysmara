@@ -96,6 +96,7 @@ export {
   headerActorExtractor,
   capabilityWritePlan,
   pickWritableInput,
+  requireObjectBody,
 } from './runtime/index.js';
 export type { PolicyEvaluationContext, AuthorizeRecordOptions, CapabilityInputs, WritePlan } from './runtime/index.js';
 

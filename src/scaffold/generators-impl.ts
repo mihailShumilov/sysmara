@@ -14,7 +14,7 @@ import type {
   SystemSpecs,
 } from '../types/index.js';
 import { mapFieldType } from './type-utils.js';
-import { toPascalCase, toCamelCase } from '../shared/naming.js';
+import { toPascalCase, toCamelCase, tsPropertyKey, tsPropertyAccess } from '../shared/naming.js';
 import { resolveCapability } from '../model/capability-semantics.js';
 import { capabilityWritePlan, createDefaults, requiredInputNames } from '../runtime/auto-handlers.js';
 import { OPERATION_EMITTERS, type AuthorizeHelper } from './capability-operations.js';
@@ -30,7 +30,7 @@ export function generateEntityImpl(entity: EntitySpec): string {
       const optional = f.required ? '' : '?';
       const tsType = mapFieldType(f.type);
       const desc = f.description ? `  /** ${f.description} */\n` : '';
-      return `${desc}  ${f.name}${optional}: ${tsType};`;
+      return `${desc}  ${tsPropertyKey(f.name)}${optional}: ${tsType};`;
     })
     .join('\n');
 
@@ -38,38 +38,39 @@ export function generateEntityImpl(entity: EntitySpec): string {
   const validationLines = entity.fields
     .map((f) => {
       const tsType = mapFieldType(f.type);
+      const acc = tsPropertyAccess('obj', f.name);
       const checks: string[] = [];
       if (f.required) {
-        checks.push(`  if (obj.${f.name} === undefined || obj.${f.name} === null) return false;`);
+        checks.push(`  if (${acc} === undefined || ${acc} === null) return false;`);
       }
       if (tsType === 'string' && f.required) {
-        checks.push(`  if (typeof obj.${f.name} !== 'string') return false;`);
+        checks.push(`  if (typeof ${acc} !== 'string') return false;`);
       } else if (tsType === 'number' && f.required) {
-        checks.push(`  if (typeof obj.${f.name} !== 'number') return false;`);
+        checks.push(`  if (typeof ${acc} !== 'number') return false;`);
       } else if (tsType === 'boolean' && f.required) {
-        checks.push(`  if (typeof obj.${f.name} !== 'boolean') return false;`);
+        checks.push(`  if (typeof ${acc} !== 'boolean') return false;`);
       }
       // Constraint-based checks
       if (f.constraints) {
         for (const c of f.constraints) {
           if (c.type === 'enum' && Array.isArray(c.value)) {
             const vals = (c.value as string[]).map((v) => `'${v}'`).join(', ');
-            checks.push(`  if (obj.${f.name} !== undefined && ![${vals}].includes(obj.${f.name} as string)) return false;`);
+            checks.push(`  if (${acc} !== undefined && ![${vals}].includes(${acc} as string)) return false;`);
           }
           if (c.type === 'minLength' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'string' && obj.${f.name}.length < ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'string' && ${acc}.length < ${c.value}) return false;`);
           }
           if (c.type === 'maxLength' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'string' && obj.${f.name}.length > ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'string' && ${acc}.length > ${c.value}) return false;`);
           }
           if (c.type === 'min' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'number' && obj.${f.name} < ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'number' && ${acc} < ${c.value}) return false;`);
           }
           if (c.type === 'max' && typeof c.value === 'number') {
-            checks.push(`  if (typeof obj.${f.name} === 'number' && obj.${f.name} > ${c.value}) return false;`);
+            checks.push(`  if (typeof ${acc} === 'number' && ${acc} > ${c.value}) return false;`);
           }
           if (c.type === 'pattern' && typeof c.value === 'string') {
-            checks.push(`  if (typeof obj.${f.name} === 'string' && !/${c.value}/.test(obj.${f.name})) return false;`);
+            checks.push(`  if (typeof ${acc} === 'string' && !/${c.value}/.test(${acc})) return false;`);
           }
         }
       }

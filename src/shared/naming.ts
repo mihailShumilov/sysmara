@@ -46,3 +46,27 @@ export function pluralize(word: string): string {
   if (/(s|x|z|ch|sh)$/i.test(word)) return `${word}es`;
   return `${word}s`;
 }
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * Renders a spec name as a TypeScript property key: bare when it is a valid
+ * identifier (`due_date`), otherwise a quoted string literal (`"due-date"`).
+ *
+ * @param name - The field name from the specs.
+ * @returns Source text usable as an interface member or object-literal key.
+ */
+export function tsPropertyKey(name: string): string {
+  return IDENTIFIER.test(name) ? name : JSON.stringify(name);
+}
+
+/**
+ * Renders a property read: `obj.name` for identifiers, `obj["due-date"]` otherwise.
+ *
+ * @param object - Source text of the object expression.
+ * @param name - The property name.
+ * @returns Source text of the property access.
+ */
+export function tsPropertyAccess(object: string, name: string): string {
+  return IDENTIFIER.test(name) ? `${object}.${name}` : `${object}[${JSON.stringify(name)}]`;
+}

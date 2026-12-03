@@ -72,7 +72,7 @@ describe('generateCapabilityImpl', () => {
       'const data = { ...defaults, ...pickWritableInput(input, {"entity":"user","writable":["email","role"],"known":["id","email","role","bio"]}) };',
     );
     expect(content).toContain('repo.create(data as unknown as Partial<User>)');
-    expect(content).toContain("validateRequiredInputs(['email'], input);");
+    expect(content).toContain('validateRequiredInputs(["email"], input);');
     expect(content).toMatch(/import \{ [^}]*validateRequiredInputs[^}]* \} from '@sysmara\/core';/);
     // the check runs before the defaults are merged
     expect(content.indexOf('validateRequiredInputs([')).toBeLessThan(content.indexOf('const data = { ...defaults'));
@@ -158,11 +158,11 @@ describe('generateCapabilityImpl', () => {
     };
 
     const content = generateCapabilityImpl(cap, specs);
-    expect(content).toMatch(/import \{[^}]*ValidationError[^}]*\} from '@sysmara\/core';/);
-    expect(content).toContain("throw new ValidationError('Invalid limit: must be a non-negative integer')");
-    expect(content).toContain("throw new ValidationError('Invalid offset: must be a non-negative integer')");
-    expect(content).toContain('if (limitStr && !/^\\d+$/.test(limitStr)) {');
-    expect(content).toContain('if (offsetStr && !/^\\d+$/.test(offsetStr)) {');
+    // The runtime parser gives the same 400 (message and details.field) as sysmara start
+    expect(content).toMatch(/import \{[^}]*parsePaginationParam[^}]*\} from '@sysmara\/core';/);
+    expect(content).toContain("const limit = parsePaginationParam(limitStr, 'limit', 50);");
+    expect(content).toContain("const offset = parsePaginationParam(offsetStr, 'offset', 0);");
+    expect(content).not.toContain('ValidationError');
   });
 
   it('does not import ValidationError for handlers that never need it', () => {

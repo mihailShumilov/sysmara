@@ -9,6 +9,7 @@ import {
   validateRequiredInputs,
   capabilityWritePlan,
   pickWritableInput,
+  requireObjectBody,
 } from '../../src/runtime/auto-handlers.js';
 import * as root from '../../src/index.js';
 import { SysmaraORM } from '../../src/database/adapters/sysmara-orm/orm.js';
@@ -412,5 +413,19 @@ describe('capabilityWritePlan / pickWritableInput (mass-assignment guard)', () =
   it('is exported from the package root', () => {
     expect(root.capabilityWritePlan).toBe(capabilityWritePlan);
     expect(root.pickWritableInput).toBe(pickWritableInput);
+  });
+});
+
+describe('requireObjectBody', () => {
+  it('returns objects, treats an absent body as {}', () => {
+    expect(requireObjectBody({ a: 1 })).toEqual({ a: 1 });
+    expect(requireObjectBody(undefined)).toEqual({});
+    expect(requireObjectBody(null)).toEqual({});
+    expect(root.requireObjectBody).toBe(requireObjectBody);
+  });
+
+  it.each([[[1]], ['x'], [3], [true]])('rejects %j with a 400 on field body', (body) => {
+    expect(() => requireObjectBody(body)).toThrow(ValidationError);
+    expect(() => requireObjectBody(body)).toThrow('Request body must be a JSON object');
   });
 });
