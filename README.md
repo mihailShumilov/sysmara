@@ -623,7 +623,7 @@ invariants:
     enforcement: runtime     # runtime | compile | both
 ```
 
-## v0.8.3 Status
+## v0.9.0 Status
 
 ### Production-Ready
 

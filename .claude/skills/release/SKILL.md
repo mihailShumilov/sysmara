@@ -14,16 +14,31 @@ description: Release procedure for SysMARA — merge feature branches, handle th
   5. create a GitHub release
 
   So **every merge to main publishes a patch release**. For a minor or major release, start the workflow by hand: `gh workflow run release.yml -R mihailShumilov/sysmara -f bump=minor`.
-- Consequence: **don't hand-edit the `version` in `core/package.json` on a branch that will merge to main.** CI bumps from whatever is there, so a branch set to `0.9.0` would publish `0.9.1`. Either leave the version alone and use `workflow_dispatch` with `bump=minor`, or set it to one below the target. The unmerged `feature/empirical-validation-and-benchmarks` branch hard-codes `0.9.0`; resolve that before merging it.
+- Consequence: **don't set a branch to the exact target version.** CI bumps from whatever is there, so a branch set to `0.9.0` would publish `0.9.1`. The unmerged `feature/empirical-validation-and-benchmarks` branch hard-codes `0.9.0`; resolve that before merging it.
+
+## Minor/major releases: the `x.y.0-0` technique
+To publish `x.y.0` through the normal push-to-main patch bump (no `workflow_dispatch` needed), set the branch to the **prerelease** `x.y.0-0`. `npm version patch` on a prerelease drops the prerelease tag instead of incrementing, so CI publishes exactly `x.y.0`:
+
+```bash
+cd core
+npx semver -i patch 0.9.0-0                     # → 0.9.0  (verify before committing)
+npm version 0.9.0-0 --no-git-tag-version         # updates package.json and package-lock.json
+```
+
+Then, on the same branch:
+- rename the CHANGELOG `## [Unreleased]` heading to `## [x.y.0] — Unreleased` (fill in the date when CI publishes), and
+- update version mentions such as the README `## vX.Y.Z Status` heading to `x.y.0` (the website's version must say `x.y.0` too; run `version-sync`).
+
+While the branch is at `x.y.0-0`, `sysmara --version` prints `x.y.0-0` and `sysmara init` writes `"@sysmara/core": "^x.y.0-0"`, which npm resolves to the published `x.y.z` releases (and only prereleases of `x.y.0`). Use this for any release with BREAKING changes on 0.x, where a patch bump would wrongly signal compatibility.
 - **core** `ci.yml` runs typecheck and test on Node 20 and 22 for PRs and pushes. Lint isn't gated yet.
 - **website** `deploy.yml` builds on PRs and `main` and deploys `main` to GitHub Pages. There is also a `wrangler.jsonc` (Cloudflare Workers assets). Ask the user which one serves production if it matters.
 
 ## Pre-release checklist
 1. Both repos are on the same feature branch and clean. `npm run typecheck && npm test && npm run build` passes, and `cd website && npm run build` passes.
 2. The **docs-sync-auditor** agent reports no ❌ items, and the **sysmara-reviewer** agent says "ready".
-3. `core/CHANGELOG.md` has a section for the version CI **will** produce (current patch + 1, or the next minor or major if you'll use `workflow_dispatch`).
+3. `core/CHANGELOG.md` has a section for the version CI **will** produce (current patch + 1, `x.y.0` for a branch at `x.y.0-0`, or the next minor or major if you'll use `workflow_dispatch`).
 4. Run the `version-sync` skill and update the website to the **upcoming** version, so the site and npm agree once both are deployed.
-5. `npm pack --dry-run` in `core/` publishes only `dist/` and the docs, with no `.env`, no benchmarks results bloat and no tests.
+5. `npm run build && npm run check:pack` in `core/` passes: the tarball holds only `dist/`, `package.json`, `README.md`, `LICENSE`, `BOOTSTRAP.md` and `CHANGELOG.md` (no `.env`, benchmarks, coverage or tests). CI runs the same check.
 
 ## Ship (user confirmation required at each push to main)
 1. Open the PRs: core first, then website. `gh pr create` in each repo, with bodies that summarise the user-visible changes.
