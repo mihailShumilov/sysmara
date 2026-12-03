@@ -5,6 +5,6 @@
     "tests/**/*.test.ts"
   ],
   "project": ["src/**/*.ts", "tests/**/*.ts"],
-  "ignoreDependencies": ["pg", "mysql2"],
+  "ignoreDependencies": ["pg", "mysql2", "vite-node"],
   "ignoreExportsUsedInFile": true
 }

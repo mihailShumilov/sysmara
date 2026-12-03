@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { MockInstance } from 'vitest';
 import { Logger } from '../../src/runtime/logger.js';
 import type { LogLevel } from '../../src/runtime/logger.js';
 
-let log: ReturnType<typeof vi.spyOn>;
-let warn: ReturnType<typeof vi.spyOn>;
-let error: ReturnType<typeof vi.spyOn>;
+type ConsoleSpy = MockInstance<(...args: unknown[]) => void>;
+
+let log: ConsoleSpy;
+let warn: ConsoleSpy;
+let error: ConsoleSpy;
 
 beforeEach(() => {
   vi.useFakeTimers();
