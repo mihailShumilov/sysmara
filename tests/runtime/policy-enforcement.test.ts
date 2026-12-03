@@ -96,6 +96,54 @@ describe('policyConditionsMatch operators', () => {
     expect(matches({ field: 'resource.status', operator: 'eq', value: 'draft' }, actor())).toBe(false);
   });
 
+  describe('absent values: a condition on an absent value is false for every operator except exists:false', () => {
+    it('neq / not_in on an absent field are false', () => {
+      expect(matches({ field: 'resource.status', operator: 'neq', value: 'draft' }, actor())).toBe(false);
+      expect(matches({ field: 'resource.status', operator: 'neq', value: 'draft' }, actor(), { resource: {} })).toBe(false);
+      expect(matches({ field: 'resource.status', operator: 'not_in', value: ['draft'] }, actor())).toBe(false);
+      expect(matches({ field: 'input.count', operator: 'neq', value: '2' }, actor(), { input: { count: null } })).toBe(false);
+      expect(matches({ field: 'actor.department', operator: 'not_in', value: ['ops'] }, actor())).toBe(false);
+    });
+
+    it('relation paths the loaded record does not contain are absent', () => {
+      const context = { resource: { id: 'd1', approval_request_id: 'a1' } };
+      expect(matches({ field: 'resource.approval_request.approved_step_count', operator: 'neq', value: '2' }, actor(), context)).toBe(false);
+      expect(matches({ field: 'resource.workspace.owner_id', operator: 'eq', value: 'actor.id' }, actor(), context)).toBe(false);
+    });
+
+    it('neq is false when a referenced value is absent', () => {
+      expect(matches({ field: 'input.author_id', operator: 'neq', value: 'resource.author_id' }, actor(), { input: { author_id: 'u1' } })).toBe(false);
+      expect(matches({ field: 'input.author_id', operator: 'neq', value: 'actor.id' }, actor(), { input: { author_id: 'u2' } })).toBe(true);
+    });
+
+    it('present values keep the usual neq / not_in semantics', () => {
+      expect(matches({ field: 'resource.status', operator: 'neq', value: 'draft' }, actor(), { resource: { status: 'live' } })).toBe(true);
+      expect(matches({ field: 'resource.status', operator: 'neq', value: 'draft' }, actor(), { resource: { status: 'draft' } })).toBe(false);
+      expect(matches({ field: 'resource.status', operator: 'not_in', value: ['draft'] }, actor(), { resource: { status: 'live' } })).toBe(true);
+      expect(matches({ field: 'actor.role', operator: 'not_in', value: ['banned'] }, actor())).toBe(true);
+    });
+
+    it('exists:false is the only operator an absent value satisfies', () => {
+      expect(matches({ field: 'resource.status', operator: 'exists', value: 'false' }, actor())).toBe(true);
+      expect(matches({ field: 'resource.status', operator: 'exists', value: 'true' }, actor())).toBe(false);
+      expect(matches({ field: 'resource.status', operator: 'eq', value: 'draft' }, actor())).toBe(false);
+      expect(matches({ field: 'resource.status', operator: 'in', value: ['draft'] }, actor())).toBe(false);
+    });
+
+    it('a deny policy on an absent value does not fire (super_admin is not blocked)', () => {
+      const superAdmin = makePolicy({ name: 'super', conditions: [{ field: 'actor.role', operator: 'eq', value: 'super_admin' }] });
+      const twoApprovals = makePolicy({
+        name: 'two_approvals',
+        effect: 'deny',
+        conditions: [{ field: 'resource.approved_step_count', operator: 'neq', value: '2' }],
+      });
+      const who = actor({ roles: ['super_admin'] });
+      expect(() => enforcePolicies([superAdmin, twoApprovals], who, { resource: { id: 'd1' } })).not.toThrow();
+      expect(() => enforcePolicies([superAdmin, twoApprovals], who, { resource: { id: 'd1', approved_step_count: 1 } })).toThrow(ForbiddenError);
+      expect(() => enforcePolicies([superAdmin, twoApprovals], who, { resource: { id: 'd1', approved_step_count: 2 } })).not.toThrow();
+    });
+  });
+
   it('a policy without conditions always matches', () => {
     expect(policyConditionsMatch(makePolicy({ conditions: [] }), actor())).toBe(true);
   });

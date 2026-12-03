@@ -34,8 +34,15 @@
  * the record exists (a missing record has no fields, so `resource.*` allow
  * conditions cannot match), and only permitted actors learn about a missing
  * record (404). For create/list/custom capabilities there is no record and
- * `resource.*` resolves to nothing: allow conditions on it never match and
- * deny conditions on it never fire.
+ * `resource.*` resolves to nothing. Only the primary entity's own row is
+ * loaded: relation paths such as `resource.workspace.owner_id` resolve to
+ * nothing as well. Diagnostic AX702 flags both cases.
+ *
+ * Absent values: a path that resolves to nothing (`undefined`/`null`) makes a
+ * condition false for every operator except `exists: false` — including
+ * `neq` and `not_in`. So allow conditions on absent data never match (fail
+ * closed) and deny conditions on absent data never fire (a deny cannot block
+ * everyone just because its data was not loaded).
  */
 
 import type {
@@ -136,23 +143,43 @@ function inList(left: unknown, values: readonly string[]): boolean {
   return isScalar(left) && values.includes(String(left));
 }
 
+/**
+ * Whether a resolved value is absent: the path resolved to nothing
+ * (`undefined`) or to `null`. Absent values satisfy no condition except
+ * `exists: false`.
+ */
+function isAbsent(value: unknown): value is undefined | null {
+  return value === undefined || value === null;
+}
+
 function isPresent(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
   return !Array.isArray(value) || value.length > 0;
 }
 
-/** Evaluates a single condition. Unknown operators never match (fail closed for allow). */
+/**
+ * Evaluates a single condition. Unknown operators never match (fail closed for allow).
+ *
+ * Absent values (see {@link isAbsent}) — on the field side, or a referenced
+ * value on the value side — make the condition false for every operator
+ * except `exists: false`. In particular `neq` / `not_in` against something
+ * that is not there are false, so a `deny` policy never fires just because
+ * the data it inspects was not loaded.
+ */
 function conditionHolds(condition: PolicyCondition, actor: ActorContext, context: PolicyEvaluationContext): boolean {
   const left = resolveField(condition.field, actor, context);
   switch (condition.operator) {
     case 'eq':
       return asList(condition.value).some((v) => equals(left, resolveValue(v, actor, context)));
-    case 'neq':
-      return !asList(condition.value).some((v) => equals(left, resolveValue(v, actor, context)));
+    case 'neq': {
+      if (isAbsent(left)) return false;
+      const rights = asList(condition.value).map((v) => resolveValue(v, actor, context));
+      return rights.every((right) => !isAbsent(right) && !equals(left, right));
+    }
     case 'in':
       return inList(left, asList(condition.value));
     case 'not_in':
-      return !inList(left, asList(condition.value));
+      return !isAbsent(left) && !inList(left, asList(condition.value));
     case 'exists': {
       const expected = asList(condition.value)[0] !== 'false';
       return isPresent(left) === expected;
